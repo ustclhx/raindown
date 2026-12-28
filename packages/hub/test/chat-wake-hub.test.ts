@@ -10,7 +10,7 @@ import { startReceiver, startWakeHub, WS } from './wake-hub-fixtures.ts'
 
 /**
  * 一时不能通知、后来又能了（add-conversation D14）：真实中枢里，改角色文件、密钥重新加载以后都接着重看一遍。
- * 对话还没装进中枢，话从另一个连接直接写进账本：中枢没有收到提交的通知，之后发出去的只能是重看出来的。
+ * 话从另一个连接直接写进账本：中枢没有收到提交的通知，之后发出去的只能是重看出来的。
  */
 
 const roots: string[] = []

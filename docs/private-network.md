@@ -38,7 +38,7 @@
 3. 生成配置：`raindown role config <角色标识> --tool generic --network --credential-file=<凭据文件>`（或网页角色页的"网络入口"连法）。它给出的地址是 `http://127.0.0.1:<端口>/v1/mcp`，**把地址里的 `http://127.0.0.1:<端口>` 换成 `<私网地址>`**，路径 `/v1/mcp` 不变。
 4. 在 bot 所在的设备上确认能连通：不带凭据用 POST 访问 `<私网地址>/v1/mcp`，应该回 401（说明那头有服务在回应、而且要凭据）。再确认这个地址确实指向你自己的中枢，然后才把凭据交给 bot。
 5. 把凭据文件的内容存进 bot 平台带保密功能的密钥栏，请求头写成 `Authorization: Bearer <引用那个密钥>`，不要把凭据直接贴进配置、提示词、聊天或任务内容。
-6. 让 bot 拉一次工具清单（应该看到 `task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`，开了建任务能力的多一个 `task_create`），再在角色页或用 `raindown role trial start <角色标识>` 跑一次试一试。
+6. 让 bot 拉一次工具清单（应该看到 `task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`，开了建任务能力的多一个 `task_create`，设为项目总入口才用得了），再在角色页或用 `raindown role trial start <角色标识>` 跑一次试一试。
 
 ## 推数据的外部系统
 

@@ -31,7 +31,7 @@ import { fieldText, fieldValue } from './flow-words.ts'
 import { kbEntryHref } from './page.tsx'
 import { textareaValue } from './render.ts'
 import { Concerns } from './task-actions-view.tsx'
-import { onRunPage } from './task-parts.tsx'
+import { onRunPage, taskDraft } from './task-parts.tsx'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
 
@@ -418,6 +418,7 @@ export function taskSignOff(
           : {}),
         ...fields,
       }}
+      keep={taskDraft.decision(model.pending)}
       note={{
         limit: DECISION_TEXT_MAX,
         defaultValue: textareaValue(draft?.text ?? ''),

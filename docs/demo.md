@@ -153,7 +153,7 @@ CRED_A=<helper-a 的凭据文件>   CRED_B=<bot-b 的凭据文件>   CRED_C=<oth
 rd role config helper-a --tool claude --credential-file $CRED_A
 ```
 
-生成配置不会写文件。按[安装说明第 7 步](install.md#7-接一个工具)放好项目配置，只用这里的 `rd` 和演示凭据。先别运行“先试一试”。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`。
+生成配置不会写文件。按[安装说明第 7 步](install.md#7-接一个工具)放好项目配置，只用这里的 `rd` 和演示凭据。先别运行“先试一试”。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`；要真的能用它派任务，还得在 `ws/demo` 的项目页把 `bot-b` 设为总入口。
 
 再给角色建一张练习任务：
 

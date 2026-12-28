@@ -1,6 +1,7 @@
 import { boardColumn, hideSecrets, type TaskView, taskStageNote, USER_ACTOR } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
+import { overdueTitle, overdueTurns } from '../chat/expiry.ts'
 import { holderOf } from '../ledger/holder.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -137,7 +138,21 @@ export function createBoard(deps: BoardDeps) {
           })),
       ),
     )
-    return { projects, names, cards, suggestions, progress }
+    const chats = hideDeep(
+      overdueTurns(ledger, deps.now(), workspace).map((t) => {
+        const who = nameOf(`role:${t.role}`, names)
+        return {
+          id: t.turn_id,
+          chat_id: t.chat_id,
+          title: overdueTitle(who),
+          workspace: t.workspace,
+          project: projects.of(t.workspace),
+          who,
+          since: t.since,
+        }
+      }),
+    )
+    return { projects, names, cards, suggestions, chats, progress }
   }
 
   /** 等你的全部，按清单里的次序。 */
@@ -165,6 +180,7 @@ export function createBoard(deps: BoardDeps) {
       if (o.asked === null) return itemsIn('waiting_you', board)[0]
       const all: BoardItem[] = [
         ...board.suggestions.map((suggestion) => ({ suggestion })),
+        ...board.chats.map((chat) => ({ chat })),
         ...board.cards.map((card) => ({ card })),
         ...(board.progress?.entries ?? []).map((entry) => ({ entry })),
       ]

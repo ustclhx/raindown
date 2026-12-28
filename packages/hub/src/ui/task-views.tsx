@@ -16,6 +16,7 @@ import {
 } from '@raindown/core'
 import {
   Alert,
+  DraftScope,
   MetaLine,
   PageBody,
   PageHeader,
@@ -53,6 +54,7 @@ import {
   TalkSection,
   talkHolder,
   Unclaimed,
+  UndeliveredList,
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
 import {
@@ -158,7 +160,7 @@ export interface TaskTalk
   key: string
   /** 没补上时写着的和原因。 */
   draft?: { text: string; error: string } | null
-  /** 没点成时附的话，和当时那张卡：换了一张就不填进去，只留着给复制。 */
+  /** 没点成时附的话，和当时那张卡：只有还是那一张才有。 */
   approval_note?: { approval_id: string; text: string }
 }
 
@@ -211,7 +213,11 @@ export interface TaskPageModel {
   talk?: TaskTalk
   /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
   resumed: { text: string; actor: string; count: number } | null
-  /** 回答没发出去时写着的文字；没有为空。 */
+  /** 写了没送达、当时那张表单已经不在或换了一次的字：留着给复制，不填进别的表单。 */
+  undelivered: string[]
+  /** 有填回原处的字：没有脚本时，再提交别的带不走它。 */
+  refilled: boolean
+  /** 回答没发出去时写着的文字，只有还是那一问才有；没有为空。 */
   reply_draft: string
   /** 本人领着、正在做或提问后没等到回答时的交结果表单。 */
   submit: SubmitFormModel | null
@@ -555,6 +561,8 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
       <PageBody footer={taskSignOff(model)}>
         <div className="contents" data-task-id={task.id}>
           <ErrorBanner error={model.error} />
+          <UndeliveredList model={model} />
+          <DraftScope within={taskHref(task.id)} />
           {model.voided_now ? (
             <div role="status" data-voided={model.voided_now}>
               <Alert variant="done" title="已换手">

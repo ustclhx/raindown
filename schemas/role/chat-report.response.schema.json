@@ -1,0 +1,104 @@
+{
+  "$id": "https://raindown.local/schemas/role/chat-report.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "seen": {
+          "type": "string",
+          "pattern": "^h-[0-9a-f]{16}:[1-9][0-9]*$"
+        },
+        "more": {
+          "description": "还有几轮在等它回",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "seq",
+        "seen"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "seen": {
+          "type": "string",
+          "pattern": "^h-[0-9a-f]{16}:[1-9][0-9]*$"
+        },
+        "more": {
+          "description": "还有几轮在等它回",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        }
+      },
+      "required": [
+        "seq",
+        "seen",
+        "task_id",
+        "claim_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "seen": {
+          "type": "string",
+          "pattern": "^h-[0-9a-f]{16}:[1-9][0-9]*$"
+        },
+        "more": {
+          "description": "还有几轮在等它回",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "note": {
+          "type": "string",
+          "const": "手上的交了再领"
+        }
+      },
+      "required": [
+        "seq",
+        "seen",
+        "task_id",
+        "note"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

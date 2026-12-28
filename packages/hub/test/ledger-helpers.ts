@@ -259,3 +259,7 @@ export function platformAnswerOf(
     ...over,
   }
 }
+
+/** 点头卡片的地址：测试里只看它带没带对编号。 */
+export const testApprovalUrl = (task: string, approval: string) =>
+  `http://127.0.0.1:1/ui/tasks/${task}#${approval}`

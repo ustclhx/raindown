@@ -18,6 +18,7 @@ import {
   type BoardItem,
   CardBadges,
   CardRun,
+  type ChatWaitingCard,
   ExternalBadge,
   LinkedProgressLines,
   ownStatus,
@@ -27,9 +28,11 @@ import {
 } from './board-cards.tsx'
 import { Time } from './page.tsx'
 import { goText, isWebLink } from './progress-views.tsx'
+import { UndeliveredList } from './task-actions-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, taskHref } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
+import { CHAT_ASK } from './waiting-ask.ts'
 
 /** 清单右边那一栏（redesign-web-ui D5）：选中的一条的全文，和这里就能做的操作。 */
 
@@ -164,6 +167,7 @@ const TaskPane: FC<{
       />
       {card.folded === undefined ? null : external(true, <p>{card.folded}</p>)}
       <ErrorBanner error={detail.error} />
+      <UndeliveredList model={detail} />
       {card.run ? <CardRun run={card.run} /> : null}
       {s.ask && bar === null ? (
         <Ask {...s.ask} href={s.href}>
@@ -210,6 +214,22 @@ const SuggestionPane: FC<{ suggestion: SuggestionCard; now: number }> = ({ sugge
           <Text>{suggestion.why}</Text>
         </Section>
       ) : null}
+    </PageBody>
+  )
+}
+
+const ChatPane: FC<{ chat: ChatWaitingCard; now: number }> = ({ chat, now }) => {
+  const s = summaryOf({ chat }, now, null)
+  return (
+    <PageBody>
+      <PageHeader
+        level={2}
+        title={s.title}
+        meta={<MetaLine who={s.who} project={s.project} time={s.time} />}
+      />
+      <Ask {...CHAT_ASK} href={s.href}>
+        <p>可以在对话里改发给别的 bot，或者不等了。</p>
+      </Ask>
     </PageBody>
   )
 }
@@ -277,6 +297,7 @@ export const BoardPane: FC<{
       </EmptyState>
     )
   if ('card' in item) return <TaskPane {...item} workspace={workspace} now={now} />
+  if ('chat' in item) return <ChatPane chat={item.chat} now={now} />
   return 'entry' in item ? (
     <ProgressPane entry={item.entry} now={now} />
   ) : (

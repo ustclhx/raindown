@@ -125,9 +125,8 @@ function describeRole(role: PrincipalView): string {
 /** 开着建任务、又不是哪个项目的总入口：用不上，可以关掉。 */
 export const UNUSED_TASK_CREATE = `它不是任何项目的总入口，${quotedCapability('task_create')}用不上，可以关掉`
 
-/** 是哪几个项目的总入口；总入口还没打开、和它没关系时为空。 */
-function describeEntry(role: PrincipalView, entry_of: string[] | undefined): string {
-  if (entry_of === undefined) return ''
+/** 是哪几个项目的总入口；和它没关系时为空。 */
+function describeEntry(role: PrincipalView, entry_of: string[]): string {
   if (entry_of.length > 0) return `总入口：${entry_of.join('、')}`
   return role.can.includes('task_create') ? UNUSED_TASK_CREATE : ''
 }

@@ -25,12 +25,12 @@ export interface ChatServiceDeps {
   registeredSecrets: RegisteredSecrets
   /** 中枢的时钟，和账本、交付服务用同一个。 */
   now: () => number
-  /** 总入口（第 4 块）；没装时每个项目都当没设。 */
-  entry?: EntryService
+  /** 总入口。这三样都必须写明，没有要写 null：漏接一样，不报错也不生效。null 时每个项目都当没设。 */
+  entry: EntryService | null
   /** 工作流那一路此刻不让领的，算名额时和交付服务一致。 */
-  refuse?: DeliveryHooks['refuse']
-  /** 为这一次等待发的通知怎样了。没装时都写还没发出。 */
-  wake?: Pick<WakeService, 'notified'>
+  refuse: DeliveryHooks['refuse'] | null
+  /** 为这一次等待发的通知怎样了。null 时都写还没发出。 */
+  wake: Pick<WakeService, 'notified'> | null
   knowledge?: KnowledgeSnapshots
   registry?: CheckerRegistry
 }

@@ -22,6 +22,7 @@ import type { EventInput, LedgerStore } from '../src/ledger/store.ts'
 import { createTaskService } from '../src/ledger/tasks.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
+import { entryInFile } from './entry-file.ts'
 import { claimIdOf, createDelivery, must, tempLedger } from './ledger-helpers.ts'
 import {
   cleanRoots,
@@ -807,7 +808,7 @@ describe('删除角色时关试单失败', () => {
         return Reflect.get(target, prop, receiver)
       },
     })
-    const svc = createPrincipalService({ home, tokens, ledger })
+    const svc = createPrincipalService({ home, tokens, ledger, entryOf: () => [] })
     const first = await svc.remove('bot')
     expect(first.ok).toBe(false)
     if (first.ok) return
@@ -835,7 +836,7 @@ describe('删除角色时关试单失败', () => {
     const l = await tempLedger()
     cleanups.push(l.cleanup)
     const trials = createTrialService({ home, tokens, ledger: l.store })
-    const svc = createPrincipalService({ home, tokens, ledger: l.store })
+    const svc = createPrincipalService({ home, tokens, ledger: l.store, entryOf: () => [] })
     const [started, removed, late] = await Promise.all([
       trials.start('bot'),
       svc.remove('bot'),
@@ -1017,12 +1018,13 @@ async function countingWorld(
       {
         path: '/',
         app: createTaskRoutes({
+          chat: null,
           ledger: proxy,
           tasks: createTaskService({ ledger: proxy }),
           logger: { warn: (...args: unknown[]) => void warnings.push(args) },
         }),
       },
-      { path: '/', app: createDeliveryRoutes(delivery, proxy) },
+      { path: '/', app: createDeliveryRoutes(delivery, proxy, { chat: null }) },
     ],
   })
   const read = async (n: number, path: string) => {
@@ -1222,8 +1224,15 @@ describe('试单不能用作父任务', () => {
     const h = await trialHub()
     const t = await h.startTrial()
     expect((await h.user('/v1/roles/bot', { can: ['task_create'] })).status).toBe(200)
+    entryInFile(h.home, WS, 'bot')
     const s0 = await h.seq()
-    const body = (parent: string) => ({ goal: '跟进', workspace: WS, parent })
+    const body = (parent: string) => ({
+      goal: '跟进',
+      workspace: WS,
+      parent,
+      assignee: 'other',
+      idempotency_key: parent,
+    })
     const byUser = await h.user('/v1/delivery-tasks', body(t.main_task_id))
     expect([byUser.status, byUser.body.error.code, byUser.body.error.message]).toEqual([
       400,

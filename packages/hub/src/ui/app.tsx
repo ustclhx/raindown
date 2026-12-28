@@ -1,5 +1,6 @@
 import {
   type BotArchiveService,
+  CHECKERS,
   ENDPOINTS,
   exitInboxItem,
   fail,
@@ -7,6 +8,7 @@ import {
   INBOX_ACTIONS,
   INBOX_LEVELS,
   inboxActData,
+  listDeliverables,
   listPrincipals,
   NO_REGISTERED_SECRETS,
   ok,
@@ -22,6 +24,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ReactNode } from 'react'
 import { z } from 'zod'
 import type { ConnectService } from '../connect/types.ts'
+import { deliveryDetail } from '../delivery/service.ts'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
 import { respond, statusOf } from '../ledger/routes.ts'
@@ -30,6 +33,7 @@ import type { SuggestionService } from '../suggestions/service.ts'
 import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
 import { createBoard } from './board-routes.tsx'
 import { createBotPages } from './bot-routes.tsx'
+import { type ChatPagesDeps, mountChatPages } from './chat-routes.tsx'
 import { mountConnectPages } from './connect-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import { errorPages } from './error-views.tsx'
@@ -49,6 +53,7 @@ import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
 import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
+import { readRoles, roleNames } from './task-reads.ts'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 import { MessagePage } from './task-shared.tsx'
 
@@ -93,14 +98,13 @@ export interface UiAppDeps {
    */
   delivery?: Pick<
     TaskPagesDeps,
-    | 'delivery'
-    | 'registeredSecrets'
-    | 'rejections'
-    | 'evidence'
-    | 'signOffStatus'
-    | 'approvals'
-    | 'notes'
+    'delivery' | 'registeredSecrets' | 'rejections' | 'evidence' | 'signOffStatus'
   >
+  /**
+   * 对话、总入口、点头和补话（add-conversation）：对话的几页、项目页"总入口"一节、任务页的点头和补话。
+   * 必须写明，null 是没有对话；不是 null 时要同时提供 `delivery`。
+   */
+  chats: Pick<ChatPagesDeps, 'chat' | 'entry' | 'approvals' | 'notes' | 'backupDays'> | null
   /**
    * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
    * 需要同时提供 `delivery`；未提供时角色页不挂载，任务页的换手区不显示上一位的最近调用时间。
@@ -310,6 +314,10 @@ async function boardModel(
       if (blocked?.type === 'task.blocked' && blocked.payload.question) {
         entry.recommended = redactSecrets(blocked.payload.question.recommended)
       }
+    }
+    if (item.source === 'chat' && item.source_ref) {
+      const turn = deps.ledger.chats.turn(item.source_ref)
+      if (turn) entry.chat_id = turn.chat_id
     }
     if (item.source === 'proposal') {
       entry.item = availableInboxActions(item)
@@ -576,6 +584,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       app,
       {
         ...deps.delivery,
+        ...(deps.chats ? { approvals: deps.chats.approvals, notes: deps.chats.notes } : {}),
         ...(board ? { board } : {}),
         ...(outcomes ? { outcomes } : {}),
         ...(deps.progress ? { progress: deps.progress } : {}),
@@ -590,6 +599,44 @@ export function createUiApp(deps: UiAppDeps): Hono {
       gate,
     )
     board?.mount(app, gate, taskDetail)
+    const { registeredSecrets } = deps.delivery
+    const { home, ledger } = deps.inbox
+    const chatPages = deps.chats
+      ? mountChatPages(
+          app,
+          {
+            ...deps.chats,
+            delivery: deps.delivery.delivery,
+            tasks: deps.inbox.tasks,
+            handoff: (id) => {
+              const task = ledger.getTask(id)
+              return task && deliveryDetail(ledger, task, { forUser: true }).handoff
+            },
+            marks: (id) => {
+              const marks = ledger.taskObservation(id)
+              return { external: marks?.external != null, readonly: marks?.readonly === true }
+            },
+            projects: () => loadProjectNames(home, hide),
+            names: async () => roleNames(await readRoles(home), hide),
+            candidates: async (workspace) =>
+              (await readRoles(home))
+                .filter((r) => r.workspaces.includes(workspace))
+                .map((r) => ({
+                  id: r.id,
+                  name: r.name,
+                  can_create: r.can.includes('task_create'),
+                  reads_external: r.reads_external,
+                })),
+            deliverables: () =>
+              listDeliverables(home, { registry: CHECKERS, registeredSecrets }).entries.flatMap(
+                (e) => (e.ok ? [{ name: e.name, title: e.title }] : []),
+              ),
+            registeredSecrets,
+            now,
+          },
+          gate,
+        )
+      : null
     if (deps.sources) {
       mountSourcePages(
         app,
@@ -597,6 +644,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...deps.sources,
           ...(outcomes ? { outcomes } : {}),
           ...(board ? { board: board.read } : {}),
+          entry: chatPages?.entryModel ?? null,
           ...(deps.flows ? { flows: deps.flows.flows } : {}),
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,

@@ -7,7 +7,6 @@ import {
   type LedgerEvent,
   type Operation,
   operations,
-  ROLE_SESSION_SUMMARIES,
   roleSessionToolDescriptions,
   roleToolInput,
 } from '@raindown/core'
@@ -113,22 +112,12 @@ test('反向：别处写一条、认得它们的文件里写一条，都报', ()
 
 // ---------- 打开之后的清单 ----------
 
-/** 六个基本工具合计的上限；两路各能多多少（add-conversation D16、add-flows D14）。 */
+/** 六个基本工具合计的上限；工作流能多多少（add-conversation D16、add-flows D14）。 */
 const LIST_MAX = 3600
 const FLOW_MAX = 85
-const CHAT_MAX = 300
-/** 两路一起缩过的说明，打开时照着换（add-conversation D16）。 */
-const SHORT = {
-  task_show:
-    '重读任务说明，没放全的按说明里的 more 读：section=contract 是完整的要求和约定；history 是历史，续页填上一页的 until_seq、next.seq、next.part',
-  raindown_report: (ROLE_SESSION_SUMMARIES.raindown_report as string).replace(
-    'claim_id 填领取时拿到的，',
-    '',
-  ),
-}
 
 /** 和 `tools/list` 的响应一样长：外壳加每个工具。 */
-function listed(open: { flow: boolean; short: boolean }): number {
+function listed(open: { flow: boolean }): number {
   const tools = roleSessionToolDescriptions(operations as readonly Operation<never, unknown>[], [])
   const list = tools.map(({ op, name, description }) => {
     const flow =
@@ -137,28 +126,24 @@ function listed(open: { flow: boolean; short: boolean }): number {
         : name === 'task_show'
           ? (roleToolInput(op) as unknown as z.ZodObject).extend(flowShowToolFields)
           : roleToolInput(op)
-    const params =
-      open.short && name === 'raindown_report'
-        ? { ...op.roleParams, claim_id: '领取编号' }
-        : op.roleParams
     return {
       name,
-      description: open.short ? (SHORT[name as keyof typeof SHORT] ?? description) : description,
+      description,
       inputSchema: toolInputSchema(
         { input: (open.flow ? flow : roleToolInput(op)) as never },
-        params,
+        op.roleParams,
       ),
     }
   })
   return JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: list } }).length
 }
 
-test('打开之后：工作流只多三个参数名，连同对话预留的一起不超过上限', () => {
-  const now = listed({ flow: false, short: false })
-  const flow = listed({ flow: true, short: false })
+test('打开之后：工作流只多三个参数名，连同对话的一起不超过上限', () => {
+  const now = listed({ flow: false })
+  const flow = listed({ flow: true })
   expect(flow - now).toBeGreaterThan(0)
   expect(flow - now).toBeLessThanOrEqual(FLOW_MAX)
-  expect(listed({ flow: true, short: true }) + CHAT_MAX).toBeLessThanOrEqual(LIST_MAX)
+  expect(flow).toBeLessThanOrEqual(LIST_MAX)
   // 现在列出的参数里还没有它们。
   for (const op of operations as readonly Operation<never, unknown>[])
     if (op.name === 'raindown_report' || op.name === 'task_show') {

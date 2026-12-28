@@ -5,15 +5,16 @@ import { CHAT_DONE_MAX, isTurnId, mergeMsgs, routeProblems, turnId } from '../le
 import { taskId } from '../ledger/common.ts'
 import { claimId, SUBMISSION_IDEMPOTENCY_KEY_MAX } from '../ledger/delivery.ts'
 import { taskTitle } from '../ledger/task.ts'
-import { DELIVERY_REPORT_STATUSES, DELIVERY_UNSUPPORTED_STATUSES } from '../ledger/worker-report.ts'
+import {
+  DELIVERY_REPORT_STATUSES,
+  isUnsupportedDeliveryStatus,
+  raindownReportInput,
+} from '../ledger/worker-report.ts'
 import { codePoints, parseRoleActor, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { issueDetail, problemText } from '../validation-issue.ts'
 
-/**
- * bot 那一头的对话：领取、回话、翻前文的格式（add-conversation D2、D3、D7、D8）。中枢和测试先用；
- * 对外的工具、接口和角色收发的版本由第 7 块一次接上。
- */
+/** bot 那一头的对话：领取、回话、翻前文的格式（add-conversation D2、D3、D7、D8）。 */
 
 /** 一句话最多几个字，使用者说的和 bot 回的一样。 */
 export const CHAT_TEXT_MAX = 2000
@@ -65,8 +66,10 @@ export type RoomLeft = z.infer<typeof roomLeft>
 export const CHAT_SEEN_RE = new RegExp(`${CHAT_ID_RE.source.slice(0, -1)}:[1-9][0-9]*$`)
 export const chatSeen = z.string().regex(CHAT_SEEN_RE)
 
-/** 领取的请求体：带不带编号都一样。没有 `seen` 的就是现在的空请求。 */
-export const chatClaimRequest = z.strictObject({ seen: chatSeen.optional() })
+/** 领取的请求体：带不带编号都一样，任务和对话也一样。 */
+export const chatClaimRequest = z.strictObject({
+  seen: chatSeen.optional().meta({ description: '上次回执里的 seen：不再重给那之前的前文' }),
+})
 
 // ---------- 领取 ----------
 
@@ -320,19 +323,34 @@ export const chatReportData = z.union([
 ])
 export type ChatReportData = z.infer<typeof chatReportData>
 
-/** 打开之后任务能报的几种；`approval` 见 `openDeliveryReportRequest`。 */
-export const TASK_REPORT_STATUSES = [
-  ...DELIVERY_REPORT_STATUSES.filter(
-    (s) => !(DELIVERY_UNSUPPORTED_STATUSES as readonly string[]).includes(s),
-  ),
-  'approval',
-]
+/** 任务能报的几种。 */
+export const TASK_REPORT_STATUSES = DELIVERY_REPORT_STATUSES.filter(
+  (s) => !isUnsupportedDeliveryStatus(s),
+)
 
 /**
  * 领取、查看、上报的编号：任务的，或 `q-` 开头的一轮对话。任务编号的写法本来就盖得住轮次编号，
  * 归哪一种看 `isTurnId`。
  */
 export const reportId = taskId
+
+const looseList = z.array(z.looseObject({})).optional()
+
+/**
+ * 角色会话里 `raindown_report` 列出的参数：任务和对话合用一个工具（D3）。`knowledge`、`did`、`actions`
+ * 在清单里只列成对象，写法放在说明里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
+ */
+export const roleReportInput = raindownReportInput.extend({
+  id: reportId,
+  status: z.enum(
+    [...TASK_REPORT_STATUSES, ...CHAT_REPORT_STATUSES].filter((s, i, all) => all.indexOf(s) === i),
+  ),
+  knowledge: z.looseObject({}).optional(),
+  did: looseList,
+  actions: looseList,
+  seen_note: z.string().optional(),
+})
+export type RoleReportInput = z.infer<typeof roleReportInput>
 
 /** 编号和状态对不上时的说明；对得上返回 null。编号是 `q-` 开头的归对话，其余归任务。 */
 export function reportStatusProblem(id: string, status: unknown): string | null {

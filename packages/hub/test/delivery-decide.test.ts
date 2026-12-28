@@ -434,6 +434,7 @@ describe('收件箱', () => {
         {
           path: '/',
           app: createUiApp({
+            chats: null,
             sessions,
             inbox: e.inboxDeps,
             port: () => PORT,

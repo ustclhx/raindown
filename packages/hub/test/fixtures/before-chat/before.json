@@ -1,0 +1,2724 @@
+{
+  "ids": {
+    "queued": "t-20261221-020000-2a505e",
+    "unassigned": "t-20261221-020000-9e8f22",
+    "running": "t-20261221-020000-f56a47",
+    "asking": "t-20261221-020000-1092ec",
+    "verifying": "t-20261221-020000-81a5ee",
+    "auto": "t-20261221-020000-e313b2",
+    "failed": "t-20261221-020000-5a5832",
+    "cancelled": "t-20261221-020000-e12f19",
+    "role_made": "t-20261221-020000-909c52",
+    "suggestion": "sg-d1d4ee5e7884",
+    "kb_suggestion": "sg-abd787bb2939"
+  },
+  "read": {
+    "/v1/tasks?limit=100": {
+      "tasks": [
+        {
+          "id": "t-20261221-020000-81a5ee",
+          "workspace": "ws/demo",
+          "status": "verifying",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：verifying",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": true,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": {
+            "claim_id": "c-37e91e6a38295bd0",
+            "task_id": "t-20261221-020000-81a5ee",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": "2026-12-21T02:00:00.000Z",
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          },
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": "2026-12-21T02:00:00.000Z",
+          "finished_at": null,
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "waiting-human-review"
+        },
+        {
+          "id": "t-20261221-020000-1092ec",
+          "workspace": "ws/demo",
+          "status": "blocked",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：asking",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": {
+            "claim_id": "c-523c78cf890049f2",
+            "task_id": "t-20261221-020000-1092ec",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": "2026-12-21T02:00:00.000Z",
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          },
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": "2026-12-21T02:00:00.000Z",
+          "finished_at": null,
+          "blocked": {
+            "reason": "question",
+            "message": "说明",
+            "basis": "reported",
+            "question": {
+              "text": "用哪个？",
+              "options": [
+                { "label": "A", "description": "短的" },
+                { "label": "B", "description": "长的" }
+              ],
+              "recommended": "A"
+            }
+          },
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "waiting-human-answer"
+        },
+        {
+          "id": "t-20261221-020000-2a505e",
+          "workspace": "ws/demo",
+          "status": "queued",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：queued",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:15:00.000Z",
+          "started_at": null,
+          "finished_at": null,
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "waiting-human-reassign"
+        },
+        {
+          "id": "t-20261221-020000-909c52",
+          "workspace": "ws/demo",
+          "status": "queued",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：角色建的",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": null,
+          "finished_at": null,
+          "blocked": null,
+          "created_by": "role:demo-bot",
+          "mandate": {
+            "created_by": "role:demo-bot",
+            "origin": "role:demo-bot",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "unclaimed"
+        },
+        {
+          "id": "t-20261221-020000-e12f19",
+          "workspace": "ws/demo",
+          "status": "cancelled",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：cancelled",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": null,
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": null,
+          "finished_at": "2026-12-21T02:00:00.000Z",
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": null
+        },
+        {
+          "id": "t-20261221-020000-5a5832",
+          "workspace": "ws/demo",
+          "status": "failed",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：failed",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": "2026-12-21T02:00:00.000Z",
+          "finished_at": "2026-12-21T02:00:00.000Z",
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": null
+        },
+        {
+          "id": "t-20261221-020000-e313b2",
+          "workspace": "ws/demo",
+          "status": "done",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：auto",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": "2026-12-21T02:00:00.000Z",
+          "finished_at": "2026-12-21T02:00:00.000Z",
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": null,
+          "auto_accepted": true
+        },
+        {
+          "id": "t-20261221-020000-f56a47",
+          "workspace": "ws/demo",
+          "status": "running",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：running",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false,
+            "assignee": "aa"
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": "aa",
+          "claim": {
+            "claim_id": "c-065bcbe6a4105225",
+            "task_id": "t-20261221-020000-f56a47",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": null,
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          },
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": "2026-12-21T02:00:00.000Z",
+          "finished_at": null,
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "working"
+        },
+        {
+          "id": "t-20261221-020000-9e8f22",
+          "workspace": "ws/demo",
+          "status": "queued",
+          "contract": {
+            "kind": "delivery",
+            "goal": "旧任务：unassigned",
+            "workspace": "ws/demo",
+            "owner": "user",
+            "deliverable": "general",
+            "owner_sign_off": false
+          },
+          "deliverable": {
+            "name": "general",
+            "version": "6584c6d6fc1d3184",
+            "spec": {
+              "title": "通用交付",
+              "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+              "fields": [
+                {
+                  "name": "output",
+                  "label": "产出在哪",
+                  "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                  "type": "text",
+                  "max_length": 2000
+                },
+                {
+                  "name": "evidence",
+                  "label": "证据线索",
+                  "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                  "type": "evidence",
+                  "max_items": 5
+                }
+              ],
+              "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+              "observation": null
+            }
+          },
+          "assignee": null,
+          "claim": null,
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "started_at": null,
+          "finished_at": null,
+          "blocked": null,
+          "created_by": "user",
+          "mandate": {
+            "created_by": "user",
+            "origin": "user",
+            "policy_version": "4f53cda18c2b",
+            "matched_rules": []
+          },
+          "stage": "unclaimed"
+        }
+      ]
+    },
+    "/v1/inbox": {
+      "items": [
+        {
+          "id": "blk.9",
+          "short_id": "a",
+          "level": "interrupt",
+          "source": "task",
+          "source_ref": "t-20261221-020000-1092ec",
+          "reason": "question",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-1092ec",
+          "title": "[ws/demo] 提问：旧任务：asking",
+          "body": "用哪个？\nA（推荐）：短的\nB：长的",
+          "actions": ["reply"],
+          "options": ["A", "B"],
+          "state": "open",
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "created_by": "hub",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "deferred_until": null,
+          "pushed_at": null,
+          "channels": [],
+          "closed": null,
+          "task_stage": "waiting-human-answer"
+        },
+        {
+          "id": "pick.30",
+          "short_id": "v",
+          "level": "interrupt",
+          "source": "pick",
+          "source_ref": "t-20261221-020000-2a505e",
+          "reason": null,
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-2a505e",
+          "title": "没人来领：旧任务：queued",
+          "body": "来源：没人来领\n这张任务指给了角色 aa，从 2026-12-21 10:00 进入待领时起等了 15 分钟，一直没人来领。\n任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。\n你可以在任务页转给别的角色、点“领取”自己接手，或者取消。\n想调整它怎么收通知、等多久，去角色页：/ui/roles/aa\n有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。",
+          "actions": [],
+          "state": "open",
+          "created_at": "2026-12-21T02:15:00.000Z",
+          "created_by": "hub",
+          "updated_at": "2026-12-21T02:15:00.000Z",
+          "deferred_until": null,
+          "pushed_at": null,
+          "channels": [],
+          "closed": null,
+          "task_stage": "waiting-human-reassign"
+        },
+        {
+          "id": "sug.sg-d1d4ee5e7884",
+          "short_id": "r",
+          "level": "decide",
+          "source": "suggestion",
+          "source_ref": "sg-d1d4ee5e7884",
+          "reason": null,
+          "workspace": "ws/demo",
+          "task_id": null,
+          "title": "建议：把超时调长",
+          "body": "demo-bot 提的建议\n理由：最近常超时\n涉及：配置",
+          "actions": [],
+          "state": "open",
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "created_by": "hub",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "deferred_until": null,
+          "pushed_at": null,
+          "channels": [],
+          "closed": null
+        },
+        {
+          "id": "sug.sg-abd787bb2939",
+          "short_id": "t",
+          "level": "decide",
+          "source": "suggestion",
+          "source_ref": "sg-abd787bb2939",
+          "reason": null,
+          "workspace": "ws/demo",
+          "task_id": null,
+          "title": "知识修改：internal/old-note",
+          "body": "bb 提的知识修改\n理由：记下来",
+          "actions": [],
+          "state": "open",
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "created_by": "hub",
+          "updated_at": "2026-12-21T02:00:00.000Z",
+          "deferred_until": null,
+          "pushed_at": null,
+          "channels": [],
+          "closed": null
+        }
+      ]
+    },
+    "/v1/suggestions": {
+      "suggestions": [
+        {
+          "id": "sg-abd787bb2939",
+          "workspace": "ws/demo",
+          "by": "bb",
+          "kind": "kb_diff",
+          "title": "知识修改：internal/old-note",
+          "state": "pending",
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "external": false
+        },
+        {
+          "id": "sg-d1d4ee5e7884",
+          "workspace": "ws/demo",
+          "by": "demo-bot",
+          "kind": "task",
+          "title": "把超时调长",
+          "state": "pending",
+          "created_at": "2026-12-21T02:00:00.000Z",
+          "external": false
+        }
+      ]
+    },
+    "/v1/tasks/t-20261221-020000-2a505e": {
+      "task": {
+        "id": "t-20261221-020000-2a505e",
+        "workspace": "ws/demo",
+        "status": "queued",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：queued",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:15:00.000Z",
+        "started_at": null,
+        "finished_at": null,
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "waiting-human-reassign"
+      },
+      "events": [
+        {
+          "seq": 3,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-2a505e",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：queued",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 30,
+          "ts": "2026-12-21T02:15:00.000Z",
+          "type": "task.pickup_overdue",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-2a505e",
+          "actor": "hub",
+          "payload": { "queued_seq": 3, "role": "aa" }
+        },
+        {
+          "seq": 31,
+          "ts": "2026-12-21T02:15:00.000Z",
+          "type": "inbox.item_created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-2a505e",
+          "actor": "hub",
+          "payload": {
+            "item_id": "pick.30",
+            "level": "interrupt",
+            "source": "pick",
+            "source_ref": "t-20261221-020000-2a505e",
+            "title": "没人来领：旧任务：queued",
+            "body": "来源：没人来领\n这张任务指给了角色 aa，从 2026-12-21 10:00 进入待领时起等了 15 分钟，一直没人来领。\n任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。\n你可以在任务页转给别的角色、点“领取”自己接手，或者取消。\n想调整它怎么收通知、等多久，去角色页：/ui/roles/aa\n有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。",
+            "actions": [],
+            "source_seq": 30
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [],
+        "submissions": [],
+        "record": {
+          "handled_by": null,
+          "handled_active": false,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": null,
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-9e8f22": {
+      "task": {
+        "id": "t-20261221-020000-9e8f22",
+        "workspace": "ws/demo",
+        "status": "queued",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：unassigned",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": null,
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": null,
+        "finished_at": null,
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "unclaimed"
+      },
+      "events": [
+        {
+          "seq": 4,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-9e8f22",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：unassigned",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [],
+        "submissions": [],
+        "record": {
+          "handled_by": null,
+          "handled_active": false,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": null,
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-f56a47": {
+      "task": {
+        "id": "t-20261221-020000-f56a47",
+        "workspace": "ws/demo",
+        "status": "running",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：running",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": {
+          "claim_id": "c-065bcbe6a4105225",
+          "task_id": "t-20261221-020000-f56a47",
+          "claimant": "role:aa",
+          "credential": {
+            "id": "tok_000000000002",
+            "role_id": "aa",
+            "kind": "automated",
+            "delegate": false
+          },
+          "assigned_by": null,
+          "due_at": "2026-12-21T04:00:00.000Z",
+          "paused_at": null,
+          "claimed_at": "2026-12-21T02:00:00.000Z",
+          "state": "active",
+          "ended_at": null,
+          "end_reason": null
+        },
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": "2026-12-21T02:00:00.000Z",
+        "finished_at": null,
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "working"
+      },
+      "events": [
+        {
+          "seq": 5,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-f56a47",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：running",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 6,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.claimed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-f56a47",
+          "actor": "role:aa",
+          "payload": {
+            "claim_id": "c-065bcbe6a4105225",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "due_at": "2026-12-21T04:00:00.000Z"
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [
+          {
+            "claim_id": "c-065bcbe6a4105225",
+            "task_id": "t-20261221-020000-f56a47",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": null,
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          }
+        ],
+        "submissions": [],
+        "record": {
+          "handled_by": "role:aa",
+          "handled_active": true,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": "c-065bcbe6a4105225",
+          "pending_submission_id": null,
+          "stop_required": true
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-1092ec": {
+      "task": {
+        "id": "t-20261221-020000-1092ec",
+        "workspace": "ws/demo",
+        "status": "blocked",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：asking",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": {
+          "claim_id": "c-523c78cf890049f2",
+          "task_id": "t-20261221-020000-1092ec",
+          "claimant": "role:aa",
+          "credential": {
+            "id": "tok_000000000002",
+            "role_id": "aa",
+            "kind": "automated",
+            "delegate": false
+          },
+          "assigned_by": null,
+          "due_at": "2026-12-21T04:00:00.000Z",
+          "paused_at": "2026-12-21T02:00:00.000Z",
+          "claimed_at": "2026-12-21T02:00:00.000Z",
+          "state": "active",
+          "ended_at": null,
+          "end_reason": null
+        },
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": "2026-12-21T02:00:00.000Z",
+        "finished_at": null,
+        "blocked": {
+          "reason": "question",
+          "message": "说明",
+          "basis": "reported",
+          "question": {
+            "text": "用哪个？",
+            "options": [
+              { "label": "A", "description": "短的" },
+              { "label": "B", "description": "长的" }
+            ],
+            "recommended": "A"
+          }
+        },
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "waiting-human-answer"
+      },
+      "events": [
+        {
+          "seq": 7,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-1092ec",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：asking",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 8,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.claimed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-1092ec",
+          "actor": "role:aa",
+          "payload": {
+            "claim_id": "c-523c78cf890049f2",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "due_at": "2026-12-21T04:00:00.000Z"
+          }
+        },
+        {
+          "seq": 9,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.blocked",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-1092ec",
+          "actor": "role:aa",
+          "payload": {
+            "reason": "question",
+            "message": "说明",
+            "basis": "reported",
+            "question": {
+              "text": "用哪个？",
+              "options": [
+                { "label": "A", "description": "短的" },
+                { "label": "B", "description": "长的" }
+              ],
+              "recommended": "A"
+            },
+            "report": {
+              "key": "k:6e99d1912563f14121e4e99a14ea65fb569e718a9c12c284f3ef8dcc8f11122a",
+              "digest": "87415c4e0f04e8f6ea9742f13c3905072e05dd5fab501d2696a994e9dd867d84"
+            }
+          }
+        },
+        {
+          "seq": 10,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "inbox.item_created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-1092ec",
+          "actor": "hub",
+          "payload": {
+            "item_id": "blk.9",
+            "level": "interrupt",
+            "source": "task",
+            "source_ref": "t-20261221-020000-1092ec",
+            "reason": "question",
+            "title": "[ws/demo] 提问：旧任务：asking",
+            "body": "用哪个？\nA（推荐）：短的\nB：长的",
+            "actions": ["reply"],
+            "options": ["A", "B"],
+            "source_seq": 9
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [
+          {
+            "claim_id": "c-523c78cf890049f2",
+            "task_id": "t-20261221-020000-1092ec",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": "2026-12-21T02:00:00.000Z",
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          }
+        ],
+        "submissions": [],
+        "record": {
+          "handled_by": "role:aa",
+          "handled_active": true,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": "c-523c78cf890049f2",
+          "pending_submission_id": null,
+          "stop_required": true
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-81a5ee": {
+      "task": {
+        "id": "t-20261221-020000-81a5ee",
+        "workspace": "ws/demo",
+        "status": "verifying",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：verifying",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": true,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": {
+          "claim_id": "c-37e91e6a38295bd0",
+          "task_id": "t-20261221-020000-81a5ee",
+          "claimant": "role:aa",
+          "credential": {
+            "id": "tok_000000000002",
+            "role_id": "aa",
+            "kind": "automated",
+            "delegate": false
+          },
+          "assigned_by": null,
+          "due_at": "2026-12-21T04:00:00.000Z",
+          "paused_at": "2026-12-21T02:00:00.000Z",
+          "claimed_at": "2026-12-21T02:00:00.000Z",
+          "state": "active",
+          "ended_at": null,
+          "end_reason": null
+        },
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": "2026-12-21T02:00:00.000Z",
+        "finished_at": null,
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "waiting-human-review"
+      },
+      "events": [
+        {
+          "seq": 11,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-81a5ee",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：verifying",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": true,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 12,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.claimed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-81a5ee",
+          "actor": "role:aa",
+          "payload": {
+            "claim_id": "c-37e91e6a38295bd0",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "due_at": "2026-12-21T04:00:00.000Z"
+          }
+        },
+        {
+          "seq": 13,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.submitted",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-81a5ee",
+          "actor": "role:aa",
+          "payload": {
+            "submission_id": "s-87c2e9a2ac37050c",
+            "claim_id": "c-37e91e6a38295bd0",
+            "submit_key": "k:feaedce15852eb933efa35dd212ff9cdb0986ee029d2426f217175d980c2e72c",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null,
+            "digest": "eb7ecd9ed020d237312f277c7ae6285ef12aa8b87e0bce2f2873ee17bb09fe12",
+            "summary": "说明",
+            "fields": [{ "name": "output", "type": "text", "text": "见文档" }],
+            "deliverable_version": "6584c6d6fc1d3184"
+          }
+        },
+        {
+          "seq": 14,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.checked",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-81a5ee",
+          "actor": "hub",
+          "payload": {
+            "submission_id": "s-87c2e9a2ac37050c",
+            "results": [
+              { "index": 0, "checker": "required_fields", "phase": "intake", "outcome": "pass" }
+            ]
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [
+          {
+            "claim_id": "c-37e91e6a38295bd0",
+            "task_id": "t-20261221-020000-81a5ee",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": "2026-12-21T02:00:00.000Z",
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "active",
+            "ended_at": null,
+            "end_reason": null
+          }
+        ],
+        "submissions": [
+          {
+            "submission_id": "s-87c2e9a2ac37050c",
+            "task_id": "t-20261221-020000-81a5ee",
+            "claim_id": "c-37e91e6a38295bd0",
+            "submitted_by": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null,
+            "summary": "说明",
+            "fields": [{ "name": "output", "type": "text", "text": "见文档" }],
+            "deliverable_version": "6584c6d6fc1d3184",
+            "submitted_at": "2026-12-21T02:00:00.000Z",
+            "checks": [
+              { "index": 0, "checker": "required_fields", "phase": "intake", "outcome": "pass" }
+            ],
+            "state": "pending",
+            "decision": null
+          }
+        ],
+        "record": {
+          "handled_by": "role:aa",
+          "handled_active": true,
+          "submitted": {
+            "submission_id": "s-87c2e9a2ac37050c",
+            "submitted_by": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null
+          },
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": "c-37e91e6a38295bd0",
+          "pending_submission_id": "s-87c2e9a2ac37050c",
+          "stop_required": true
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-e313b2": {
+      "task": {
+        "id": "t-20261221-020000-e313b2",
+        "workspace": "ws/demo",
+        "status": "done",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：auto",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": "2026-12-21T02:00:00.000Z",
+        "finished_at": "2026-12-21T02:00:00.000Z",
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": null,
+        "auto_accepted": true
+      },
+      "events": [
+        {
+          "seq": 15,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e313b2",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：auto",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 16,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.claimed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e313b2",
+          "actor": "role:aa",
+          "payload": {
+            "claim_id": "c-b5475181d14aeb04",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "due_at": "2026-12-21T04:00:00.000Z"
+          }
+        },
+        {
+          "seq": 17,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.submitted",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e313b2",
+          "actor": "role:aa",
+          "payload": {
+            "submission_id": "s-e33dc3d24ea69e09",
+            "claim_id": "c-b5475181d14aeb04",
+            "submit_key": "k:62936528938d1a13027a9ba43f243469c865239d8ae715f33f364099dc68ae64",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null,
+            "digest": "eb7ecd9ed020d237312f277c7ae6285ef12aa8b87e0bce2f2873ee17bb09fe12",
+            "summary": "说明",
+            "fields": [{ "name": "output", "type": "text", "text": "见文档" }],
+            "deliverable_version": "6584c6d6fc1d3184"
+          }
+        },
+        {
+          "seq": 18,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.checked",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e313b2",
+          "actor": "hub",
+          "payload": {
+            "submission_id": "s-e33dc3d24ea69e09",
+            "results": [
+              { "index": 0, "checker": "required_fields", "phase": "intake", "outcome": "pass" }
+            ]
+          }
+        },
+        {
+          "seq": 19,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.auto_accepted",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e313b2",
+          "actor": "hub",
+          "payload": { "submission_id": "s-e33dc3d24ea69e09" }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [
+          {
+            "claim_id": "c-b5475181d14aeb04",
+            "task_id": "t-20261221-020000-e313b2",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": "2026-12-21T02:00:00.000Z",
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "ended",
+            "ended_at": "2026-12-21T02:00:00.000Z",
+            "end_reason": "done"
+          }
+        ],
+        "submissions": [
+          {
+            "submission_id": "s-e33dc3d24ea69e09",
+            "task_id": "t-20261221-020000-e313b2",
+            "claim_id": "c-b5475181d14aeb04",
+            "submitted_by": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null,
+            "summary": "说明",
+            "fields": [{ "name": "output", "type": "text", "text": "见文档" }],
+            "deliverable_version": "6584c6d6fc1d3184",
+            "submitted_at": "2026-12-21T02:00:00.000Z",
+            "checks": [
+              { "index": 0, "checker": "required_fields", "phase": "intake", "outcome": "pass" }
+            ],
+            "state": "auto_accepted",
+            "decision": null
+          }
+        ],
+        "record": {
+          "handled_by": "role:aa",
+          "handled_active": false,
+          "submitted": {
+            "submission_id": "s-e33dc3d24ea69e09",
+            "submitted_by": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "on_behalf_of": null
+          },
+          "signed": null,
+          "auto_accepted": true
+        },
+        "handoff": {
+          "latest_claim_id": "c-b5475181d14aeb04",
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-5a5832": {
+      "task": {
+        "id": "t-20261221-020000-5a5832",
+        "workspace": "ws/demo",
+        "status": "failed",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：failed",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": "2026-12-21T02:00:00.000Z",
+        "finished_at": "2026-12-21T02:00:00.000Z",
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": null
+      },
+      "events": [
+        {
+          "seq": 20,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-5a5832",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：failed",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "wake_plan": { "role": "aa", "pickup_minutes": 15 },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 21,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.claimed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-5a5832",
+          "actor": "role:aa",
+          "payload": {
+            "claim_id": "c-a541848082e5aad9",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "due_at": "2026-12-21T04:00:00.000Z"
+          }
+        },
+        {
+          "seq": 22,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.failed",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-5a5832",
+          "actor": "role:aa",
+          "payload": {
+            "message": "缺材料",
+            "report": {
+              "key": "k:a73130b32da9d57871a5b23e1819e12f0b2b8f5b547e18f3278ca9162860bede",
+              "digest": "f4ea237f4972776789527eff5210780668466e649b2638f927399ea519240be4"
+            }
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [
+          {
+            "claim_id": "c-a541848082e5aad9",
+            "task_id": "t-20261221-020000-5a5832",
+            "claimant": "role:aa",
+            "credential": {
+              "id": "tok_000000000002",
+              "role_id": "aa",
+              "kind": "automated",
+              "delegate": false
+            },
+            "assigned_by": null,
+            "due_at": "2026-12-21T04:00:00.000Z",
+            "paused_at": null,
+            "claimed_at": "2026-12-21T02:00:00.000Z",
+            "state": "ended",
+            "ended_at": "2026-12-21T02:00:00.000Z",
+            "end_reason": "failed"
+          }
+        ],
+        "submissions": [],
+        "record": {
+          "handled_by": "role:aa",
+          "handled_active": false,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": "c-a541848082e5aad9",
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-e12f19": {
+      "task": {
+        "id": "t-20261221-020000-e12f19",
+        "workspace": "ws/demo",
+        "status": "cancelled",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：cancelled",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": null,
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": null,
+        "finished_at": "2026-12-21T02:00:00.000Z",
+        "blocked": null,
+        "created_by": "user",
+        "mandate": {
+          "created_by": "user",
+          "origin": "user",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": null
+      },
+      "events": [
+        {
+          "seq": 23,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e12f19",
+          "actor": "user",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：cancelled",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false
+            },
+            "mandate": {
+              "created_by": "user",
+              "origin": "user",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        },
+        {
+          "seq": 24,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.cancelled",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-e12f19",
+          "actor": "user",
+          "payload": {}
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [],
+        "submissions": [],
+        "record": {
+          "handled_by": null,
+          "handled_active": false,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": null,
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/tasks/t-20261221-020000-909c52": {
+      "task": {
+        "id": "t-20261221-020000-909c52",
+        "workspace": "ws/demo",
+        "status": "queued",
+        "contract": {
+          "kind": "delivery",
+          "goal": "旧任务：角色建的",
+          "workspace": "ws/demo",
+          "owner": "user",
+          "deliverable": "general",
+          "owner_sign_off": false,
+          "assignee": "aa"
+        },
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "assignee": "aa",
+        "claim": null,
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "updated_at": "2026-12-21T02:00:00.000Z",
+        "started_at": null,
+        "finished_at": null,
+        "blocked": null,
+        "created_by": "role:demo-bot",
+        "mandate": {
+          "created_by": "role:demo-bot",
+          "origin": "role:demo-bot",
+          "policy_version": "4f53cda18c2b",
+          "matched_rules": []
+        },
+        "stage": "unclaimed"
+      },
+      "events": [
+        {
+          "seq": 25,
+          "ts": "2026-12-21T02:00:00.000Z",
+          "type": "task.created",
+          "workspace": "ws/demo",
+          "task_id": "t-20261221-020000-909c52",
+          "actor": "role:demo-bot",
+          "payload": {
+            "contract": {
+              "kind": "delivery",
+              "goal": "旧任务：角色建的",
+              "workspace": "ws/demo",
+              "owner": "user",
+              "deliverable": "general",
+              "owner_sign_off": false,
+              "assignee": "aa"
+            },
+            "mandate": {
+              "created_by": "role:demo-bot",
+              "origin": "role:demo-bot",
+              "policy_version": "4f53cda18c2b",
+              "matched_rules": []
+            },
+            "deliverable": {
+              "name": "general",
+              "version": "6584c6d6fc1d3184",
+              "spec": {
+                "title": "通用交付",
+                "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+                "fields": [
+                  {
+                    "name": "output",
+                    "label": "产出在哪",
+                    "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                    "type": "text",
+                    "max_length": 2000
+                  },
+                  {
+                    "name": "evidence",
+                    "label": "证据线索",
+                    "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                    "type": "evidence",
+                    "max_items": 5
+                  }
+                ],
+                "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+                "observation": null
+              }
+            },
+            "knowledge": {
+              "state": "ok",
+              "commit": "46e63d1bcc1985e6e65afa88bc02f28b4fc428d4",
+              "norms": [],
+              "norms_omitted": 0,
+              "skills": []
+            }
+          }
+        }
+      ],
+      "replies": [],
+      "delivery": {
+        "deliverable": {
+          "name": "general",
+          "version": "6584c6d6fc1d3184",
+          "spec": {
+            "title": "通用交付",
+            "description": "适合大多数一次性的工作，交的时候说清产出在哪。",
+            "fields": [
+              {
+                "name": "output",
+                "label": "产出在哪",
+                "help": "例如文件位置、页面地址或提交编号，写一句话说清楚",
+                "type": "text",
+                "max_length": 2000
+              },
+              {
+                "name": "evidence",
+                "label": "证据线索",
+                "help": "能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>",
+                "type": "evidence",
+                "max_items": 5
+              }
+            ],
+            "checks": [{ "checker": "required_fields", "params": { "fields": ["output"] } }],
+            "observation": null
+          }
+        },
+        "claims": [],
+        "submissions": [],
+        "record": {
+          "handled_by": null,
+          "handled_active": false,
+          "submitted": null,
+          "signed": null,
+          "auto_accepted": false
+        },
+        "handoff": {
+          "latest_claim_id": null,
+          "pending_submission_id": null,
+          "stop_required": false
+        },
+        "rejected": [],
+        "evidence": null
+      }
+    },
+    "/v1/suggestions/sg-d1d4ee5e7884": {
+      "suggestion": {
+        "id": "sg-d1d4ee5e7884",
+        "workspace": "ws/demo",
+        "by": "demo-bot",
+        "kind": "task",
+        "title": "把超时调长",
+        "state": "pending",
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "external": false
+      },
+      "content": {
+        "id": "sg-d1d4ee5e7884",
+        "workspace": "ws/demo",
+        "by": "demo-bot",
+        "why": "最近常超时",
+        "touches": ["config"],
+        "digest": "80c64949e68bd3007a0ddcc8e60a4460d47e5d3ff90d570cf0f69412b1859023",
+        "kind": "task",
+        "task": { "goal": "把超时调长", "assignee": "aa" }
+      },
+      "by_in_scope": true,
+      "candidate": {
+        "assignee": "aa",
+        "assignee_kind": "automated",
+        "deliverable": { "name": "general", "version": "6584c6d6fc1d3184" },
+        "readonly": false,
+        "owner_sign_off": false,
+        "goal": "把超时调长",
+        "fingerprint": "15b74cdd3aba64e81c9a57053912f61e918d4fedfa21d7b714864354d116512b"
+      }
+    },
+    "/v1/suggestions/sg-abd787bb2939": {
+      "suggestion": {
+        "id": "sg-abd787bb2939",
+        "workspace": "ws/demo",
+        "by": "bb",
+        "kind": "kb_diff",
+        "title": "知识修改：internal/old-note",
+        "state": "pending",
+        "created_at": "2026-12-21T02:00:00.000Z",
+        "external": false
+      },
+      "content": {
+        "id": "sg-abd787bb2939",
+        "workspace": "ws/demo",
+        "by": "bb",
+        "why": "记下来",
+        "touches": ["other"],
+        "target": "internal/old-note",
+        "digest": "fa9d693ac817d1f0057076b75658053b4eb53193d04f081f76b8c01f6556e61f",
+        "kind": "kb_diff",
+        "kb_diff": {
+          "tier": "internal",
+          "path": "internal/old-note",
+          "base": null,
+          "after": "---\ntype: note\ntitle: 旧笔记\nsummary: 旧笔记\nworkspace: ws/demo\n---\n正文\n",
+          "after_digest": "f3108049b61fc7a3ead4773b3072f8b7b9548a7550f9fe67107ebd01ec104eb6"
+        },
+        "lane": { "auto": false, "reasons": ["no_reliable_source"] }
+      },
+      "by_in_scope": true,
+      "kb_review": {
+        "state": "ready",
+        "current": null,
+        "diff": "--- /dev/null\n+++ b/internal/old-note.md\n+---\n+type: note\n+title: 旧笔记\n+summary: 旧笔记\n+workspace: ws/demo\n+---\n+正文\n",
+        "fingerprint": "7f9e1637a3eb63a5b17cde8e9bd9023e18d2a2a8157f8cf314e9548fbe28bc07",
+        "research": []
+      }
+    }
+  }
+}

@@ -24,7 +24,7 @@ import type { FC, ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
 import type { TaskRun } from './flow-words.ts'
 import type { BoardLayout } from './forms.ts'
-import { Time } from './page.tsx'
+import { chatHref, Time } from './page.tsx'
 import {
   type BoardProgress,
   interleave,
@@ -35,10 +35,10 @@ import {
 import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { external, LastRead, relayedText, taskHref } from './task-shared.tsx'
-import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
+import { CHAT_ASK, SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
- * 看板上的一条：任务、待批的建议、平台上的事，三种都先换成同一组内容（`summaryOf`），
+ * 看板上的一条：任务、待批的建议、没人来取的对话、平台上的事，都先换成同一组内容（`summaryOf`），
  * 再摆成一行（`WaitingRow`、`ListRow`）或一张卡片（`BoardCardView`）。项目页也用。
  */
 
@@ -94,25 +94,50 @@ export interface SuggestionCard {
   created_at: string
 }
 
+/** 对话里没人来取的一轮（add-conversation D14）。不写说了什么。 */
+export interface ChatWaitingCard {
+  /** 轮次编号：同一个 bot、同一句话的两轮也是两条。 */
+  id: string
+  chat_id: string
+  title: string
+  workspace: string
+  /** 项目名称。 */
+  project: string
+  /** 在等谁。 */
+  who: string
+  since: string
+}
+
 export type BoardItem =
+  | { chat: ChatWaitingCard }
   | { card: BoardCard }
   | { suggestion: SuggestionCard }
   | { entry: ProgressEntry }
 
 export const itemId = (item: BoardItem): string =>
-  'card' in item ? item.card.id : 'entry' in item ? item.entry.id : item.suggestion.id
+  'card' in item
+    ? item.card.id
+    : 'chat' in item
+      ? item.chat.id
+      : 'entry' in item
+        ? item.entry.id
+        : item.suggestion.id
 
-/** 这一组里的全部，按显示的次序：建议在前，任务与平台上的事按时间排在一起。 */
+/** 这一组里的全部，按显示的次序：建议在前，再是对话，任务与平台上的事按时间排在一起。 */
 export const itemsIn = (
   column: BoardColumn,
   from: {
     cards: readonly BoardCard[]
     suggestions?: readonly SuggestionCard[]
+    chats?: readonly ChatWaitingCard[]
     progress?: Pick<BoardProgress, 'entries'> | null
   },
 ): BoardItem[] => [
   ...(column === 'waiting_you'
-    ? (from.suggestions ?? []).map((suggestion) => ({ suggestion }))
+    ? [
+        ...(from.suggestions ?? []).map((suggestion) => ({ suggestion })),
+        ...(from.chats ?? []).map((chat) => ({ chat })),
+      ]
     : []),
   ...interleave(
     from.cards.filter((c) => c.column === column),
@@ -299,6 +324,21 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
         'data-column': 'waiting_you',
         'data-workspace': s.workspace,
       },
+    }
+  }
+  if ('chat' in item) {
+    const x = item.chat
+    return {
+      href: chatHref(x.chat_id),
+      title: x.title,
+      status: 'waiting',
+      who: x.who,
+      project: x.project,
+      time: <Time iso={x.since} now={now} />,
+      more: [],
+      extra: [],
+      ask: CHAT_ASK,
+      data: { 'data-turn-id': x.id, 'data-column': 'waiting_you', 'data-workspace': x.workspace },
     }
   }
   if ('entry' in item) {

@@ -44,6 +44,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { type ChatWaitingCard, WaitingRow } from './board-cards.tsx'
 import { type EntryModel, EntrySection } from './entry-views.tsx'
 import { ProjectFlows, type ProjectFlowsModel } from './flow-form-views.tsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
@@ -422,12 +423,12 @@ export interface DoingTask {
 }
 
 export interface ProjectModel {
-  /** 总入口一节；没接上时没有。 */
-  entry?: EntryModel
+  /** 总入口一节；没有对话时为 null。 */
+  entry: EntryModel | null
   ref: string
   name: string
   /** 等你的和进行中的任务；没接上任务时为 null。 */
-  tasks: { waiting: WaitingTask[]; doing: DoingTask[] } | null
+  tasks: { chats: ChatWaitingCard[]; waiting: WaitingTask[]; doing: DoingTask[] } | null
   /** 没读到数据源时为 null。 */
   sources: SourceRow[] | null
   /** 设置写错、读不出属于哪个项目的数据源。 */
@@ -478,9 +479,13 @@ const NoticeBox: FC<{ notice: Notice | null }> = ({ notice }) => {
 const EVIDENCE_FAILED = '自动检查没通过'
 const TASKS_SHOWN = 10
 
-/** 等你的：任务在前，待批的建议在后；都没有时写一句。 */
+/** 等你的：对话在前，再是任务，待批的建议在后；都没有时写一句。 */
 const WaitingSection: FC<{ model: ProjectModel }> = ({ model }) => {
   const rows: { key: string; row: ReactNode }[] = [
+    ...(model.tasks?.chats ?? []).map((chat) => ({
+      key: chat.id,
+      row: <WaitingRow key={chat.id} item={{ chat }} now={model.now} workspace={model.ref} />,
+    })),
     ...(model.tasks?.waiting ?? []).map((t) => ({
       key: t.id,
       row: (

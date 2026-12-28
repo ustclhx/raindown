@@ -1132,8 +1132,7 @@ export function mountRolePages(
         kindLocked: lockedKind !== null,
         step,
         last_used_at: summary.last_used_at,
-        entryOf:
-          role && entry_of ? { projects: entry_of, can: role.can.includes('task_create') } : null,
+        entryOf: role ? { projects: entry_of, can: role.can.includes('task_create') } : null,
         held: heldTasks(id),
         projects,
         models,

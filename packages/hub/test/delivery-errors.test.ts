@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { Result } from '@raindown/core'
 import { createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
 import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
-import { must } from './ledger-helpers.ts'
+import { must, testApprovalUrl } from './ledger-helpers.ts'
 
 /**
  * 交付服务的错误响应（第 4 节验收退回的三条）：错误不回显请求里的登记值与疑似密钥；
@@ -187,6 +187,8 @@ describe('上报先核领取再报字段问题', () => {
       taskClaims: (id: string) => claims?.(id) ?? e.store.taskClaims(id),
     } as DeliveryLedger
     const service = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger,
       home: e.home,
       workspaceExists: () => true,

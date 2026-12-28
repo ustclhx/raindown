@@ -6,8 +6,6 @@ import { TaskReview } from '../src/ui/task-review-view.tsx'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { CHAT_PAGES, type ChatWorld, chatWorld, pickAt, QUESTION } from './chat-pages.tsx'
 import { problems } from './page-checks.ts'
-import { tabsOf } from './shell-html.ts'
-import { uiEnv } from './ui-fixtures.ts'
 import { webWordingProblems } from './web-wording.ts'
 
 /**
@@ -1113,18 +1111,4 @@ describe('总入口', () => {
     expect(await w.fake.entry.setting(W.entry)).toBeNull()
     expect(await page('/ui/chats?workspace=ws%2Fdemo-app')).toContain('这个项目还没有总入口')
   })
-})
-
-test('现在线上的导航没有变：没有“对话”，手机底栏仍是四项，地址打不开', async () => {
-  expect(tabsOf((await w.get('/ui/chats')).html).map((t) => t.label)).toContain('对话')
-  const u = await uiEnv()
-  try {
-    const { status, html } = await u.get('/ui/board')
-    expect(status).toBe(200)
-    expect(html).not.toContain('/ui/chats')
-    expect(tabsOf(html).map((t) => t.label)).toEqual(['看板', '项目', '知识', 'bot'])
-    expect((await u.get('/ui/chats')).status).toBe(404)
-  } finally {
-    await u.cleanup()
-  }
 })

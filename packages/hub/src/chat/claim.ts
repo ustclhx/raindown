@@ -182,7 +182,7 @@ export function createClaims(
     const base = packOf(c, t, me, i.claim_id, i.seen)
     // 名单只给此刻的总入口；领走以后暂停、换人了，照普通的一轮给，它还能回话（D6）。
     const isEntry = () => row.entry && isEntryNow(d, row.workspace, row.role)
-    if (d.entry === undefined || !isEntry()) return ok(layoutChatPack(base))
+    if (d.entry === null || !isEntry()) return ok(layoutChatPack(base))
     const made = await d.entry.pack(row, base)
     // 等过了：再认一次角色、凭据、这一轮还归不归它这一次，和它还是不是总入口。
     const after = held(caller, i)

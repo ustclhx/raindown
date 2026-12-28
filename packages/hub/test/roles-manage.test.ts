@@ -151,7 +151,7 @@ async function service(home: string, store?: LedgerStore) {
   const tokens = must(await openTokenStore(home))
   cleanups.push(() => void tokens.close())
   const ledger = store ?? (await ledgerStore())
-  return { tokens, svc: createPrincipalService({ home, tokens, ledger }) }
+  return { tokens, svc: createPrincipalService({ home, tokens, ledger, entryOf: () => [] }) }
 }
 
 async function ledgerStore() {

@@ -65,7 +65,7 @@ export interface NewTaskDeps {
   knowledge?: KnowledgeSnapshots | undefined
   registry?: CheckerRegistry | undefined
   /** 约定从总入口的设置来；没有总入口时用默认的。 */
-  entry?: Pick<EntryService, 'usable'> | undefined
+  entry: Pick<EntryService, 'usable'> | null
 }
 
 const tooLong = (message: string, left: RoomLeft) => fail('failure', 'task_too_long', message, left)

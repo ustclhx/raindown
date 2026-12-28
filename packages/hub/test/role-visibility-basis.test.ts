@@ -200,6 +200,8 @@ const BY_ID: Record<string, (e: Env, role: Role, id: string) => Promise<Reply>> 
       goal: '接着做',
       workspace: WS,
       parent: id,
+      assignee: 'cc',
+      idempotency_key: 'k-parent',
     }),
   建议里引用: (e, r, id) =>
     e.roleCall(CRED[r], 'POST', '/v1/suggestions', {
@@ -218,6 +220,8 @@ const principal = (id: Role): Pick<Principal, 'id' | 'workspaces'> => ({ id, wor
 /** 逐处看一遍：返回看到了的地方。 */
 async function seenAt(e: Env, role: Role, id: string): Promise<string[]> {
   const seen: string[] = []
+  // 角色里只有总入口能建任务：看父任务那一处时，正好轮到它当。
+  if ((await e.entry.setting(WS))?.role !== role) must(await e.setEntry(role))
   const seq = e.store.seq()
   for (const [place, call] of Object.entries(BY_ID)) {
     const [hidden, missing] = [await call(e, role, id), await call(e, role, MISSING)]

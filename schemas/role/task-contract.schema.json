@@ -292,6 +292,23 @@
                       "type": "null"
                     }
                   ]
+                },
+                "acts": {
+                  "description": "这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "publish",
+                      "pay",
+                      "message",
+                      "delete",
+                      "access",
+                      "rules"
+                    ],
+                    "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+                  }
                 }
               },
               "required": [

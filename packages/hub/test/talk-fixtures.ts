@@ -24,7 +24,7 @@ import { uiEnv } from './ui-fixtures.ts'
 
 /**
  * 点头和补话接到真实中枢上的环境（add-conversation 第 5 块）：角色走凭据接口，使用者走网页表单，断开走
- * 撤凭据的真实服务。对外的格式由第 7 块打开，这里自己装好 `approvalUrl` 和 `talkHooks`。
+ * 撤凭据的真实服务。这里自己装好 `talkHooks`。
  */
 
 export const PUBLISH: ImportantThing = {
@@ -95,9 +95,6 @@ export async function talkEnv(
     ...(o.probe ? { probe: o.probe } : {}),
     ...(o.plain ? {} : { hooks }),
     service: {
-      ...(o.plain
-        ? {}
-        : { approvalUrl: (t: string, a: string) => `http://127.0.0.1:1/ui/tasks/${t}#${a}` }),
       approvals: { close: (id) => upkeep?.close(id) ?? ok(null) },
       ...o.service,
     },
@@ -123,6 +120,11 @@ export async function talkEnv(
         registeredSecrets: e.registeredSecrets,
         rejections: e.rejections,
         ...(e.evidence ? { evidence: e.evidence } : {}),
+      },
+      chats: {
+        chat: e.chat as NonNullable<Env['chat']>,
+        entry: e.entry,
+        backupDays: () => 14,
         approvals: createApprovalService({
           ledger: e.store,
           principals: (id) => loadPrincipal(e.home, id),
@@ -240,6 +242,7 @@ export async function talkEnv(
   /** 从真实的服务撤掉 `aa` 的一份凭据。 */
   async function revoke(cred: number) {
     const service = createPrincipalService({
+      entryOf: () => [],
       home: e.home,
       tokens: e.tokens as never,
       ledger: e.store,

@@ -250,6 +250,7 @@ describe('role show 的叫醒设置与最近记录（只给本人，D7、D12）'
     await wakeTest('aa')
     await wakeTest('bb')
     const service = createPrincipalService({
+      entryOf: () => [],
       home,
       tokens: { roleCredentials: () => [] } as unknown as PrincipalServiceDeps['tokens'],
       ledger: {} as PrincipalServiceDeps['ledger'],
@@ -285,6 +286,7 @@ describe('role show 的叫醒设置与最近记录（只给本人，D7、D12）'
     expect(self.data.wake === null && self.data.recent_wakes.length === 0).toBe(true)
     // 不提供最近记录时为空（只读角色文件）。
     const bare = createPrincipalService({
+      entryOf: () => [],
       home,
       tokens: { roleCredentials: () => [] } as unknown as PrincipalServiceDeps['tokens'],
       ledger: {} as PrincipalServiceDeps['ledger'],

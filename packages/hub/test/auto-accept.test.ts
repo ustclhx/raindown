@@ -413,9 +413,17 @@ describe('有中枢取证的普通任务', () => {
 describe('角色只能要求亲自看', () => {
   test('角色写 false：403，不建任务；写 true 或不写可以；它看到自己建的要不要你看', async () => {
     const e = await setup()
+    e.must(await e.setEntry('bot'))
     const seq = e.store.seq()
+    let n = 0
     const make = (over: Record<string, unknown>) =>
-      e.roleCall(BOT, 'POST', '/v1/delivery-tasks', { goal: '查一下', workspace: WS, ...over })
+      e.roleCall(BOT, 'POST', '/v1/delivery-tasks', {
+        goal: '查一下',
+        workspace: WS,
+        assignee: 'bot2',
+        idempotency_key: `k${++n}`,
+        ...over,
+      })
     const no = await make({ owner_sign_off: false })
     expect([no.status, no.body.error.code]).toEqual([403, 'user_only'])
     expect(e.store.seq()).toBe(seq)
