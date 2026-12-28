@@ -9,6 +9,7 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
+import { flowBasisOf } from '../flows/basis.ts'
 import type { RunWaiting, RunWaits } from '../flows/types.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -50,7 +51,7 @@ const nameOf = (actor: string, names: RoleNames): string => {
 
 /** 工作流的任务按运行页的叫法（add-flows D12）：重名的带上标识。 */
 const nameIn = (task: TaskView, actor: string, names: RoleNames): string =>
-  task.basis?.kind === 'flow' && actor.startsWith('role:')
+  flowBasisOf(task) && actor.startsWith('role:')
     ? flowPersonName(
         [...names].map(([id, name]) => ({ id, name })),
         actor.slice('role:'.length),

@@ -347,11 +347,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const telegramLinks = createTelegramLinks({ now: () => clock.now() })
   let uiPort: number | undefined
   let connect: ConnectBackend | undefined
-  // 知识库快照（add-reviewed-knowledge D15）：交付服务、工作流与自动化共用一份，按提交缓存。
-  const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
-  const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
-  /** 工作流（add-flows）和各路的接入点（add-task-sharing-rules D8），账本打开后建好：领取、上报、重试、说明和通知用同一份。 */
-  let wired: { flows: FlowRuntime; hooks: DeliveryHooks } | undefined
+  /** 工作流（add-flows）、各路的接入点（add-task-sharing-rules D8）和知识库快照，账本打开后建好：领取、上报、重试、说明和通知用同一份。 */
+  let wired: { flows: FlowRuntime; hooks: DeliveryHooks; knowledge: KnowledgeSnapshots } | undefined
   const activeFlows = () => {
     if (!wired) throw new Error('工作流尚未接上')
     return wired
@@ -390,6 +387,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     onLedgerOpen: async () => {
       if (!ledger) return
+      // 知识库快照（add-reviewed-knowledge D15）：交付服务、工作流与自动化共用一份，按提交缓存。
+      const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
+      const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       const flows = createFlowRuntime({
         ledger,
         home: options.home,
@@ -415,7 +415,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         logger,
       })
       const hooks = joinDeliveryHooks(flows.hooks)
-      wired = { flows, hooks }
+      wired = { flows, hooks, knowledge }
       // 叫醒：账本打开后立即订阅提交，接口开始接请求之前就位，不漏掉任何一张本人建的任务。
       const readPrincipal = options.wake?.principals
       wake = createWakeService({
@@ -474,7 +474,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     routes: (_ledger, { tokens, logins }) => {
       if (!ledger) return { mount: [] }
       const store = ledger
-      const { flows, hooks } = activeFlows()
+      const { flows, hooks, knowledge } = activeFlows()
       progress = createBotProgressService({
         sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
         read: options.botProgress?.read ?? readProgress,

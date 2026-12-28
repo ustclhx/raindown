@@ -12,6 +12,7 @@ import { writeWorkspace } from '../../core/test/helpers.ts'
 import { callJson, connect } from '../../mcp/test/helpers.ts'
 import { SESSION_COOKIE } from '../src/ui/app.tsx'
 import { DO } from '../src/ui/flow-form.ts'
+import { encodeForm } from './browser-form.ts'
 import type { Json, Reply } from './flow-hub-fixtures.ts'
 import { type FlowLive, flowLive, LIVE_PEOPLE, SHEET } from './flow-live.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
@@ -376,12 +377,11 @@ test('角色的凭据保存、删除、开跑、在运行页上点，都不成�
       { Authorization: `Bearer ${secret}` },
       { Cookie: `${SESSION_COOKIE}=${secret}` },
     ]) {
-      const form = new FormData()
-      for (const [k, v] of Object.entries({ do: 'save', ask: '写一份', seen: '1' })) form.set(k, v)
+      const { body } = encodeForm(Object.entries({ do: 'save', ask: '写一份', seen: '1' }), true)
       const r = await fetch(`${h.hub.url}${path}`, {
         method: 'POST',
         headers: { ...headers, Origin: h.hub.url },
-        body: form,
+        body,
         redirect: 'manual',
       })
       expect([path, r.status]).toEqual([path, 401])
