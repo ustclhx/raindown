@@ -140,7 +140,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     const { used, max } = createDeliveryQueue({
       ledger,
       principal: (id) => (id === me.principal.id ? me.principal : null),
-      ...(d.refuse === undefined ? {} : { refuse: d.refuse }),
+      ...(d.refuse === null ? {} : { refuse: d.refuse }),
     }).slots(me.principal.id)
     return max !== null && used >= max
   }
@@ -215,7 +215,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       if (chatReportTexts(said).some((t) => hasSecret(d, t)))
         return refuse('secret_detected', '内容里有密钥，没有收')
       const { row: first, me: before } = early.data
-      if (said.status === 'route' && (!first.entry || d.entry === undefined))
+      if (said.status === 'route' && (!first.entry || d.entry === null))
         return bad('route 只有这个项目的总入口能用')
 
       const make = said.status === 'start' ? await d.taskMaker(first.workspace) : null

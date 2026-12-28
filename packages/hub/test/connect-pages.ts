@@ -33,7 +33,7 @@ const MANUAL = 43
 const LEAVING = 'dd'
 
 export const CONNECT_ROLES = {
-  [roles.connected]: { file: role('设计师'), creds: [41, 42, MANUAL] },
+  [roles.connected]: { file: { ...role('设计师'), can: ['task_create'] }, creds: [41, 42, MANUAL] },
   [roles.relogin]: { file: role('审稿人'), creds: [44] },
   [roles.switching]: { file: role('翻译'), creds: [45] },
   [roles.ended]: { file: role('排版'), creds: [46, 47] },

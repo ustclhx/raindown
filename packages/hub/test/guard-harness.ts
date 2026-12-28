@@ -13,6 +13,7 @@ import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
+import { entryInFile } from './entry-file.ts'
 import type { CallerName } from './guard-table.ts'
 import { seedOutcome } from './outcome-seed.ts'
 import {
@@ -166,6 +167,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     kind: 'automated',
     wake: { command: ['/usr/bin/true'], pickup_minutes: 15 },
   })
+  entryInFile(home, GUARD_WS, GUARD_ROLE)
   writeFileSync(
     join(home, 'state', 'role-logins.json'),
     JSON.stringify({

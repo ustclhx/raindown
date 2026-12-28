@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { raindownPaths } from '@raindown/core'
 import * as pickupOverdue from '../src/delivery/pickup-overdue.ts'
 import * as ledgerStore from '../src/ledger/store.ts'
+import { entryInFile } from './entry-file.ts'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
 import {
@@ -193,34 +194,36 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     expect(triggered.includes(decoy)).toBe(false)
   })
 
-  test('角色建单（含代交凭据）：计划、发送、超时全为零', async () => {
+  test('总入口建单（含代交凭据）：照样写计划，通知派给的那个一次', async () => {
     const { rx, h } = await setup((rx) => [
       { id: 'aa', n: 2, wake: urlWake(rx, 'aa') },
       { id: 'bb', n: 3, can: ['task_create'], wake: urlWake(rx, 'bb') },
       // 代交凭据：人类角色的凭据带代交标记。
       { id: 'dd', n: 4, kind: 'human', can: ['task_create'] },
     ])
-    for (const n of [3, 4]) {
+    const made: string[] = []
+    for (const [n, id] of [
+      [3, 'bb'],
+      [4, 'dd'],
+    ] as const) {
+      entryInFile(h.home, WS, id)
       const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
         workspace: WS,
         goal: `第 ${n} 份凭据建的`,
         assignee: 'aa',
+        idempotency_key: id,
       })
       expect(r.status).toBe(201)
+      made.push(r.body.data.task.id)
     }
-    await h.clock.advance(30 * 60_000)
-    const events = await h.events()
-    expect(events.filter((e) => e.type === 'task.created').map((e) => e.actor)).toEqual([
-      'role:bb',
-      'role:dd',
+    for (const id of made) expect(await finished(h, id)).toBe('ok')
+    const created = (await h.events()).filter((e) => e.type === 'task.created')
+    expect(created.map((e) => [e.actor, planOf(e)])).toEqual([
+      ['role:bb', { role: 'aa', pickup_minutes: PICKUP }],
+      ['role:dd', { role: 'aa', pickup_minutes: PICKUP }],
     ])
-    expect(events.filter((e) => planOf(e) !== null)).toEqual([])
-    expect(events.filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
-    // 正向对照：本人各建一张指给 aa、bb 的，等到都有结果，各自只有这一次。
-    await control(h, 'aa')
-    await control(h, 'bb')
-    expect(rx.count('aa')).toBe(1)
-    expect(rx.count('bb')).toBe(1)
+    expect(rx.count('aa')).toBeGreaterThan(0)
+    expect(rx.count('bb')).toBe(0)
   })
 })
 

@@ -569,7 +569,11 @@ const reassignPayload = z.object({
   mode: z.literal('reassign'),
   to_claim: z.object({ claim_id: z.string(), claimant: z.string() }),
 })
-const replyPayload = z.object({ reply_id: z.string() })
+/** 使用者答了：回答提问，或对点头的决定（add-conversation D11，沿用提问那条路）。 */
+const replyPayload = z.union([
+  z.object({ reply_id: z.string() }),
+  z.object({ approval: z.object({ approval_id: z.string() }) }),
+])
 
 /**
  * 叫醒谁（D8 的表）。`principals` 按标识返回此刻合法的角色文件（读不到或不合法为 null）。
@@ -578,7 +582,7 @@ const replyPayload = z.object({ reply_id: z.string() })
  * |---|---|
  * | 带 `wake_plan` 的入队事件 | `wake_plan.role` |
  * | `task.handed_off` 的 `reassign` | 新领取的角色，若它此刻登记了 `wake` 且看得见任务 |
- * | `task.unblocked`，回答来自本人 | 有效领取的持有角色，若它此刻登记了 `wake` 且看得见任务 |
+ * | `task.unblocked`，回答或点头的决定来自本人 | 有效领取的持有角色，若它此刻登记了 `wake` 且看得见任务 |
  * | `task.returned`（本人退回） | 同上 |
  * | 其他 | 无 |
  *

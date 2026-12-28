@@ -24,6 +24,7 @@ import {
   BoardCardView,
   type BoardItem,
   boardHref,
+  type ChatWaitingCard,
   COLUMN_STATUS,
   itemId,
   itemsIn,
@@ -53,6 +54,8 @@ export interface BoardModel {
   suggestions: SuggestionCard[]
   /** 在等你的工作流，一次运行一条（add-flows D12）：同样三种排列都有。 */
   runs: RunCard[]
+  /** 对话里没人来取的，一轮一条（add-conversation D14）：同样三种排列都有。 */
+  chats: ChatWaitingCard[]
   /** bot 平台上的事（add-platform-progress D6）；没有配置时没有。 */
   progress?: BoardProgress | null
   /** 未关闭的提醒条数（"全部提醒（n）"，没有时也显示）。 */
@@ -387,8 +390,10 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
   entries,
   incomplete,
 }) => {
-  const { cards, suggestions, runs, now } = model
-  const refs = [...new Set([...cards, ...suggestions, ...runs].map((x) => x.workspace))].sort()
+  const { cards, suggestions, runs, chats, now } = model
+  const refs = [
+    ...new Set([...cards, ...suggestions, ...runs, ...chats].map((x) => x.workspace)),
+  ].sort()
   const row = (
     key: string,
     name: string,
@@ -445,6 +450,7 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
             cards: cards.filter((c) => c.workspace === ws),
             suggestions: suggestions.filter((s) => s.workspace === ws),
             runs: runs.filter((r) => r.workspace === ws),
+            chats: chats.filter((x) => x.workspace === ws),
           }),
           { 'data-project': ws },
         ),

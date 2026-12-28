@@ -16,7 +16,7 @@ import {
   triageRule,
   WS,
 } from './automation-fixtures.ts'
-import { must, platformAnswerOf } from './ledger-helpers.ts'
+import { must, platformAnswerOf, testApprovalUrl } from './ledger-helpers.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -351,6 +351,8 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
       ],
     })
     const delivery = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger: e.ledger,
       home: e.home,
       workspaceExists: () => true,
@@ -407,6 +409,8 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
       'title: 要签收\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: human_confirm }\n',
     )
     const delivery = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger: e.ledger,
       home: e.home,
       workspaceExists: () => true,

@@ -1,6 +1,7 @@
 import {
   checkNoLegacyLedger,
   fail,
+  type HubConfig,
   loadHubConfig,
   loadPrincipal,
   ok,
@@ -38,10 +39,13 @@ export interface StartHubOptions
   onLedgerOpen?: () => Promise<void>
   /**
    * 账本打开后再构造的子应用（例如任务路由），与 mount 一起挂载在认证之后。
-   * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）；
+   * `config` 是启动时读到的中枢设置。`tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）；
    * 返回的 `revokeToken` 交给 `hub token revoke` 的路由，让它和角色凭据的撤销用同一段"撤销并分组"。
    */
-  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore; logins: LoginStore }) => HubRoutes
+  routes?: (
+    ledger: HubLedger,
+    ctx: { tokens: HubTokenStore; logins: LoginStore; config: HubConfig },
+  ) => HubRoutes
   /** 测试可用 0 申请随机端口；默认读取 hub.yaml。 */
   port?: number
   runtime?: Runtime
@@ -186,7 +190,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     shutdown.signal.throwIfAborted()
     const routes: HubRoutes =
       ledger && options.routes
-        ? options.routes(ledger, { tokens, logins: logins.data })
+        ? options.routes(ledger, { tokens, logins: logins.data, config: config.data })
         : { mount: [] }
     const app = createHubApp({
       home: options.home,

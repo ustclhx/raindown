@@ -142,7 +142,7 @@ async function pushSource(h: DataHub, id = 'feed', origin: 'internal' | 'externa
 }
 
 describe('顶层导航', () => {
-  test('每页导航都一样：看板、项目（下面列出各项目）、知识、日报、bot 和角色', async () => {
+  test('每页导航都一样：看板、对话、项目（下面列出各项目）、知识、日报、bot 和角色', async () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
     const expected = [
@@ -160,6 +160,7 @@ describe('顶层导航', () => {
       const nav = navOf(page.html)
       expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
         '看板 /ui/board',
+        '对话 /ui/chats',
         '项目 /ui/projects',
         `demo ${PROJECT}`,
         'demo-other /ui/projects/demo-other',

@@ -57,6 +57,9 @@ async function long(turns: number) {
   }
   const now = l.store.eventsAfter(0, {}, -1).at(-1)?.ts as string
   const chat = createChatService({
+    entry: null,
+    refuse: null,
+    wake: null,
     ledger,
     home,
     credentials: { active: () => ({ role: { id: 'aa' } }) as never },

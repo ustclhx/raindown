@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
+import { hubBrowser, sayTo } from './hub-browser.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, commitPrincipals, roleRecord, writePrincipal } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -53,9 +54,9 @@ afterAll(async () => {
 })
 
 const LAYOUTS = ['columns', 'list', 'projects'] as const
-/** 各处的“等你”：都该是同样的几次运行，`others` 是普通的几件。 */
-async function everywhere(runs: string[], says: string[], others = 0) {
-  const total = runs.length + others
+/** 各处的“等你”：都该是同样的几次运行，`others` 是普通的几件，`chats` 是没人来取的几句（日报里算提醒，不在这个数里）。 */
+async function everywhere(runs: string[], says: string[], others = 0, chats = 0) {
+  const total = runs.length + others + chats
   const counted = total > 0 ? `(${total}) 看板` : '看板'
   for (const layout of LAYOUTS) {
     const { html, text } = await f.page(`/ui/board?layout=${layout}`)
@@ -157,6 +158,29 @@ test('一次运行从有人提问、停下来到轮到你看：始终算一件�
   await everywhere([], [])
 }, 90_000)
 
+test('没人来取的话和工作流一起等着：各处都是两件，取走一句、停掉一次各少一件', async () => {
+  const run = await f.start(flow, '写一份方案己')
+  await f.report(await f.claim('aa'), ask('己要问的'))
+  const chat = await sayTo(await hubBrowser(h.hub.url, h.userToken), {
+    workspace: WS,
+    to: 'ee',
+    text: '帮我看一眼',
+  })
+  await everywhere([run], ['己要问的'])
+  await clock.advance(16 * 60_000)
+  await everywhere([run], ['己要问的', '没人来取'], 0, 1)
+  for (const path of ['/ui/projects/demo', '/ui/board?layout=projects']) {
+    const { html } = await f.page(path)
+    expect(html).toContain(`href="/ui/chats/${chat}"`)
+    expect(html).toContain(`href="/ui/runs/${run}"`)
+    expect(html).not.toContain('帮我看一眼')
+  }
+  await f.decide(run, 'stop')
+  await everywhere([], ['没人来取'], 0, 1)
+  expect((await f.tool('ee', 'task_claim')).body.ok).toBe(true)
+  await everywhere([], [])
+}, 60_000)
+
 test('同名的两个人问一样的话：各处都是两问，名字带上标识', async () => {
   const names = ['aa', 'bb'] as const
   for (const id of names) writePrincipal(h.home, id, fileOf({ ...LIVE_PEOPLE[id], name: '同名' }))
@@ -242,11 +266,16 @@ test('设置坏到了时限：提醒写明去修哪里，修好以后随清扫�
     (await f.user('GET', '/v1/inbox')).body.data.items.find((i: { id: string }) =>
       i.id.startsWith('flow.'),
     )?.body
+  /** 清扫要等读文件，模拟的钟走得比它快，会跳过几次：多扫几次，直到提醒变成要的样子。 */
+  const swept = async (done: (body: string | undefined) => boolean) => {
+    for (let i = 0; i < 20 && !done(await said()); i++) await clock.advance(30_000)
+  }
   writeFileSync(file, 'name: [')
   await clock.advance(3_600_000)
+  await swept((body) => body !== undefined)
   expect(await said()).toContain('设置暂时读不出来：角色文件 config/principals/aa.yaml')
   writeFileSync(file, good)
-  await clock.advance(30_000)
+  await swept((body) => !body?.includes('读不出来'))
   expect(await said()).toContain('1 小时的时限')
   expect(await said()).not.toContain('读不出来')
   await f.decide(run, 'stop')

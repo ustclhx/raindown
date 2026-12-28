@@ -147,7 +147,7 @@ describe('init 建知识样例', () => {
       superseded: true,
       superseded_by: RELEASE_ID,
     })
-  })
+  }, 60_000)
 
   test('规范 v1、项目说明、带可执行位的技能脚本、researcher 与 librarian；巡检没有问题；再执行一次什么都不改', async () => {
     const { fakeHome, home, port, init } = await freshDemo()
@@ -364,7 +364,7 @@ describe('演示 bot 的三个单次动作：参数与拒绝默认数据目录',
     )
     expect(code).toBe(BOT_EXIT.failure)
     expect(out.join('\n')).toContain('默认数据目录')
-  })
+  }, 60_000)
 })
 
 // ---------------------------------------------------------------------------

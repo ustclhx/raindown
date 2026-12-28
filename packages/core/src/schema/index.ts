@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { botFile } from '../bot-archive/schema.ts'
 import { channelsConfigSchema } from '../channels/config.ts'
+import { chatPage, chatReportData, chatReportRequest } from '../chat/schema.ts'
 import { deliverableSpec } from '../deliverables/schema.ts'
 import { flowDefinition } from '../flows/schema.ts'
 import { inboxConfigSchema } from '../inbox/config.ts'
@@ -72,6 +73,17 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     // 角色建任务与领取的响应（add-role-claims D9、D16）。
     'role/task-create.schema.json': toJson(roleCreateTaskData, 'role/task-create.schema.json'),
     'role/task-claim.schema.json': toJson(roleClaimData, 'role/task-claim.schema.json'),
+    // 编号是一轮对话时（add-conversation D2、D3）：翻看的一页、上报的请求和回执。
+    'role/chat-page.schema.json': toJson(chatPage, 'role/chat-page.schema.json'),
+    'role/chat-report.request.schema.json': toJson(
+      chatReportRequest,
+      'role/chat-report.request.schema.json',
+      'input',
+    ),
+    'role/chat-report.response.schema.json': toJson(
+      chatReportData,
+      'role/chat-report.response.schema.json',
+    ),
   }
   // 四级知识的头部模式（add-reviewed-knowledge D2），与 brain/AGENTS.md 的字段说明同源。
   for (const [file, schema] of Object.entries(kbJsonSchemas())) {

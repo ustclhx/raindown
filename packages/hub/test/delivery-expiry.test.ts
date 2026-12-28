@@ -380,7 +380,7 @@ describe('定时检查', () => {
         return () => {}
       },
     }
-    const stop = startClaimExpiry({ flows: null, ledger: t.e.store, clock: fake })
+    const stop = startClaimExpiry({ flows: null, ledger: t.e.store, clock: fake, chat: null })
     expect(t.expiries(id)).toBe(1)
     expect(CLAIM_EXPIRY_SWEEP_MS).toBe(30_000)
     expect(timers.map((x) => x.ms)).toEqual([30_000])

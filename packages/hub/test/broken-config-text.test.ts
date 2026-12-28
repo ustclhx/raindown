@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reportShowOp } from '@raindown/core'
+import { entryInFile } from './entry-file.ts'
 import { roleSecret } from './roles-fixtures.ts'
 import { type Json, startWakeHub, type WakeHub } from './wake-hub-fixtures.ts'
 
@@ -17,6 +18,7 @@ let good: string
 beforeAll(async () => {
   h = await startWakeHub(roots, [
     { id: 'aa', n: 1, can: ['task_create'] },
+    { id: 'dd', n: 3 },
     { id: 'cc2', n: 2, workspaces: ['ws/global'], can: ['task_create'] },
   ])
   demo = join(h.home, 'config/workspaces/demo.yaml')
@@ -72,16 +74,24 @@ test('指给写坏了的角色：说改角色文件，不说没有这个角色',
   writeFileSync(file, before)
 })
 
-test('角色创建任务时，写坏的约定与缺少的约定回答一致', async () => {
+test('总入口用的约定写坏了和缺了：它建任务时回答一致，不写是哪个文件', async () => {
+  entryInFile(h.home, 'ws/demo', 'aa', { deliverable: 'broken' })
   const file = join(h.home, 'config/deliverables/broken.yaml')
   const body = { ...task, deliverable: 'broken' }
-  const ask = () => h.call('POST', '/v1/delivery-tasks', roleSecret(1), body)
+  const ask = () =>
+    h.call('POST', '/v1/delivery-tasks', roleSecret(1), {
+      ...task,
+      assignee: 'dd',
+      idempotency_key: 'k1',
+    })
   const absent = await ask()
-  expect(absent.body.error.code).toBe('unknown_deliverable')
+  expect(absent.body.error.code).toBe('not_entry')
+  expect(JSON.stringify(absent.body)).not.toContain('config/')
   writeFileSync(file, 'bad: [')
   expect(await ask()).toEqual(absent)
   expect((await create(body)).body.error.code).toBe('invalid_deliverable')
   rmSync(file)
+  writeFileSync(demo, good)
 })
 
 test('间隔写成 0：接口（网页新建走同一处）只说间隔，不出现 Infinity', async () => {

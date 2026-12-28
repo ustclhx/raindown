@@ -108,7 +108,7 @@ export const taskShowOp = defineOperation({
     claim_id: z.string().optional(),
     doc: z.string().optional(),
   }),
-  roleParams: { id: '任务编号', until_seq: '', seq: '', part: '' },
+  roleParams: { id: '', until_seq: '', seq: '', part: '' },
   positional: ['id'],
   run: (
     input: z.input<typeof showTaskQuery> & { id: string },

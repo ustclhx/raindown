@@ -10,6 +10,7 @@ import {
   HOUR,
   PEOPLE,
   type Person,
+  sideBySide,
   threeDrafts,
 } from './flow-hub-fixtures.ts'
 import { startReceiver, type WakeReceiver } from './wake-hub-fixtures.ts'
@@ -369,22 +370,9 @@ test('没登记通知的人轮到了也催，从轮到那一刻算；没轮到�
   expect(await reminded(h)).toContainEqual(['aa', h.taskOf(run, 'draft', 1)])
 }, 20_000)
 
-/** 三步同时开始，前两步是同一个人；都交了再合。 */
-const twice = (parallel: number): FlowDefinition => {
-  const def = limited(parallel)
-  const [draft, merge] = def.steps
-  const one = (id: string, by: string) => ({ ...draft, id, by, separate: undefined })
-  return {
-    ...def,
-    places: { one: { who: ['aa'] }, two: { who: ['bb'] }, lead: { who: ['demo-bot'] } },
-    steps: [
-      one('first', 'one'),
-      one('second', 'one'),
-      one('third', 'two'),
-      { ...merge, after: ['first', 'second', 'third'], at_least: undefined },
-    ].map((s) => JSON.parse(JSON.stringify(s))),
-  } as FlowDefinition
-}
+/** 三步同时开始，前两步是同一个人。 */
+const twice = (parallel: number) =>
+  sideBySide({ hours: 24, parallel }, { first: 'aa', second: 'aa', third: 'bb' })
 
 test('一个人占两个位置、只能领一份：先分给他一份，另一个空位给下一个人；催的就是叫过的那几份', async () => {
   const { h, nth, count, settled } = await hub()

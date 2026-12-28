@@ -149,7 +149,7 @@ const BREAKS: Break[] = [
   {
     rule: '停着还放行',
     what: '停下时照样建新的',
-    from: 'if (s.pauses.length > 0) return moves',
+    from: 'if (s.pauses.length > 0 || run.unreadable !== undefined) return moves',
     to: '',
   },
   {

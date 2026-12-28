@@ -5,7 +5,8 @@ import { type FlowDefinition, raindownPaths } from '@raindown/core'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import type { FlowTurn } from '../src/wake/state.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
-import { type FlowHub, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
+import { type FlowHub, flowBench, HOUR, sideBySide, threeDrafts } from './flow-hub-fixtures.ts'
+import { must } from './ledger-helpers.ts'
 
 /**
  * 轮到一次是一份记录（add-flows D3）：编号、次数、催没催过都跟着它；收回就整份作罢，重新轮到是新的一次。叫之前只问
@@ -237,6 +238,94 @@ test('普通的排在前面：先轮不到工作流的那份，做完普通的�
   await pass(61_000)
   expect(idsOf('aa')).toHaveLength(2)
   expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
+})
+
+test('没登记通知时派的普通任务，叫过就没人再叫：不挡后面的工作流', async () => {
+  const { h, listen, pass, step, idsOf, task, next } = await hub()
+  h.edit('aa', { max_active: 1, wake: undefined })
+  const plain = await task('aa')
+  listen('aa')
+  h.wake?.review()
+  await step()
+  // 普通的叫过这一次就没有下一次，他没来。
+  expect(idsOf('aa')).toHaveLength(1)
+  const run = await h.start(APP, limited(3))
+  await step()
+  expect(idsOf('aa')).toHaveLength(2)
+  // 来了先领到普通的那张，占满了；做完再叫他领工作流的。
+  expect(await next('aa')).toBe(plain)
+  await h.good(h.report('aa', plain, { status: 'failed', summary: '不成', reason: '额度用完' }))
+  await pass(61_000)
+  await step()
+  expect(idsOf('aa')).toHaveLength(3)
+  expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
+})
+
+test('没登记通知时派的普通任务，登记以后也没人补叫：后面的工作流照样叫', async () => {
+  const { h, listen, step, idsOf, task } = await hub()
+  h.edit('aa', { max_active: 1, wake: undefined })
+  await task('aa')
+  await h.start(APP, limited(3))
+  listen('aa')
+  await step()
+  await step()
+  expect(new Set(idsOf('aa')).size).toBeGreaterThan(0)
+})
+
+test('回答了等他接着做的那份先领到，占着唯一的位置：后面那份收回，做完再轮到他', async () => {
+  const { h, pass, step, idsOf, next } = await hub()
+  h.edit('aa', { max_active: 3 })
+  const def = sideBySide({ hours: 168, parallel: 1 }, { first: 'aa', second: 'aa' })
+  const run = await h.start(APP, def)
+  const [one, two] = [h.taskOf(run, 'first'), h.taskOf(run, 'second')]
+  const up = () => {
+    const seq = h.store.taskRound(two)?.seq as number
+    return JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')).turns?.[seq] as FlowTurn
+  }
+  expect(await next('aa')).toBe(one)
+  await h.good(h.report('aa', one, h.question))
+  await pass(61_000)
+  await step()
+  const before = up()
+  expect(before).toBeDefined()
+  const block_seq = h.store.taskEvents(one).findLast((e) => e.type === 'task.blocked')?.seq
+  await h.good(h.user('POST', `/v1/tasks/${one}/reply`, { text: '包括', block_seq }))
+  await step()
+  expect(up()).toBeUndefined()
+  expect(await next('aa')).toBe(one)
+  expect(await next('aa')).toBeNull()
+  await h.submit(run, 'first')
+  await pass(61_000)
+  await step()
+  expect(up().id).not.toBe(before.id)
+  expect(idsOf('aa')).toContain(up().id)
+  expect(await next('aa')).toBe(two)
+})
+
+test('对话先给，不占轮到他的那一份：名额只有一个也照样叫，回完接着领到的就是它', async () => {
+  const { h, quiet, step, idsOf, task, next } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const run = await h.start(APP, limited(3))
+  await quiet()
+  const draft = h.taskOf(run, 'draft', 1)
+  const seq = h.store.taskRound(draft)?.seq as number
+  const turn = () => JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')).turns[seq]
+  const called = turn()
+  expect(idsOf('aa')).toEqual([called.id])
+  const plain = await task('aa')
+  must(await h.chat.send({ workspace: APP, to: 'aa', text: '在吗', key: 'say-1' }))
+  await step()
+  expect(turn()).toEqual(called)
+  const pack = await h.good(h.as('aa', 'POST', '/v1/tasks/claim-next', {}))
+  expect(pack.kind).toBe('chat')
+  await step()
+  // 正在回的对话也不占名额：还是轮到他，也没有多叫。
+  expect(turn()).toEqual(called)
+  expect(idsOf('aa').filter((id) => id === called.id)).toHaveLength(1)
+  const said = { claim_id: pack.claim_id, status: 'reply', summary: '在', idempotency_key: 'r-1' }
+  await h.good(h.as('aa', 'POST', `/v1/tasks/${pack.id}/report`, said))
+  expect(await next('aa')).toBe(draft)
+  expect(h.store.getTask(plain)?.status).toBe('queued')
 })
 
 test('自己来领的人，换给他、回答他以后都最多等一天；普通任务照旧', async () => {

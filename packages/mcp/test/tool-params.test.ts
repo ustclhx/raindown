@@ -27,6 +27,12 @@ function hasKeyword(schema: unknown, keyword: string): boolean {
   )
 }
 
+/**
+ * 中枢发给它、要它原样抄回来的编号：不用它自己拼，格式说了也没用。角色清单每次连上都读一遍，字数有上限
+ * （`hub/test/agent-text-size.test.ts`），这两个不占（add-conversation D16）。
+ */
+const HANDED_OUT: readonly string[] = ['id', 'claim_id']
+
 /** 带正则而清单里没有说明的参数。 */
 function unexplained(input: z.ZodType, params: Readonly<Record<string, string>> = {}): string[] {
   const full = z.toJSONSchema(input, { io: 'input' }).properties as Record<string, Schema>
@@ -45,9 +51,9 @@ test('带正则的参数都写了怎么填', () => {
   const problems = (operations as readonly Operation<never, unknown>[]).flatMap((op) => [
     ...unexplained(op.input).map((p) => `${op.name} 的 ${p}（在模式里加 description）`),
     ...(roleTools.includes(op.name)
-      ? unexplained(roleToolInput(op), op.roleParams).map(
-          (p) => `${op.name} 的 ${p}（在 roleParams 里写一句，不能是空串）`,
-        )
+      ? unexplained(roleToolInput(op), op.roleParams)
+          .filter((p) => !HANDED_OUT.includes(p))
+          .map((p) => `${op.name} 的 ${p}（在 roleParams 里写一句，不能是空串）`)
       : []),
   ])
   if (problems.length > 0)
@@ -65,7 +71,8 @@ test('data_put 写明字段名、对象名的写法和一批几条', () => {
   const op = (operations as readonly Operation<never, unknown>[]).find((o) => o.name === 'data_put')
   if (!op) throw new Error('没有 data_put')
   const { properties } = toolInputSchema({ input: roleToolInput(op) }, op.roleParams)
-  const text = (name: string) => ((properties ?? {})[name] as { description: string }).description
+  const text = (name: string) =>
+    (properties?.[name] as { description: string } | undefined)?.description
   expect(text('fields')).toContain('1–32 个小写字母、数字或下划线')
   expect(text('subject')).toContain('1–64 个')
   expect(text('samples')).toContain('1–100 条')

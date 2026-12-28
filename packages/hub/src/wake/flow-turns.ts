@@ -2,7 +2,7 @@ import type { TaskView } from '@raindown/core'
 import type { DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime, FlowWaiting } from '../flows/service.ts'
-import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import type { FlowTurn, WakeState } from './state.ts'
 
 /**
@@ -26,8 +26,8 @@ export interface FlowTurns {
   onEvent(): void
   /** 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫。 */
   review(): void
-  /** 此刻轮到他、没停着的几份，键是等人来的那条事件的序号。 */
-  standing(role: string): ReadonlyMap<number, FlowTurn>
+  /** 等人来的这一份此刻轮没轮到，没轮到、停着是 undefined；刚看过一遍才准。 */
+  current(task: TaskView | null, seq: number): FlowTurn | undefined
   /** 现在能不能叫他，只问这里：轮到他、没停着、还没叫过、也没为这一次提醒过使用者。 */
   ready(role: string): ReadonlyMap<number, FlowTurn>
 }
@@ -46,8 +46,6 @@ export function createFlowTurns(o: {
   state: Pick<WakeState, 'turn' | 'giveTurn' | 'takeTurn'>
   now: () => number
   queue: Pick<DeliveryQueue, 'slots' | 'waiting'>
-  /** 是安排给他的，和普通任务同一个判断；不是的没有人会叫他来领，不占份数。 */
-  arranged(role: string, task: TaskView, round: RoundEvent): boolean
   /** 名额刚空出来，还没到 60 秒。 */
   resting(role: string): boolean
   /** 登记了通知，此刻发得了。 */
@@ -75,15 +73,14 @@ export function createFlowTurns(o: {
     const up = new Set<number>()
     const { used, max } = o.queue.slots(role)
     let left = max === null ? 0 : max - used
-    /** 每次运行还空几个位置：他自己先领的也占。 */
+    /** 每次运行还空几个位置：他自己先领的也占，接着做的一样。 */
     const room = new Map(runs.map((run) => [run.run_id, run.free]))
     for (const item of left > 0 ? o.queue.waiting(role) : []) {
       if (left <= 0) break
       const task = ledger.getTask(item.task_id)
       const round = ledger.taskRound(item.task_id)
-      // 试单不占名额。
+      // 试单不占名额。没带计划的普通任务也不占：不保证有人叫他来领，到时也不提醒，占着后面的就一直轮不到。
       if (task === null || round === null || item.kind === 'trial') continue
-      if (!o.arranged(role, task, round)) continue
       const run_id = flowBasisOf(task)?.run_id
       if (run_id !== undefined) {
         const run = runs.find((x) => x.run_id === run_id)
@@ -92,36 +89,33 @@ export function createFlowTurns(o: {
         if (run?.unreadable && !state.turn(round.seq)?.called) continue
         const free = room.get(run_id) ?? 0
         if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
-        if (seat.may === 'slot') room.set(run_id, free - 1)
+        room.set(run_id, free - 1)
         up.add(round.seq)
-      }
+      } else if (!item.planned) continue
       left--
     }
     return up
   }
 
-  const standing = (runs: readonly Run[], role: string): Map<number, FlowTurn> => {
-    const up = nextUp(runs, role)
+  const ready = (
+    runs: readonly Run[],
+    role: string,
+    up = nextUp(runs, role),
+  ): Map<number, FlowTurn> => {
+    const told = (task_id: string, turn: FlowTurn) =>
+      ledger.pickupOverdueRounds(task_id).some((r) => r.seq > turn.from)
     return new Map(
       runs
         .filter((run) => !run.unreadable)
         .flatMap((run) => run.seats)
-        .flatMap(({ who, seq }) => {
+        .flatMap(({ who, seq, task_id }) => {
           const turn = who === role && up.has(seq) ? state.turn(seq) : undefined
-          return turn === undefined ? [] : [[seq, turn] as const]
+          return turn === undefined || turn.called || told(task_id, turn)
+            ? []
+            : [[seq, turn] as const]
         }),
     )
   }
-  const ready = (runs: readonly Run[], role: string): Map<number, FlowTurn> => {
-    const told = (seq: number, turn: FlowTurn) => {
-      const seat = runs.flatMap((run) => run.seats).find((x) => x.seq === seq) as Seat
-      return ledger.pickupOverdueRounds(seat.task_id).some((r) => r.seq > turn.from)
-    }
-    return new Map(
-      [...standing(runs, role)].filter(([seq, turn]) => !turn.called && !told(seq, turn)),
-    )
-  }
-
   /** 账本写到第几条时看过：一批事件逐条通知，只看一遍。 */
   let seen = -1
 
@@ -152,7 +146,8 @@ export function createFlowTurns(o: {
     }
     if (take.length > 0) state.takeTurn(take)
     if (give.length > 0) state.giveTurn(give, at)
-    for (const who of people) if (ready(runs, who).size > 0 && o.canCall(who)) o.call(who)
+    for (const who of people)
+      if (ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)
   }
 
   return {
@@ -160,7 +155,13 @@ export function createFlowTurns(o: {
       if (seen !== ledger.seq()) review()
     },
     review,
-    standing: (role) => standing(look(), role),
+    current(task, seq) {
+      const run = flowBasisOf(task)?.run_id
+      const turn = state.turn(seq)
+      return run === undefined || turn === undefined || flows.waiting(run).unreadable
+        ? undefined
+        : turn
+    },
     ready: (role) => ready(look(), role),
   }
 }

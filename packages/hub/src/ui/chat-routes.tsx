@@ -1,6 +1,5 @@
 import {
   fail,
-  findHighConfidenceSecrets,
   type HandoffBasis,
   hideSecrets,
   isTerminalStatus,
@@ -8,9 +7,7 @@ import {
   type RegisteredSecrets,
   type Result,
 } from '@raindown/core'
-import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
-import { z } from 'zod'
 import type { ChatCard, ChatService, ChatView, EntryService } from '../chat/types.ts'
 import type { ApprovalService, NoteService } from '../delivery/approval.ts'
 import type { DeliveryService } from '../delivery/service.ts'
@@ -40,8 +37,10 @@ import {
 } from './entry-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
+  carriedDrafts,
   type FormValues,
   formValue,
+  keepable,
   newFormKey,
   readLimitedForm,
   SUBMIT_FORM_MAX_BYTES,
@@ -55,8 +54,7 @@ import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type RoleNames } from './task-shared.tsx'
 
 /**
- * 对话的几页和总入口的保存（add-conversation D15、第 6 块）。服务由调用方给；还没有接进网页应用，
- * 第 7 块在 `app.tsx` 里挂上，之前只有测试和走查用。
+ * 对话的几页和总入口的保存（add-conversation D15、第 6 块）。由 `app.tsx` 挂上。
  *
  * 卡片上的点头、补话、回答、签收、退回、改派、停，提交给和任务页相同的服务，做完回到对话。
  */
@@ -117,10 +115,7 @@ const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}�
 const numbers = (list: string[] | undefined): number[] =>
   (list ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0)
 
-/** 别的表单里写了没交的，由页面脚本一起带上（`packages/ui/src/drafts.ts`）。 */
-const carriedSchema = z
-  .array(z.object({ form: z.string(), fields: z.record(z.string(), z.string()) }))
-  .max(200)
+/** 别的表单里写了没交的，由页面脚本一起带上。 */
 interface Carried {
   /** 输入框里的。 */
   send: { to: string; text: string } | null
@@ -180,29 +175,17 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   /** `text` 是没送达的字：对话没了，也留给他复制。 */
   const missing = (c: Context, texts: string[] = []) =>
     message(c, 404, 'chats', '找不到这个对话', 'not_found', '没有这个对话，可能已经删掉了。', [
-      ...new Set(texts.map(safe).filter((t) => t !== '')),
+      ...new Set(texts.map(keepable).filter((t) => t !== '')),
     ])
-  /** 没送达、要写回页面的字：像密钥的不留。 */
-  function safe(text: string): string {
-    return findHighConfidenceSecrets(text).length > 0 ? '' : text
-  }
-
-  /** 一起带来的草稿；读不懂的当没带，不挡这次提交。 */
+  /** 一起带来的草稿，按这一页的几种表单分好。 */
   function carriedOf(form: FormValues): Carried {
     const out: Carried = { send: null, cards: [], lost: [] }
-    let raw: unknown
-    try {
-      raw = JSON.parse(formValue(form, DRAFTS_FIELD) ?? '[]')
-    } catch {
-      return out
-    }
-    const list = carriedSchema.safeParse(raw)
-    for (const { form: name, fields } of list.success ? list.data : []) {
-      if (name === SEND_FORM) out.send = { to: fields._to ?? '', text: safe(fields._text ?? '') }
-      else if (name === 'lost') out.lost.push(safe(fields.text ?? ''))
+    for (const { form: name, fields } of carriedDrafts(form)) {
+      if (name === SEND_FORM) out.send = { to: fields._to ?? '', text: fields._text ?? '' }
+      else if (name === 'lost') out.lost.push(fields.text ?? '')
       const card = cardOfForm(name)
       if (card) {
-        const text = safe(fields[DRAFT_FIELD[card.kind]] ?? '')
+        const text = fields[DRAFT_FIELD[card.kind]] ?? ''
         if (text !== '') out.cards.push({ ...card, text, message: '' })
       }
     }
@@ -323,7 +306,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           : await chat.send({ workspace, to, text, key })
     if (r.ok) return go(c, r.data.chat_id, form)
     return chatsPage(c, workspace, {
-      draft: { to: target, text: safe(text) },
+      draft: { to: target, text: keepable(text) },
       error: r.error,
     })
   })
@@ -468,7 +451,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     return chatPage(c, chat_id, {
       status: failStatus(r.error),
       carried,
-      draft: { to, text: safe(text), message: explain(r.error, await named(to)) },
+      draft: { to, text: keepable(text), message: explain(r.error, await named(to)) },
     })
   })
 
@@ -528,7 +511,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
         view.data.chat_id,
         o.error?.code === 'idempotency_conflict' ? o.error : CHANGED,
         {
-          undelivered: safe(o.text ?? ''),
+          undelivered: keepable(o.text ?? ''),
         },
       )
     const [names, bots, compose] = await Promise.all([
@@ -551,7 +534,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           names,
           picked: new Set(o.picked),
           to: o.to ?? '',
-          text: hide(safe(o.text ?? '')),
+          text: hide(keepable(o.text ?? '')),
           problem: o.error ? explain(o.error, await named(o.to)) : null,
           key: newFormKey(),
           now: deps.now(),
@@ -638,7 +621,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                 task,
                 kind: draft.kind,
                 on: draft.on === undefined ? '' : (formValue(form, draft.on) ?? ''),
-                text: safe(text),
+                text: keepable(text),
                 message: explain(r.error, who),
               },
             }),
@@ -722,7 +705,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
 
   // ---------- 总入口 ----------
 
-  /** 项目页"总入口"一节要的；第 7 块放进 `ProjectModel.entry`。 */
+  /** 项目页"总入口"一节要的，放进 `ProjectModel.entry`。 */
   const entryModel = async (
     ref: string,
     more: { draft?: EntryDraft; problem?: string; note?: string } = {},

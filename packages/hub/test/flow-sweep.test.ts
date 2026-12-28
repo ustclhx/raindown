@@ -27,6 +27,7 @@ test('上一轮没做完不开新的一轮；停下来等在途的，之后不�
     const stop = startClaimExpiry({
       ledger: h.store,
       clock: h.clock,
+      chat: null,
       flows: () => {
         const one = Promise.withResolvers<void>()
         open.push(one)

@@ -12,6 +12,7 @@ import {
 import { stringify } from 'yaml'
 import { normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { triageRule } from './automation-fixtures.ts'
+import { entryInFile } from './entry-file.ts'
 import { cleanRoots, credId, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
   type Json,
@@ -119,12 +120,17 @@ const user = (h: WakeHub, method: string, path: string, body?: unknown) =>
 const asRole = (h: WakeHub, n: number, method: string, path: string, body?: unknown) =>
   h.call(method, path, roleSecret(n), body)
 
+let made = 0
 async function createTask(h: WakeHub, body: Record<string, unknown> = {}, n?: number) {
   const req = { goal: '整理周报', workspace: WS, owner_sign_off: true, ...body }
   const r =
     n === undefined
       ? await user(h, 'POST', '/v1/delivery-tasks', req)
-      : await asRole(h, n, 'POST', '/v1/delivery-tasks', req)
+      : await asRole(h, n, 'POST', '/v1/delivery-tasks', {
+          assignee: 'bb',
+          idempotency_key: `k${++made}`,
+          ...req,
+        })
   if (r.status !== 201 && r.status !== 200)
     throw new Error(`建任务 ${r.status} ${r.body?.error?.code}`)
   return r.body.data.task.id as string
@@ -185,6 +191,7 @@ describe('建任务时固定规范', () => {
     setRules(h.home, SPECS.reviewer as WakeRoleSpec, [reviewRule])
 
     const mine = await createTask(h)
+    entryInFile(h.home, WS, 'aa')
     const roles = await createTask(h, { goal: '角色建的' }, AA)
     // 批准一份任务建议。
     const proposed = await asRole(h, WATCHER, 'POST', '/v1/suggestions', {
@@ -665,13 +672,17 @@ describe('技能按任务固定的版本读', () => {
       workspaces: [WS],
       can: ['task_create'],
     })
+    entryInFile(h.home, WS, 'bb')
     const denied = await asRole(h, BB, 'POST', '/v1/delivery-tasks', {
       goal: '要全局技能',
       workspace: WS,
+      assignee: 'aa',
+      idempotency_key: 'k-skill',
       skills: ['hello'],
     })
     expect([denied.status, denied.body.error.message]).toEqual([400, '技能 hello 不存在'])
     // 有全局的 aa 可以。
+    entryInFile(h.home, WS, 'aa')
     const t = await createTask(h, { skills: ['hello'] }, AA)
     expect((await knowledgeOf(h, t)).skills.map((s: Json) => s.id)).toEqual(['skills/hello'])
   }, 30_000)

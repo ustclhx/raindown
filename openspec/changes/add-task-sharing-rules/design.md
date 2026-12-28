@@ -162,7 +162,7 @@ export interface DeliveryHooks {
    * 这个角色此刻能不能对这张任务做这件事。指派、领取、上报，以及排队和通知选单时都问，和 `permits` 在同一处；
    * 不行就给错误码和给人看的原因。排队时被挡住的当作此刻没有这张。
    */
-  refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report'): HookRefusal | null
+  refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report', at: number | undefined): HookRefusal | null
   /** 领到任务和之后重读说明时，往里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
    * room 是目标、上下文和约定都放好以后还剩多少字节，按紧凑 JSON 算，先缩能缩的到不超过它；
    * 必填的缩完仍放不下时照样全给，说明再缩目标和约定。 */

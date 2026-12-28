@@ -24,7 +24,7 @@ import type { FC, ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
 import { headline, runHref, type TaskRun } from './flow-words.ts'
 import type { BoardLayout } from './forms.ts'
-import { Time } from './page.tsx'
+import { chatHref, Time } from './page.tsx'
 import {
   type BoardProgress,
   interleave,
@@ -35,10 +35,10 @@ import {
 import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { external, LastRead, relayedText, taskHref } from './task-shared.tsx'
-import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
+import { CHAT_ASK, SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
- * 看板上的一条：任务、待批的建议、在等你的工作流、平台上的事，都先换成同一组内容（`summaryOf`），
+ * 看板上的一条：任务、待批的建议、在等你的工作流、没人来取的对话、平台上的事，都先换成同一组内容（`summaryOf`），
  * 再摆成一行（`WaitingRow`、`ListRow`）或一张卡片（`BoardCardView`）。项目页也用。
  */
 
@@ -113,8 +113,23 @@ export interface RunCard {
   updated_at: string
 }
 
+/** 对话里没人来取的一轮（add-conversation D14）。不写说了什么。 */
+export interface ChatWaitingCard {
+  /** 轮次编号：同一个 bot、同一句话的两轮也是两条。 */
+  id: string
+  chat_id: string
+  title: string
+  workspace: string
+  /** 项目名称。 */
+  project: string
+  /** 在等谁。 */
+  who: string
+  since: string
+}
+
 export type BoardItem =
   | { run: RunCard }
+  | { chat: ChatWaitingCard }
   | { card: BoardCard }
   | { suggestion: SuggestionCard }
   | { entry: ProgressEntry }
@@ -124,17 +139,20 @@ export const itemId = (item: BoardItem): string =>
     ? item.card.id
     : 'run' in item
       ? item.run.id
-      : 'entry' in item
-        ? item.entry.id
-        : item.suggestion.id
+      : 'chat' in item
+        ? item.chat.id
+        : 'entry' in item
+          ? item.entry.id
+          : item.suggestion.id
 
-/** 这一组里的全部，按显示的次序：建议在前，再是工作流，任务与平台上的事按时间排在一起。 */
+/** 这一组里的全部，按显示的次序：建议在前，再是工作流和对话，任务与平台上的事按时间排在一起。 */
 export const itemsIn = (
   column: BoardColumn,
   from: {
     cards: readonly BoardCard[]
     suggestions?: readonly SuggestionCard[]
     runs?: readonly RunCard[]
+    chats?: readonly ChatWaitingCard[]
     progress?: Pick<BoardProgress, 'entries'> | null
   },
 ): BoardItem[] => [
@@ -142,6 +160,7 @@ export const itemsIn = (
     ? [
         ...(from.suggestions ?? []).map((suggestion) => ({ suggestion })),
         ...(from.runs ?? []).map((run) => ({ run })),
+        ...(from.chats ?? []).map((chat) => ({ chat })),
       ]
     : []),
   ...interleave(
@@ -352,6 +371,21 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
       ].filter((x) => x !== null),
       ask: r.ask,
       data: { 'data-run-id': r.id, 'data-column': 'waiting_you', 'data-workspace': r.workspace },
+    }
+  }
+  if ('chat' in item) {
+    const x = item.chat
+    return {
+      href: chatHref(x.chat_id),
+      title: x.title,
+      status: 'waiting',
+      who: x.who,
+      project: x.project,
+      time: <Time iso={x.since} now={now} />,
+      more: [],
+      extra: [],
+      ask: CHAT_ASK,
+      data: { 'data-turn-id': x.id, 'data-column': 'waiting_you', 'data-workspace': x.workspace },
     }
   }
   if ('entry' in item) {

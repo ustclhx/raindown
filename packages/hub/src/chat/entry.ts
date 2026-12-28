@@ -54,8 +54,8 @@ export interface EntryDeps {
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
-  /** 和交付服务一样，算名额时用。 */
-  refuse?: DeliveryHooks['refuse']
+  /** 和交付服务一样，算名额时用；没有要写 null。 */
+  refuse: DeliveryHooks['refuse'] | null
   knowledge?: KnowledgeSnapshots
   registry?: CheckerRegistry
 }
@@ -235,7 +235,7 @@ export function createEntryService(d: EntryDeps): EntryService {
         const queue = createDeliveryQueue({
           ledger,
           principal: (id) => names.find((r) => r.id === id) ?? null,
-          ...(d.refuse === undefined ? {} : { refuse: d.refuse }),
+          ...(d.refuse === null ? {} : { refuse: d.refuse }),
         })
         const mine = sentBy(turn.chat_id, turn.role).filter(
           ({ task: t }) =>

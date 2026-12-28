@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { fail, ok, type Result } from '../result.ts'
 
 /**
@@ -106,7 +106,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   /**
    * 角色会话工具清单里的输入模式：只列中枢对角色接受的参数和取值，省略时与 `input` 相同。
    * 一律从 `input` 或中枢用的请求模式派生，不另写一份；直接带清单外的参数仍由中枢拒绝并说明。
-   * 只给角色用的参数只写在这里：调用时照收（`roleCallInput`），命令行和别的会话里没有。
+   * 只给角色用的参数和取值只写在这里：调用时照收（`roleCallInput`），命令行和别的会话里没有。
    * `hub/test/role-tool-params.test.ts` 用真实中枢核对清单里的每个参数都被接受。
    */
   roleInput?: z.ZodObject
@@ -133,12 +133,29 @@ export const roleToolInput = (
   op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
 ): z.ZodObject => op.roleInput ?? op.input
 
-/** 角色调用时按它核：通用的输入，加上只有角色清单里有的参数（通用的已经有的，仍按通用的写法核）。 */
+/**
+ * 角色调用时按它核：通用的输入，加上只有角色清单里有的参数。通用的已经有的，仍按通用的写法核；
+ * 同一项两边都是固定可选值的，两边的都收，对不对得上由中枢说。
+ * 清单里没有、通用的带缺省值的（建任务的 `owner`、`deliverable`），没给就不补：补了等于替角色写了它不能写的项。
+ */
 export function roleCallInput(
   op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
 ): z.ZodObject {
-  const more = Object.entries(op.roleInput?.shape ?? {}).filter(([key]) => !(key in op.input.shape))
-  return more.length === 0 ? op.input : op.input.extend(Object.fromEntries(more))
+  const more = Object.entries(op.roleInput?.shape ?? {}).flatMap(([key, field]) => {
+    const own = op.input.shape[key]
+    if (own === undefined) return [[key, field] as const]
+    if (!(own instanceof z.ZodEnum && field instanceof z.ZodEnum)) return []
+    const both = new Set([...own.options, ...field.options].map(String))
+    return [[key, z.enum([...both])] as const]
+  })
+  const listed = op.roleInput?.shape
+  const unset = Object.entries(op.input.shape).flatMap(([key, field]) =>
+    listed && !(key in listed) && field instanceof z.ZodDefault
+      ? [[key, (field.unwrap() as z.ZodType).optional()] as const]
+      : [],
+  )
+  const changed = [...more, ...unset]
+  return changed.length === 0 ? op.input : op.input.extend(Object.fromEntries(changed))
 }
 
 /**

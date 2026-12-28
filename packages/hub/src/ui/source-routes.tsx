@@ -38,6 +38,7 @@ import type { DailyReports } from '../reports/daily.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CreateWorkspace } from '../workspaces/index.ts'
 import type { BoardRead } from './board-routes.tsx'
+import type { EntryModel } from './entry-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
   DATA_PUT_FORM_MAX_BYTES,
@@ -133,6 +134,8 @@ export interface SourcePagesDeps {
   outcomes?: Pick<OutcomePages, 'project' | 'report'>
   /** 看板的取数：项目列表的件数、项目页的等你和进行中都从这里来，和看板是同一份。没接上时不显示。 */
   board?: BoardRead
+  /** 项目页的"总入口"一节（add-conversation D6）；必须写明，null 是没有对话。 */
+  entry: ((ref: string) => Promise<EntryModel>) | null
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -608,7 +611,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   /** 这个项目里等你的和进行中的任务，和看板上筛了这个项目时一样。 */
   const projectTasks = async (ref: string): Promise<ProjectModel['tasks']> => {
     if (!deps.board) return null
-    const { cards, runs } = await deps.board.read(ref)
+    const { cards, runs, chats } = await deps.board.read(ref)
     const base = (t: (typeof cards)[number]) => ({
       id: t.id,
       goal: t.goal,
@@ -618,6 +621,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     })
     return {
       runs,
+      chats,
       waiting: cards
         .filter((t) => t.column === 'waiting_you')
         .map((t) => ({
@@ -658,6 +662,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         model={{
           ref,
           name,
+          entry: (await deps.entry?.(ref)) ?? null,
           tasks: await projectTasks(ref),
           broken: brokenOf(sources),
           sources:

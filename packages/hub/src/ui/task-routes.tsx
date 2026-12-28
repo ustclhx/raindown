@@ -37,6 +37,7 @@ import {
   WHOLE_SOURCE_KEY,
   wakePlanOf,
 } from '@raindown/core'
+import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
 import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
@@ -65,10 +66,13 @@ import { foldTask } from './chat-shown.ts'
 import { friendlyMessage, issueReason } from './error-text.ts'
 import { runOfTask } from './flow-words.ts'
 import {
+  type CarriedDraft,
+  carriedDrafts,
   FIELD_PREFIX,
   type FormValues,
   formLines,
   formValue,
+  keepable,
   newFormKey,
   readLimitedForm,
   SMALL_FORM_MAX_BYTES,
@@ -83,7 +87,7 @@ import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
 import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
-import { nameOf as personName } from './task-parts.tsx'
+import { nameOf as personName, seenAt } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
 import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
 import {
@@ -184,6 +188,7 @@ const HANDOFF_FORM_FIELDS = new Set([
   'seen_submission_id',
   'stop_confirmed',
   'note',
+  DRAFTS_FIELD,
 ])
 
 /** `/ui` 应用提供的会话与来源检查。 */
@@ -387,13 +392,17 @@ export function mountTaskPages(
   type TaskExtra = {
     /** 没点成时附的话和当时那张卡，没补上的话和原因（add-conversation D11、D13）。 */
     talk?: Pick<TaskTalk, 'draft' | 'approval_note'>
+    /** 没有表单可填回的字。 */
+    lost?: string[]
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
-    /** 回答没发出去时写着的文字。 */
-    reply?: string
-    /** 换手失败后回填的留言与所选角色（勾选框不回填）。 */
-    handoff?: { note: string; to: string } | null
+    /**
+     * 回答没发出去时写着的文字，和当时那一问的序号。直接交的和随别的表单带来的一样：换了一问就不套上去。
+     */
+    reply?: { block: string; text: string }
+    /** 换手失败后回填的留言与所选角色（勾选框不回填），和当时看到的领取与结果（`seenAt`）：换过就不套上去。 */
+    handoff?: { seen: string; note: string; to: string } | null
     /** 换手成功后跳回来时，地址里带的刚作废的结果单编号（核对确实已因换手作废才显示）。 */
     voided?: string | null
   }
@@ -506,6 +515,8 @@ export function mountTaskPages(
     extra: TaskExtra = {},
   ): Omit<TaskPageModel, 'project' | 'context' | 'parent' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
+    // 写了没交、那张表单又已经不在或换了一次的字。
+    const lost = [...(extra.lost ?? [])]
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
     let blocked: BlockedInfo | null = null
@@ -559,6 +570,10 @@ export function mountTaskPages(
     // 角色文件已删除也照样有。
     const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
     const lastUsed = prevRole !== null ? (deps.principals?.lastUsedAt(prevRole) ?? null) : null
+    const sameHandoff =
+      detail.handoff != null &&
+      extra.handoff?.seen ===
+        seenAt(detail.handoff.latest_claim_id, detail.handoff.pending_submission_id)
     const handoff: HandoffModel | null =
       detail.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
         ? {
@@ -580,8 +595,8 @@ export function mountTaskPages(
                 }
               : null,
             rejected: detail.rejected,
-            note: extra.handoff?.note ?? '',
-            to: extra.handoff?.to ?? '',
+            note: sameHandoff ? (extra.handoff?.note ?? '') : '',
+            to: sameHandoff ? (extra.handoff?.to ?? '') : '',
           }
         : null
     // 通知后没人来领（D13、D15）、回答等之后没来取（add-bot-connect D16）：这一轮的提醒事件与它所指的那条事件上
@@ -709,9 +724,20 @@ export function mountTaskPages(
     const created = events.find((e) => e.type === 'task.created')
     const clean = <T,>(value: T): T =>
       permitTask.external ? redactDeep(value, sanitizeExternal) : value
+    const reply = extra.reply?.text ?? ''
+    const replyOpen =
+      !isTrial &&
+      blocked !== null &&
+      blocked.reason !== 'approval' &&
+      blocked.reason !== 'claim_expired' &&
+      extra.reply?.block === String(blocked.seq)
+    if (!replyOpen) lost.push(reply)
+    if (handoff === null || !sameHandoff) lost.push(extra.handoff?.note ?? '')
     const model: Omit<
       TaskPageModel,
       | 'submit'
+      | 'undelivered'
+      | 'refilled'
       | 'decision'
       | 'names'
       | 'evidence_acks'
@@ -741,7 +767,7 @@ export function mountTaskPages(
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
       resumed: clean(resumed),
-      reply_draft: extra.reply ?? '',
+      reply_draft: replyOpen ? reply : '',
       pending:
         task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
@@ -815,24 +841,42 @@ export function mountTaskPages(
       draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
         ? hideDeep(draft)
         : null
+    if (draft && !decision) lost.push(draft.text)
+    const said = deps.approvals && deps.notes ? talkOf(task, events) : null
+    // 补的话是说给这张任务的，还收得下就填回去；点头附的话只跟着当时那一件。
+    const noteOpen = said !== null && !terminal && said.note_refusal === null
+    const noteDraft = extra.talk?.draft ?? null
+    if (!noteOpen) lost.push(noteDraft?.text ?? '')
+    const approvalNote = extra.talk?.approval_note
+    const asked = said?.approvals.find((a) => a.state === 'waiting')
+    const approvalOpen = asked !== undefined && approvalNote?.approval_id === asked.approval_id
+    if (!approvalOpen) lost.push(approvalNote?.text ?? '')
     // 点头和补话没接上时没有这一块。重发号同样在遮蔽之外生成。
-    const talk = (): TaskTalk => {
-      const { approvals, concerns, ...said } = talkOf(task, events)
+    const talk = ({ approvals, concerns, ...rest }: NonNullable<typeof said>): TaskTalk => {
       const entry = events.findLast((e) => e.type === 'task.noted' && e.actor !== WEB_ACTOR)
       return {
         ...hideDeep({
-          ...said,
+          ...clean(rest),
           approvals: clean(approvals),
           concerns: clean(concerns),
           entry: entry ? personName(entry.actor, namesOf(ctx.roles)) : '总入口',
-          ...extra.talk,
+          draft: noteOpen ? noteDraft : null,
+          ...(approvalOpen && approvalNote ? { approval_note: approvalNote } : {}),
         }),
         key: newFormKey(),
       }
     }
     return {
       ...model,
-      ...(deps.approvals && deps.notes ? { talk: talk() } : {}),
+      ...(said ? { talk: talk(said) } : {}),
+      undelivered: hideDeep([...new Set(lost.filter((text) => text !== ''))]),
+      refilled:
+        model.reply_draft !== '' ||
+        (handoff?.note ?? '') !== '' ||
+        (decision?.text ?? '') !== '' ||
+        (noteOpen && (noteDraft?.text ?? '') !== '') ||
+        (approvalOpen && (approvalNote?.text ?? '') !== '') ||
+        (submit !== null && [submit.summary, ...submit.values.values()].some((v) => v !== '')),
       names: namesOf(ctx.roles),
       submit,
       decision,
@@ -942,7 +986,33 @@ export function mountTaskPages(
     }
   }
 
-  const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
+  /** 这次提交一起带来的、别的表单里写了没交的字。 */
+  const carried = new WeakMap<Context, CarriedDraft[]>()
+  /** 只是选了谁、没写字的不算。 */
+  const draftText = ({ fields: f }: CarriedDraft) => f._note ?? f._text ?? f.note ?? f.text ?? ''
+  /** 放回各自的表单；这次交的那张以它自己的为准，表单已经不在的由 `taskModel` 留着给复制。 */
+  const withCarried = (c: Context, extra: TaskExtra): TaskExtra => {
+    const out: TaskExtra = { ...extra }
+    for (const draft of carried.get(c) ?? []) {
+      const text = draftText(draft)
+      if (text === '') continue
+      const [kind = '', on = ''] = draft.form.split(' ')
+      if (kind === 'reply' && !out.reply?.text) out.reply = { block: on, text }
+      else if (kind === 'note' && !out.talk?.draft)
+        out.talk = { ...out.talk, draft: { text, error: '' } }
+      else if (kind === 'approval' && !out.talk?.approval_note)
+        out.talk = { ...out.talk, approval_note: { approval_id: on, text } }
+      else if (kind === 'decision' && !out.decision)
+        out.decision = { kind: 'return', submission_id: on, text, problem: null }
+      else if (kind === 'handoff' && !out.handoff)
+        out.handoff = { seen: on, note: text, to: draft.fields.to ?? '' }
+      else out.lost = [...(out.lost ?? []), text]
+    }
+    return out
+  }
+
+  const renderTask = async (c: Context, task: TaskView, status = 200, more: TaskExtra = {}) => {
+    const extra = withCarried(c, more)
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
     const progress = await progressOf(task.id)
@@ -1010,13 +1080,21 @@ export function mountTaskPages(
           (form.error.details as { reason?: string } | undefined)?.reason === TOO_LARGE
         return messagePage(c, tooLarge ? 413 : 400, '没有处理', pageError(form.error))
       }
+      carried.set(c, carriedDrafts(form.data))
       return handler(c, form.data)
     })
 
-  /** 写入成功：等收件箱处理完，303 回任务页。 */
-  const done = async (c: Context, id: string) => {
+  /**
+   * 写入成功：等收件箱处理完，303 回任务页。别的表单里还有写了没交的，就直接出这一页，把它们带回来。
+   * `voided` 是换手刚作废的那份结果。
+   */
+  const done = async (c: Context, id: string, voided: string | null = null) => {
     await deps.settle?.()
-    return c.redirect(`/ui/tasks/${encodeURIComponent(id)}`, 303)
+    const task = ledger.getTask(id)
+    if (task && carried.get(c)?.some((d) => draftText(d) !== ''))
+      return renderTask(c, task, 200, { voided })
+    const query = voided ? `?voided=${encodeURIComponent(voided)}` : ''
+    return c.redirect(`/ui/tasks/${encodeURIComponent(id)}${query}`, 303)
   }
 
   /** 写入失败：重渲染任务页并显示原因；任务已不存在时 404。 */
@@ -1213,7 +1291,7 @@ export function mountTaskPages(
     return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
   })
 
-  write('/tasks/:id/claim', SMALL_FORM_MAX_BYTES, async (c) => {
+  write('/tasks/:id/claim', SUBMIT_FORM_MAX_BYTES, async (c) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const r = deps.delivery.claimTask(task.id, {}, { caller: USER_CALLER })
@@ -1274,7 +1352,7 @@ export function mountTaskPages(
     })
   })
 
-  write('/tasks/:id/reply', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/reply', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     // 同一任务可以连着问，旧页面上的回答只能用于打开页面时的那一问，由任务服务核对。
@@ -1291,12 +1369,17 @@ export function mountTaskPages(
     const r = deps.tasks.replyTask(task.id, { block_seq, text }, { actor: WEB_ACTOR, via: 'web' })
     return r.ok
       ? done(c, task.id)
-      : failed(c, task.id, r.error, { reply: formValue(form, '_text') ?? '' })
+      : failed(c, task.id, r.error, {
+          reply: {
+            block: formValue(form, '_block') ?? '',
+            text: keepable(formValue(form, '_text') ?? ''),
+          },
+        })
   })
 
   const { approvals, notes } = deps
   if (approvals)
-    write('/tasks/:id/approval', SMALL_FORM_MAX_BYTES, async (c, form) => {
+    write('/tasks/:id/approval', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
       const { task, res } = taskOr404(c)
       if (!task) return res
       const note = formValue(form, '_note') ?? ''
@@ -1315,7 +1398,7 @@ export function mountTaskPages(
           })
     })
   if (notes)
-    write('/tasks/:id/notes', SMALL_FORM_MAX_BYTES, async (c, form) => {
+    write('/tasks/:id/notes', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
       const { task, res } = taskOr404(c)
       if (!task) return res
       const r = await notes.add(task.id, {
@@ -1329,7 +1412,7 @@ export function mountTaskPages(
           })
     })
 
-  write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/accept', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const back = await backTo(form, task)
@@ -1366,7 +1449,7 @@ export function mountTaskPages(
   })
 
   // 再查一次（D22）：与接口同一个取证服务；查完（最多十来秒）回到任务页看结果。
-  write('/tasks/:id/evidence', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/evidence', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     if (!deps.evidence) return notFound(c)
@@ -1375,7 +1458,7 @@ export function mountTaskPages(
     return r.ok ? back.stay(c) : failed(c, task.id, r.error, {}, back.render)
   })
 
-  write('/tasks/:id/return', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/return', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const back = await backTo(form, task)
@@ -1404,7 +1487,7 @@ export function mountTaskPages(
       : decisionFailed(c, task.id, r.error, 'return', submissionId, reason, back.render)
   })
 
-  write('/tasks/:id/cancel', SMALL_FORM_MAX_BYTES, async (c) => {
+  write('/tasks/:id/cancel', SUBMIT_FORM_MAX_BYTES, async (c) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const r = deps.tasks.cancelTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
@@ -1412,7 +1495,7 @@ export function mountTaskPages(
   })
 
   // 重试（角色报了失败之后）：调任务服务的同一个重试，失败回到待领；不要求停手确认（D11）。
-  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c) => {
+  write('/tasks/:id/retry', SUBMIT_FORM_MAX_BYTES, async (c) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const r = await deps.tasks.retryTask(task.id, {
@@ -1425,9 +1508,9 @@ export function mountTaskPages(
   /**
    * 换手（D11）：接管、转给某个角色、放回待领。页面看到的最近领取编号、等验收时看到的结果单编号作隐藏字段
    * 原样回传，是否需要停手确认、编号是否陈旧都由交付服务按最新状态裁决，页面不另做判断。
-   * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填，留言与所选角色保留。
+   * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填；还是当时那一次领取时，留言与所选角色保留，换过就把留言放到页首给复制。
    */
-  write('/tasks/:id/handoff', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/handoff', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const unknown = [...form.keys()].filter((k) => !HANDOFF_FORM_FIELDS.has(k))
@@ -1436,6 +1519,9 @@ export function mountTaskPages(
     const note = formValue(form, 'note') ?? ''
     const seenClaim = formValue(form, 'seen_claim_id')
     const seenSubmission = formValue(form, 'seen_submission_id')
+    // 没带领取编号的不知道当时看到的是哪一次，不套到现在这一次上。
+    const seen = seenClaim === undefined ? '' : seenAt(seenClaim, seenSubmission ?? null)
+    const draft = { seen, note, to }
     if (unknown.length > 0 || seenClaim === undefined) {
       return renderTask(c, task, 400, {
         error: {
@@ -1443,7 +1529,7 @@ export function mountTaskPages(
           message: '提交的内容格式不对，没有换手。请刷新页面后再试。',
           problems: [],
         },
-        handoff: { note, to },
+        handoff: draft,
       })
     }
     if (mode === 'reassign' && to === '') {
@@ -1454,7 +1540,7 @@ export function mountTaskPages(
             '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
           problems: [],
         },
-        handoff: { note, to },
+        handoff: draft,
       })
     }
     const body = {
@@ -1466,14 +1552,7 @@ export function mountTaskPages(
       ...(note.trim() ? { note } : {}),
     }
     const r = await deps.delivery.handoff(task.id, body, { caller: USER_CALLER })
-    if (r.ok) {
-      await deps.settle?.()
-      const voided = r.data.voided_submission_id
-      return c.redirect(
-        `/ui/tasks/${encodeURIComponent(task.id)}${voided ? `?voided=${encodeURIComponent(voided)}` : ''}`,
-        303,
-      )
-    }
+    if (r.ok) return done(c, task.id, r.data.voided_submission_id)
     const invalid = r.error.code === 'invalid_arguments'
     return renderTask(c, task, invalid ? 422 : failureStatus(r.error), {
       error: invalid
@@ -1483,7 +1562,7 @@ export function mountTaskPages(
             problems: [],
           }
         : pageError(r.error),
-      handoff: { note, to },
+      handoff: draft,
     })
   })
 

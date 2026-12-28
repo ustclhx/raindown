@@ -114,7 +114,7 @@ describe('长文字段', () => {
     expect(deliverableVersion(oldSpec)).toBe('327cab138c8a161e')
   })
 
-  test('内部格式认会做哪几种重要动作，约定文件和角色读到的还不收；长文三处都收', () => {
+  test('长文和会做哪几种重要动作，内部格式、约定文件和角色读到的都收', () => {
     const plain = { title: '方案', fields: [], checks: [human], observation: null }
     const doc = { name: 'draft', label: '正文', type: 'doc' }
     const both = { ...plain, fields: [doc], acts: ['publish'] }
@@ -126,13 +126,10 @@ describe('长文字段', () => {
     const stored = pinnedDeliverable.parse(pinned(both))
     expect(stored.spec.acts).toEqual(['publish'])
     expect(stored.spec.fields[0]?.type).toBe('doc')
-    const long = { ...plain, fields: [doc] }
-    expect(deliverableSpec.safeParse(long).success).toBe(true)
-    expect(rolePinnedDeliverable.safeParse(pinned(long)).success).toBe(true)
-    for (const spec of [{ ...plain, acts: ['publish'] }, both]) {
+    for (const spec of [{ ...plain, fields: [doc] }, { ...plain, acts: ['publish'] }, both]) {
       expect(pinnedDeliverable.safeParse(pinned(spec)).success).toBe(true)
-      expect(deliverableSpec.safeParse(spec).success).toBe(false)
-      expect(rolePinnedDeliverable.safeParse(pinned(spec)).success).toBe(false)
+      expect(deliverableSpec.safeParse(spec).success).toBe(true)
+      expect(rolePinnedDeliverable.safeParse(pinned(spec)).success).toBe(true)
     }
     expect(rolePinnedDeliverable.safeParse(pinned(plain)).success).toBe(true)
   })

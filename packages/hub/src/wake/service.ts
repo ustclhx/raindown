@@ -219,10 +219,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (task === null || round === null) return []
       if (byTurns(task)) {
         // 轮到谁已经按他领下一件的次序定好了。
-        const turn = ready.get(round.seq)
-        if (turn === undefined) return []
+        if (turns?.current(task, round.seq) === undefined) return []
         free--
-        return [{ ...triggerOf(task, round), turn: { id: turn.id, sent: turn.sent } }]
+        const turn = ready.get(round.seq)
+        return turn === undefined
+          ? []
+          : [{ ...triggerOf(task, round), turn: { id: turn.id, sent: turn.sent } }]
       }
       if (state.called(round.seq)) return []
       if (early.has(round.seq)) return []
@@ -444,6 +446,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     ...(o.transport === undefined ? {} : { transport: o.transport }),
   })
 
+  /** 登记了通知，此刻发得了。 */
+  const canCall = (role: string): boolean => {
+    const wake = roleNow(role)?.wake
+    return wake !== undefined && sender.canSend(wake)
+  }
+
   const turns =
     o.flows === null
       ? null
@@ -453,12 +461,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           state,
           now,
           queue,
-          arranged: arrangedFor,
           resting: (role) => reviews.has(role),
-          canCall: (role) => {
-            const wake = roleNow(role)?.wake
-            return wake !== undefined && sender.canSend(wake)
-          },
+          canCall,
           call: (role) => sender.review(role),
         })
 
@@ -533,9 +537,10 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     },
     notified,
     waited(role, round, at) {
-      if (byTurns(ledger.getTask(round.task_id))) {
-        // 不算轮到他、停着、还在发的，都不催；此刻叫不叫得了和发通知是同一个判断。
-        const turn = turns?.standing(role).get(round.seq)
+      const task = ledger.getTask(round.task_id)
+      if (byTurns(task)) {
+        // 不算轮到他、停着、还在发的，都不催：和发通知看的是同一份记录。
+        const turn = turns?.current(task, round.seq)
         return turn === undefined || sender.settling(role, round.seq)
           ? null
           : at - Date.parse(turn.at)

@@ -9,6 +9,7 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
+import { overdueTitle, overdueTurns } from '../chat/expiry.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { RunWaiting, RunWaits } from '../flows/types.ts'
 import { holderOf } from '../ledger/holder.ts'
@@ -217,7 +218,7 @@ export function createBoard(deps: BoardDeps) {
   ]
 
   /**
-   * 只要数目的（导航、项目列表）用它：每张任务在哪一列、哪几次运行在等你，不读结果单，也不拼卡片。
+   * 只要数目的（导航、项目列表）用它：每张任务在哪一列、哪几次运行在等你、哪几句话没人来取，不读结果单，也不拼卡片。
    * `project` 是筛了这个项目以后的：完成的按它自己的上限取，和项目页、筛选后的看板一样，别的项目完成多少张不影响它。
    */
   const count = async () => {
@@ -241,7 +242,14 @@ export function createBoard(deps: BoardDeps) {
       )
       const inColumn = (column: BoardCard['column']) =>
         cards.filter((c) => c.column === column).length
-      return { waiting: runs.length + inColumn('waiting_you'), doing: inColumn('doing'), progress }
+      return {
+        waiting:
+          runs.length +
+          overdueTurns(ledger, deps.now(), workspace).length +
+          inColumn('waiting_you'),
+        doing: inColumn('doing'),
+        progress,
+      }
     }
     const { waiting, progress } = tally(null)
     return {
@@ -281,7 +289,21 @@ export function createBoard(deps: BoardDeps) {
           })),
       ),
     )
-    return { projects, names, cards, suggestions, runs, progress }
+    const chats = hideDeep(
+      overdueTurns(ledger, deps.now(), workspace).map((t) => {
+        const who = nameOf(`role:${t.role}`, names)
+        return {
+          id: t.turn_id,
+          chat_id: t.chat_id,
+          title: overdueTitle(who),
+          workspace: t.workspace,
+          project: projects.of(t.workspace),
+          who,
+          since: t.since,
+        }
+      }),
+    )
+    return { projects, names, cards, suggestions, runs, chats, progress }
   }
 
   /** 等你的全部，按清单里的次序。 */
@@ -310,6 +332,7 @@ export function createBoard(deps: BoardDeps) {
       const all: BoardItem[] = [
         ...board.suggestions.map((suggestion) => ({ suggestion })),
         ...board.runs.map((run) => ({ run })),
+        ...board.chats.map((chat) => ({ chat })),
         ...board.cards.map((card) => ({ card })),
         ...(board.progress?.entries ?? []).map((entry) => ({ entry })),
       ]

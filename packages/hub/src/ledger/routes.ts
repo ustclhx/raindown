@@ -62,8 +62,8 @@ export interface TaskRoutesDeps {
     | 'taskObservation'
   >
   tasks: TaskService
-  /** 对话（add-conversation D2）：带轮次编号读的是翻看以前的话。没装时当没有这个编号。 */
-  chat?: Pick<ChatService, 'page'>
+  /** 对话（add-conversation D2）：带轮次编号读的是翻看以前的话。必须写明：null 是没有对话，当没有这个编号。 */
+  chat: Pick<ChatService, 'page'> | null
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
   logger?: Pick<HubLogger, 'warn'>
   /** 中枢的时钟，判领取到没到期；默认系统时钟。 */
@@ -210,7 +210,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   app.get(ENDPOINTS['tasks-show'].path, async (c) => {
     const id = c.req.param('id')
     const auth = c.get('auth')
-    if (auth?.kind === 'role' && chat !== undefined && isTurnId(id)) {
+    if (auth?.kind === 'role' && chat !== null && isTurnId(id)) {
       // 轮次编号在查任务之前分走。它自己现认角色和凭据，从认到返回没有等待。
       const part = turnPartQuery.safeParse(c.req.query())
       const caller = callerFrom(auth, c.get('actor') ?? 'unknown')

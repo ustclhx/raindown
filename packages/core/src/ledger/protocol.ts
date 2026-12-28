@@ -25,6 +25,7 @@ import {
   PROGRESS_STATES,
 } from '../bot-progress/types.ts'
 import type { ProgressView } from '../bot-progress/view.ts'
+import { chatClaimRequest, chatPack, entryPack } from '../chat/schema.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
@@ -183,7 +184,7 @@ export const HEADERS = {
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，由 `core/test/role-protocol.test.ts` 检查。
  */
-export const ROLE_CLIENT_PROTOCOL = '6'
+export const ROLE_CLIENT_PROTOCOL = '7'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -783,8 +784,8 @@ export type RoleCreateTaskData = z.infer<typeof roleCreateTaskData>
 // 交付任务：领取、签收、退回（add-delivery-tasks D4、D8、D13）
 // ---------------------------------------------------------------------------
 
-/** `POST /v1/tasks/:id/claim`：任务由路径指明，领取人取自 token。 */
-export const claimTaskRequest = z.strictObject({}).meta({ title: 'POST /v1/tasks/:id/claim' })
+/** `POST /v1/tasks/:id/claim`：任务或一轮对话由路径指明，领取人取自 token；`seen` 只对对话有用。 */
+export const claimTaskRequest = chatClaimRequest.meta({ title: 'POST /v1/tasks/:id/claim' })
 export type ClaimTaskRequest = z.infer<typeof claimTaskRequest>
 export const claimTaskData = z
   .object({
@@ -797,8 +798,8 @@ export const claimTaskData = z
   .meta({ title: 'POST /v1/tasks/:id/claim 响应' })
 export type ClaimTaskData = z.infer<typeof claimTaskData>
 
-/** `POST /v1/tasks/claim-next`（add-bot-connect D13）：领下一件，没有参数，领取人取自凭据。 */
-export const claimNextRequest = z.strictObject({}).meta({ title: 'POST /v1/tasks/claim-next' })
+/** `POST /v1/tasks/claim-next`（add-bot-connect D13）：领下一件，领取人取自凭据。 */
+export const claimNextRequest = chatClaimRequest.meta({ title: 'POST /v1/tasks/claim-next' })
 export type ClaimNextRequest = z.infer<typeof claimNextRequest>
 
 /** 没给出任务时，`held` 最多列几张正在做的。 */
@@ -847,6 +848,9 @@ export const roleClaimData = z
           description: `你名下正在做的，最多 ${CLAIM_HELD_MAX} 张；要接手就带编号再领`,
         }),
     }),
+    // 领到的是一轮对话（add-conversation D2、D7）。
+    chatPack,
+    entryPack,
   ])
   .meta({ title: '角色领取的响应（带编号、不带编号相同）' })
 export type RoleClaimData = z.infer<typeof roleClaimData>
@@ -1521,10 +1525,7 @@ export const showRoleData = z
       description:
         '最近的叫醒记录（最多 20 条，按时间先后；只在内存里，中枢重启后清空）。只给本人看',
     }),
-    entry_of: z
-      .array(workspaceRef)
-      .optional()
-      .meta({ description: '设成了哪几个项目的总入口；总入口还没打开时没有这一项' }),
+    entry_of: z.array(workspaceRef).meta({ description: '设成了哪几个项目的总入口' }),
   })
   .meta({ title: 'GET /v1/roles/:id' })
 export type ShowRoleData = z.infer<typeof showRoleData>

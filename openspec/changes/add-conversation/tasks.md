@@ -152,10 +152,10 @@
 
 改：`core/src/ops/{report,tasks,delivery}.ts`、`core/src/daemon/client.ts`、`core/src/deliverables/schema.ts`、`hub/src/server/run.ts`、`hub/src/ui/{app,source-routes}.tsx`、`ui/src/raindown/app-shell.tsx`、`hub/test/ui-pages.ts`。
 
-- [ ] 7.1 按 D17 一次接上：`core/src/chat/tools.ts` 的说明和参数换到操作定义上，换完删掉它，`agent-text-size.test.ts` 改量真的清单；页面换成真的服务；改写依赖"角色自由建单"的旧测试，夹具里先把它设成总入口。
-- [ ] 7.2 文档：`docs/roles.md`、`docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/inbox.md`、`docs/prd.md`。全仓搜旧说法："开了建任务能力的角色可以建""角色建的不会通知""3300""四项"。
-- [ ] 7.3 端到端 `scripts/conversation-e2e.test.ts`：设总入口 → 说一句 → 派两张、两边都真的收到通知 → 一张问点头 → 同意 → 完成 → 另一张改派 → 补话 → 停；中途重启一次。回话入库到页面出现 ≤6 秒。
-- [ ] 7.4 总入口判断：20 句真话（答 5、单派 5、拆 4、并 3、停 3），判错 ≤2，误停 0，每句都有去向。10 句让动手、10 句纯提问给普通 bot，起错任务合计 ≤2。
-- [ ] 7.5 至少两种平台的 bot 在同一个对话里各回一次、转一次，各处理一次 `notes_unread`。发话到回话的用时按平台各 20 次，两跳 20 次，报中位和最慢。
-- [ ] 7.6 补话、提问、同意、结果各 20 次，总入口收到通知 0 次。
+- [x] 7.1 按 D17 一次接上：`core/src/chat/tools.ts` 的说明和参数换到操作定义上，换完删掉它，`agent-text-size.test.ts` 改量真的清单；页面换成真的服务；改写依赖"角色自由建单"的旧测试，夹具里先把它设成总入口。
+- [x] 7.2 文档：`docs/roles.md`、`docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/inbox.md`、`docs/prd.md`。全仓搜旧说法："开了建任务能力的角色可以建""角色建的不会通知""3300""四项"。
+- [x] 7.3 端到端 `scripts/conversation-e2e.test.ts`：设总入口 → 说一句 → 派两张、两边都真的收到通知 → 一张问点头 → 同意 → 完成 → 另一张改派 → 补话 → 停；中途重启一次。回话入库到页面出现 ≤6 秒。
+- [ ] 7.4 总入口判断：20 句真话（答 5、单派 5、拆 4、并 3、停 3），判错 ≤2，误停 0，每句都有去向。10 句让动手、10 句纯提问给普通 bot，起错任务合计 ≤2。题目和跑法已备好：`scripts/conversation-check.ts` 的 `entry`、`bot`，要接着真 bot 跑。
+- [ ] 7.5 至少两种平台的 bot 在同一个对话里各回一次、转一次，各处理一次 `notes_unread`。发话到回话的用时按平台各 20 次，两跳 20 次，报中位和最慢。跑法是同一个脚本的 `relay`，两个方向各转一次；回话用时由 `bot` 报，两跳由 `entry` 报，不够 20 次不算达标。是不是两种平台、是不是真的遇到过 `notes_unread`，账本里看不出，脚本跑完列出来由人核。
+- [x] 7.6 补话、提问、同意、结果各 20 次，总入口收到通知 0 次。在真的中枢和本机接收端上量（`scripts/conversation-check.test.ts`），不用真 bot。
 - [ ] 7.7 部署：升级后马上把正在用的总入口在它管的每个项目里设好，再让它口头建一张普通的活，核实对方收到通知。之后归档。

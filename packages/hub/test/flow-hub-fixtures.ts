@@ -18,7 +18,9 @@ import {
   readableEntryIds,
 } from '@raindown/core'
 import { initTempHome, writeWorkspace } from '../../core/test/helpers.ts'
-import type { DeliveryHooks, RoleCaller } from '../src/delivery/hooks.ts'
+import { createEntryService } from '../src/chat/entry.ts'
+import { chatHooks, createChatService } from '../src/chat/service.ts'
+import { type DeliveryHooks, joinDeliveryHooks, type RoleCaller } from '../src/delivery/hooks.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../src/delivery/service.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
@@ -44,7 +46,7 @@ import { createReportRoutes } from '../src/reports/routes.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { must } from './ledger-helpers.ts'
+import { must, testApprovalUrl } from './ledger-helpers.ts'
 import { roleRecord, roleSecret, writePrincipal, writeRegistry } from './roles-fixtures.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
@@ -162,6 +164,25 @@ export const threeDrafts = (over: Partial<FlowDefinition> = {}) =>
     over,
   )
 
+/** 几步同时开始，都交了再合；`who` 是每一步的人，同一个人可以占好几步。 */
+export function sideBySide(
+  limits: FlowDefinition['limits'],
+  who: Record<string, string>,
+): FlowDefinition {
+  const def = threeDrafts({ limits })
+  const [draft, merge] = def.steps
+  const ids = Object.keys(who)
+  const steps = [
+    ...ids.map((id) => ({ ...draft, id, by: id, separate: undefined })),
+    { ...merge, by: 'lead', after: ids, at_least: undefined },
+  ]
+  const places = Object.entries({ ...who, lead: 'demo-bot' }).map(([id, one]) => [
+    id,
+    { who: [one] },
+  ])
+  return { ...def, places: Object.fromEntries(places), steps: JSON.parse(JSON.stringify(steps)) }
+}
+
 /** 按 `gives` 填一份像样的结果；长文至少几百字。 */
 export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Record<string, string> {
   const plan = [
@@ -180,11 +201,24 @@ export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Recor
   )
 }
 
+export interface WakeReads {
+  /** 关着时读角色文件的都停在这里。 */
+  gate: Promise<void> | null
+  now: number
+}
+/** 要发的都发完，也没有在读角色文件的。 */
+export async function wakeQuiet(h: Pick<FlowHub, 'wake'>, reads: WakeReads): Promise<void> {
+  do await new Promise((ok) => setImmediate(ok))
+  while (reads.now > 0 || (h.wake?.sender.activeRoles().length ?? 0) > 0)
+}
+
 export interface FlowHubOptions {
   /** 挂上收件箱。 */
   inbox?: boolean
   /** 挂上叫醒，通知发到角色文件里写的地址；给了收发的一端就不真的发出去。 */
   wake?: boolean | WakeTransport
+  /** 叫醒读角色文件的闸门和还在读的个数：结果不随机器快慢变。 */
+  reads?: WakeReads
   clock?: FakeClock
   /** 把接入点换一层（测试让推进写到一半出错、在中间插一手）。 */
   hooks?: (real: DeliveryHooks) => DeliveryHooks
@@ -211,11 +245,25 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     ...(o.knowledge ? { knowledge: o.knowledge } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
   })
-  const hooks = o.hooks?.(runtime.hooks) ?? runtime.hooks
   const services = o.services?.(store) ?? store
   const credentials = must(await openTokenStore(home))
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor((t) => t)
+  const flowHooks = o.hooks?.(runtime.hooks) ?? runtime.hooks
+  let wake: WakeService | undefined
+  const { refuse } = flowHooks
+  const entry = createEntryService({ ledger: store, home, registeredSecrets, now, refuse })
+  const chat = createChatService({
+    ledger: store,
+    home,
+    credentials,
+    registeredSecrets,
+    now,
+    entry,
+    refuse,
+    wake: { notified: (role, seq) => wake?.notified(role, seq) ?? null },
+  })
+  const hooks = joinDeliveryHooks(chatHooks(chat), flowHooks)
   const catalogue = catalogueReaderFromHome(home)
   const tasks = createTaskService({
     ledger: services,
@@ -236,6 +284,8 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     now,
     rejections,
     credentials,
+    entry,
+    approvalUrl: testApprovalUrl,
   })
   const reactor = o.inbox
     ? createInboxReactor({
@@ -246,13 +296,26 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
       })
     : undefined
   reactor?.start()
-  let wake: WakeService | undefined
   if (o.wake) {
+    const { reads } = o
     wake = createWakeService({
       ledger: store,
       dataHome: home,
       refuse: hooks.refuse,
       flows: runtime,
+      ...(reads === undefined
+        ? {}
+        : {
+            principals: async (id: string) => {
+              reads.now++
+              try {
+                await reads.gate
+                return await loadPrincipal(home, id)
+              } finally {
+                reads.now--
+              }
+            },
+          }),
       secret: () => null,
       now,
       setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
@@ -276,15 +339,16 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     tokens: credentials,
     principals: (id: string) => loadPrincipal(home, id),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {
           briefExtra: hooks.briefExtra,
+          chat,
           catalogue,
         }),
       },
-      { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
+      { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery, chat }) },
       { path: '/', app: createInboxRoutes({ ledger: store, home, tasks }) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
       { path: '/', app: createKbRoutes({ home, ledger: store, now }) },
@@ -465,6 +529,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     wake,
     tasks,
     delivery,
+    chat,
     reports,
     send,
     secretOf,

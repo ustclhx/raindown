@@ -22,8 +22,8 @@ const BREAKS: Break<CallRule>[] = [
     edits: [
       [
         'wake/flow-turns.ts',
-        'if (ready(runs, who).size > 0 && o.canCall(who)) o.call(who)',
-        'if (give.length > 0 && ready(runs, who).size > 0 && o.canCall(who)) o.call(who)',
+        'if (ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)',
+        'if (give.length > 0 && ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)',
       ],
     ],
   },
@@ -42,7 +42,7 @@ const BREAKS: Break<CallRule>[] = [
     rule: '催过还叫',
     what: '提醒过使用者的照样补发',
     near: 7,
-    edits: [['wake/flow-turns.ts', '!turn.called && !told(seq, turn)', '!turn.called']],
+    edits: [['wake/flow-turns.ts', 'turn.called || told(task_id, turn)', 'turn.called']],
   },
   {
     rule: '不该叫也叫了',
@@ -54,6 +54,7 @@ const BREAKS: Break<CallRule>[] = [
         '.filter((run) => run.free < 99)',
       ],
       ['wake/flow-turns.ts', 'if (run?.unreadable && ', 'if (run === undefined && '],
+      ['wake/flow-turns.ts', ' || flows.waiting(run).unreadable', ''],
     ],
   },
   {

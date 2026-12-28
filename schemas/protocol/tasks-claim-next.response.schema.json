@@ -1100,6 +1100,490 @@
             "reason"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chat"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^q-[0-9a-f]{16}$",
+              "description": "一轮的编号，由中枢分配"
+            },
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            "project": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "owner": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "话在这个对话里的编号，从 1 递增"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "before": {
+              "minItems": 1,
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "me"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "me"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "const": "external"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              }
+            },
+            "material": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "me"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^role:[\\s\\S]{0,}$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "me"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^role:[\\s\\S]{0,}$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "const": "external"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              }
+            },
+            "more": {
+              "type": "string",
+              "pattern": "^\\u66F4\\u65E9\\u7684\\uFF1Atask_show \\u5E26\\u8FD9\\u4E2A id \\u548C part=[1-9]\\d*$"
+            },
+            "material_more": {
+              "description": "资料截短了，或有几句没列出来，才有这一句",
+              "type": "string",
+              "pattern": "^\\u8D44\\u6599\\u6CA1\\u7ED9\\u5168\\uFF1A\\u5148\\u7528 task_show \\u5E26\\u8FD9\\u4E2A id \\u8BFB part=1( \\u5230 [1-9]\\d*)?\\uFF0C\\u8BFB\\u5168\\u518D\\u56DE$"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "claim_id",
+            "project",
+            "owner"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entry"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^q-[0-9a-f]{16}$",
+              "description": "一轮的编号，由中枢分配"
+            },
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            "project": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "owner": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "话在这个对话里的编号，从 1 递增"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "before": {
+              "minItems": 1,
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "me"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "me"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "const": "external"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              }
+            },
+            "material": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "me"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^role:[\\s\\S]{0,}$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "me"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^role:[\\s\\S]{0,}$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "const": "external"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              }
+            },
+            "more": {
+              "type": "string",
+              "pattern": "^\\u66F4\\u65E9\\u7684\\uFF1Atask_show \\u5E26\\u8FD9\\u4E2A id \\u548C part=[1-9]\\d*$"
+            },
+            "material_more": {
+              "description": "资料截短了，或有几句没列出来，才有这一句",
+              "type": "string",
+              "pattern": "^\\u8D44\\u6599\\u6CA1\\u7ED9\\u5168\\uFF1A\\u5148\\u7528 task_show \\u5E26\\u8FD9\\u4E2A id \\u8BFB part=1( \\u5230 [1-9]\\d*)?\\uFF0C\\u8BFB\\u5168\\u518D\\u56DE$"
+            },
+            "roster": {
+              "maxItems": 15,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+\\/\\d+$"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+\\/\\d+$"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                ]
+              }
+            },
+            "roster_more": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "tasks": {
+              "minItems": 1,
+              "maxItems": 15,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                            "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "使用者",
+                              "没有人"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 4,
+                    "maxItems": 4
+                  },
+                  {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                            "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "使用者",
+                              "没有人"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              }
+            },
+            "tasks_more": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "claim_id",
+            "project",
+            "owner",
+            "roster"
+          ],
+          "additionalProperties": false
         }
       ],
       "title": "角色领取的响应（带编号、不带编号相同）"

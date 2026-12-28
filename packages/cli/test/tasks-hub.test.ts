@@ -483,6 +483,7 @@ describe('HubClient 协议边界', () => {
           const ledger = await openLedger(raindownPaths(home).ledgerDb)
           must(ledger.append(createdDraft('t-old'), { actor: 'user' }))
           routes = createTaskRoutes({
+            chat: null,
             ledger,
             tasks: createTaskService({ ledger }),
           })

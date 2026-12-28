@@ -53,7 +53,27 @@ export function expireTurns(
 export const chatItemId = (turn_id: string, since_seq: number) => `chat.${turn_id}.${since_seq}`
 
 /**
- * 15 分钟没人来取的，在"等你"里各开一条（D14）；等到第几分钟按开始等的那条事件算，重启、换通知编号都不重来。
+ * 满 15 分钟没人来取的几轮（D14），`since` 是开始等的时刻：按开始等的那条事件算，重启、换通知编号都不重来。
+ * 收件箱的提醒、看板和导航上的"等你"、日报都从这里取，一轮算一件。不读对话正文。
+ */
+export const overdueTurns = (
+  ledger: Pick<LedgerStore, 'chats'>,
+  at: number,
+  workspace: string | null = null,
+): (ChatTurnRow & { since: string })[] =>
+  ledger.chats.turns({ state: 'waiting' }).flatMap((t) => {
+    if (workspace !== null && t.workspace !== workspace) return []
+    const since = ledger.chats.events(t.chat_id).find((e) => e.seq === t.since_seq)?.ts
+    return since === undefined || at - Date.parse(since) < CHAT_OVERDUE_MINUTES * 60_000
+      ? []
+      : [{ ...t, since }]
+  })
+/** 提醒和看板上写的同一句。 */
+export const overdueTitle = (name: string) =>
+  `${CHAT_OVERDUE_MINUTES} 分钟了，${name}还没来取你的话`
+
+/**
+ * 没人来取的，在"等你"里各开一条提醒（D14）。
  * 不写说了什么：对话删掉以后，提醒里也不能留着原话。关闭在 `inbox/reactor.ts`。
  */
 export function remindUnclaimed(
@@ -63,16 +83,9 @@ export function remindUnclaimed(
 ): Result<number> {
   let written = 0
   let failed: Result<never> | null = null
-  for (const t of ledger.chats.turns({ state: 'waiting' })) {
+  for (const t of overdueTurns(ledger, at)) {
     const item_id = chatItemId(t.turn_id, t.since_seq)
-    const since = ledger.chats.events(t.chat_id).find((e) => e.seq === t.since_seq)?.ts
-    if (
-      since === undefined ||
-      at - Date.parse(since) < CHAT_OVERDUE_MINUTES * 60_000 ||
-      ledger.getInboxItem(item_id) !== null
-    )
-      continue
-    const name = nameOf(t.role)
+    if (ledger.getInboxItem(item_id) !== null) continue
     const r = ledger.append(
       inboxItemCreated(ledger, {
         workspace: t.workspace,
@@ -80,7 +93,7 @@ export function remindUnclaimed(
           item_id,
           source: 'chat',
           source_ref: t.turn_id,
-          title: clipText(`${CHAT_OVERDUE_MINUTES} 分钟了，${name}还没来取你的话`, INBOX_TITLE_MAX),
+          title: clipText(overdueTitle(nameOf(t.role)), INBOX_TITLE_MAX),
           body: '可以在对话里改发给别的 bot，或者不等了。它来取走以后，这条提醒会自动关闭。',
           actions: [],
         },

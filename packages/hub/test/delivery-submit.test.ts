@@ -14,7 +14,7 @@ import {
   type DeliveryLedger,
 } from '../src/delivery/service.ts'
 import { deliveryEnv, type Env, REGISTERED } from './delivery-fixtures.ts'
-import { must } from './ledger-helpers.ts'
+import { must, testApprovalUrl } from './ledger-helpers.ts'
 
 /**
  * 领取与交结果单（add-delivery-tasks 第 4 节）：delivery-tasks "领取记录""上报必须指明领取""交结果单"
@@ -245,6 +245,8 @@ describe('上报必须指明领取', () => {
         id === a.id ? [{ ...foreign, claimant: 'claude' }] : e.store.taskClaims(id),
     } as DeliveryLedger
     const service = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger,
       home: e.home,
       workspaceExists: () => true,

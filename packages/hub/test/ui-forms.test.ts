@@ -80,6 +80,13 @@ describe('字段名是对象自带的属性名', () => {
   })
 })
 
+/** 没填进现在的表单，放在页首给他复制，整页只有这一份。 */
+function onlyKept(html: string, text: string) {
+  const kept = /data-undelivered[^>]*>[\s\S]*?<\/pre>/.exec(html)?.[0] ?? ''
+  expect(kept).toContain(text)
+  expect(html.replace(kept, '')).not.toContain(text)
+}
+
 describe('签收备注与退回原因', () => {
   test(`退回原因上限与服务一致（${DECISION_TEXT_MAX} 字）：超出 400、不写入、文字回填并用中文提示`, async () => {
     const e = await setup()
@@ -114,7 +121,7 @@ describe('签收备注与退回原因', () => {
     expect(e.store.taskSubmissions(task.id)[0]?.decision?.text).toBe('改'.repeat(DECISION_TEXT_MAX))
   })
 
-  test('回填的文字先遮蔽；对着已被替换的旧结果单不回填旧意见', async () => {
+  test('回填的文字先遮蔽；对着已被替换的旧结果单，旧意见不填进新的表单、给复制', async () => {
     const e = await setup()
     const { task, submissionId: first } = await e.verifying()
     const secret = `${['access', 'token'].join('_')}=${'k3'.repeat(12)}`
@@ -138,14 +145,14 @@ describe('签收备注与退回原因', () => {
     })
     expect(stale.status).toBe(409)
     expect(stale.html).toContain('stale_submission')
-    expect(stale.html).not.toContain('这是针对第一份的旧意见')
+    onlyKept(stale.html, '这是针对第一份的旧意见')
     expect(e.eventCount()).toBe(before)
     const staleAccept = await e.post(`/ui/tasks/${task.id}/accept`, {
       _submission: first,
       _note: '旧单的签收备注',
     })
     expect(staleAccept.status).toBe(409)
-    expect(staleAccept.html).not.toContain('旧单的签收备注')
+    onlyKept(staleAccept.html, '旧单的签收备注')
   })
 
   test('签收备注可不填；超长时 400、回填并提示，写了就记进签收', async () => {

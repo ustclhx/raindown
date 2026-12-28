@@ -231,6 +231,7 @@ describe('指派检查（建任务、重试、换手转给）', () => {
     const task = await e.create({ assignee: 'fr', readonly: true })
     expect(e.events(task.id)[0]?.payload).toMatchObject({ readonly: true })
     expect(code(await claim(e, FR, task.id))).toBe('ok')
+    e.must(await e.setEntry('bot'))
     const seq = e.store.seq()
     const r = await e.roleCall(DEV, 'POST', '/v1/delivery-tasks', {
       goal: '整理',
@@ -241,6 +242,8 @@ describe('指派检查（建任务、重试、换手转给）', () => {
     const plain = await e.roleCall(DEV, 'POST', '/v1/delivery-tasks', {
       goal: '整理',
       workspace: WS,
+      assignee: 'bot2',
+      idempotency_key: 'k1',
     })
     expect(plain.status).toBe(201)
   })

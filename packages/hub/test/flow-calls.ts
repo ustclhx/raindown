@@ -16,6 +16,8 @@ import {
   openFlowHub,
   type Person,
   threeDrafts,
+  type WakeReads,
+  wakeQuiet,
 } from './flow-hub-fixtures.ts'
 
 /**
@@ -189,7 +191,8 @@ async function open(base: CallBase, seed: number) {
       throw new Error('不该在本机起命令')
     },
   }
-  const options = { knowledge: base.knowledge, wake }
+  const reads: WakeReads = { gate: null, now: 0 }
+  const options = { knowledge: base.knowledge, wake, reads }
   h = await openFlowHub(at, options)
   const listening = (id: string) => h.people[id]?.wake !== undefined
   const listen = (id: string) => ({
@@ -209,9 +212,7 @@ async function open(base: CallBase, seed: number) {
   // ---------- 看 ----------
 
   async function quiet() {
-    await new Promise((ok) => setImmediate(ok))
-    while ((h.wake?.sender.activeRoles().length ?? 0) > 0)
-      await new Promise((ok) => setImmediate(ok))
+    await wakeQuiet(h, reads)
   }
   /** 定时清扫一次，之后核。 */
   async function sweep(): Promise<void> {
@@ -254,6 +255,7 @@ async function open(base: CallBase, seed: number) {
   /** 来领一次；没领到是 null。 */
   async function next(role: string): Promise<string | null> {
     const got = await h.as(role, 'POST', '/v1/tasks/claim-next', {})
+    await quiet()
     if (got.status >= 500) bad('服务出错', got.text)
     const claim = got.body.data?.claim?.claim_id
     if (claim === undefined) return null
@@ -275,6 +277,10 @@ async function open(base: CallBase, seed: number) {
       const s = seatAt(seq)
       return s !== undefined && s.who.id === role && !stuck(s.run) ? [s.task_id as string] : []
     })
+    const loose = ordinary(role).flatMap((t) => {
+      const p = h.store.taskRound(t.id)?.payload ?? {}
+      return 'wake_plan' in p || 'await_pickup' in p ? [] : [t.id]
+    })
     const got: string[] = []
     for (;;) {
       const task = await next(role)
@@ -283,7 +289,10 @@ async function open(base: CallBase, seed: number) {
     }
     const missing = up.filter((t) => !got.includes(t))
     // 有人的设置坏着的那次运行不叫人，来了照样领得到：先领到它的不算错。
-    const early = got.some((t) => stuck(flowBasisOf(h.store.getTask(t))?.run_id ?? ''))
+    // 没登记通知时派的普通任务，叫过一次就没人再叫、也不提醒，不挡后面的：先领到它的也不算错。
+    const early = got.some(
+      (t) => loose.includes(t) || stuck(flowBasisOf(h.store.getTask(t))?.run_id ?? ''),
+    )
     if (missing.length > 0 && !early)
       bad(
         '轮到的不是领下一件会拿到的',
@@ -300,6 +309,7 @@ async function open(base: CallBase, seed: number) {
         ? { status: 'failed', summary: '不成', reason: '额度用完' }
         : h.readyBody(b.run_id, b.step, role)
     const got = await h.report(role, task, body)
+    await quiet()
     if (got.status !== 200) refused(got.body.error?.code, got.text)
   }
   const refused = (code: string, text: string) => {
@@ -316,6 +326,7 @@ async function open(base: CallBase, seed: number) {
     const block_seq = h.store.taskEvents(task).findLast((e) => e.type === 'task.blocked')?.seq
     log.push(`回答 ${nameOf(task)}`)
     await h.good(h.user('POST', `/v1/tasks/${task}/reply`, { text: '不包括', block_seq }))
+    await quiet()
   }
   const asked = () =>
     IDS.flatMap((role) =>
@@ -564,11 +575,11 @@ async function open(base: CallBase, seed: number) {
       )
       for (const role of new Set([...mail, ...told, ...plainTold])) await come(role)
       for (const role of IDS) if (!listening(role)) await come(role)
-      await pass(61 * SECOND)
+      // 每个空位最多让 5 分钟，三次补发 2 分钟：八分钟还没动静，剩下的要等提醒使用者，最多一天。
+      await pass(idle > 8 ? 61 * MINUTE : 61 * SECOND)
       await sweep()
       idle = h.store.seq() === before ? idle + 1 : 0
-      // 每个空位最多让 5 分钟，让完一圈还没有动静，就是没人会来了。普通的一小时后提醒使用者。
-      if (idle > 65)
+      if (idle > 8 + 25)
         bad(
           '停在没人被叫',
           seats()

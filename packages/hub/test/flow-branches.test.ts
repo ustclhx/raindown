@@ -58,6 +58,28 @@ test('有一支按条件跳过：汇合照开，不写成缺席，也不停下',
   expect(h.view(run).status).toBe('done')
 })
 
+test('工作流的一步全是只读的：来问点头被拒，交的时候带做了什么不收；什么都没记，任务照常', async () => {
+  const h = await fresh()
+  const def = flowOf({ make: ['aa'] }, [{ id: 'make', by: 'make', goal: '做出来', gives }])
+  const run = await h.start(APP, def)
+  const { task } = await h.claim(run, 'make')
+  const seq = h.store.seq()
+  const thing = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
+  const ask = { status: 'approval', summary: '想发布', did: [thing] }
+  const no = await h.report('aa', task, ask)
+  expect([no.body.error.code, no.body.error.message]).toEqual([
+    'readonly_task',
+    expect.stringContaining('只读'),
+  ])
+  for (const did of [[], [thing]]) {
+    const r = await h.report('aa', task, { ...h.readyBody(run, 'make', 'aa'), did })
+    expect([did.length, r.status]).toEqual([did.length, 400])
+  }
+  expect(h.store.seq()).toBe(seq)
+  await h.submit(run, 'make')
+  expect(h.view(run).status).toBe('done')
+})
+
 const gated = () =>
   flowOf({ make: ['aa'], check: ['bb'], ship: ['cc'] }, [
     { id: 'make', by: 'make', goal: '做出来', gives },

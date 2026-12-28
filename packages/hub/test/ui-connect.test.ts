@@ -55,6 +55,7 @@ async function setup(
         connect: connect.service,
         roles: {
           principals: createPrincipalService({
+            entryOf: () => [],
             home: env.home,
             tokens,
             ledger: env.store,

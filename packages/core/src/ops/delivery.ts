@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chatSeen, reportId } from '../chat/schema.ts'
 import { HubClient } from '../daemon/client.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
@@ -27,6 +28,7 @@ import {
   HANDOFF_NOTE_MAX,
   KNOWLEDGE_PROBLEM_TEXT,
   type NormalizedField,
+  SUBMISSION_IDEMPOTENCY_KEY_MAX,
   type SubmissionKnowledge,
   type SubmissionView,
   submissionId,
@@ -112,20 +114,21 @@ export const taskCreateDeliveryOp = defineOperation({
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
   // 要亲自看：`--sign-off`（add-auto-accept D2）。
   cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
-  // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。要本人亲自看，角色只能要求、不能写成不要。
-  // 归属只能是本人，缺省就是，不列。
-  roleInput: taskCreateInput
-    .omit({ readonly: true, owner: true })
-    .extend({ owner_sign_off: z.literal(true).optional() }),
+  // 角色里只有总入口能建，替使用者交代给名单里的某一个（add-conversation D9）：约定一律是缺省那份，
+  // 指给谁、重发号都必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
+  roleInput: taskCreateInput.omit({ readonly: true, owner: true, deliverable: true }).extend({
+    owner_sign_off: z.literal(true).optional(),
+    assignee: principalId,
+    idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
+  }),
   roleParams: {
     goal: '',
     workspace: '形如 ws/<id>',
-    deliverable: '交付约定名（小写英文）',
     context: '知识条目 id、文件路径或网址',
     parent: '父任务编号',
-    idempotency_key: '',
+    idempotency_key: '重发用同一个',
     skills: '',
-    assignee: '指给哪个角色（角色标识）；其他角色就不能领',
+    assignee: '指给哪个 bot',
   },
   // 角色会话按角色的响应模式解码（不含授权依据，幂等键是原键，add-role-claims D6、D9）。
   run: (
@@ -158,12 +161,20 @@ export const taskClaimOp = defineOperation({
   input: z.strictObject({
     id: taskId.optional().meta({ description: '任务编号；只有角色会话可以不写，表示领下一件' }),
   }),
-  roleParams: { id: '任务编号' },
+  // 只有角色会话领得到对话（add-conversation D2）。
+  roleInput: z.strictObject({ id: reportId.optional(), seen: chatSeen.optional() }),
+  roleParams: { id: '', seen: '上次回执里的' },
   positional: ['id'],
   // 角色会话不写编号是领下一件，写了是领指定的或接手自己名下的（add-bot-connect D13）。说明没生成出来时
   // brief 为 null、带 task_id 与 brief_error：领取已经生效，这句话原样交给调用方，不改写。
-  run: async (input: { id?: string }, ctx): Promise<Result<ClaimTaskData | RoleClaimData>> => {
-    if (roleSessionOf(ctx.binding)) return client(ctx).claimRoleTask(input.id)
+  run: async (
+    input: { id?: string; seen?: string },
+    ctx,
+  ): Promise<Result<ClaimTaskData | RoleClaimData>> => {
+    if (roleSessionOf(ctx.binding)) {
+      const { id, ...rest } = input
+      return client(ctx).claimRoleTask(id, rest)
+    }
     if (input.id === undefined) {
       return fail(
         'usage',

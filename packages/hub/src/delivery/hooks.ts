@@ -36,9 +36,10 @@ export interface DeliveryHooks {
   /**
    * 这个角色此刻能不能对这张任务做这件事，和 `permits` 在同一处问；能就返回 null。
    * 新领还是接着做由 `task.claim` 看：别处转给它、还没来取过的，领取上没有凭据。
-   * 排队时被挡住的当作此刻没有这张。`at` 是请求到达的时刻，只用来判断领取到没到期；不写就是此刻。
+   * 排队时被挡住的当作此刻没有这张。`at` 是请求到达的时刻，只用来判断领取到没到期；不是请求来的写 undefined，
+   * 就是此刻。不能省：转手时漏传，类型检查就报错。
    */
-  refuse(task: TaskView, role: Principal, act: HookAct, at?: number): HookRefusal | null
+  refuse(task: TaskView, role: Principal, act: HookAct, at: number | undefined): HookRefusal | null
   /**
    * 领到任务和之后重读说明时，往里加的一段；没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
    * `room` 是目标、上下文和约定都放好以后，整包还剩多少字节：返回的对象按紧凑 JSON 算，先缩能缩的
@@ -78,6 +79,12 @@ const firstOf = <T, R>(items: readonly T[], ask: (item: T) => R | null): R | nul
   }
   return null
 }
+
+/** 几路要等对话建好才装得上，先用的几处现取；问的话原样转过去。 */
+export const lateRefuse =
+  (hooks: () => DeliveryHooks | undefined): DeliveryHooks['refuse'] =>
+  (...asked) =>
+    hooks()?.refuse(...asked) ?? null
 
 /** 几路装在一起：逐个问，第一个有结果的算。不给参数就是空的接入点。 */
 export function joinDeliveryHooks(...parts: readonly DeliveryHooks[]): DeliveryHooks {

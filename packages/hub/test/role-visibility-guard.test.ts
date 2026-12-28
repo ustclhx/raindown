@@ -20,6 +20,7 @@ import { CELL_REQUESTS, MCP_ACCEPT, MCP_LIST_ID, type Shared } from './guard-cel
 import {
   cellOf,
   GUARD_ROLE,
+  GUARD_WAKE_ROLE,
   type GuardHub,
   hasGuardDoc,
   INBOX_EVENT,
@@ -65,7 +66,7 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
   'tasks-report':
     '看得到的用自己的领取上报成功；看不到与不存在逐字节相同（含格式错误的请求体）、账本序号不变',
   'delivery-tasks-create':
-    '开了能力的建任务成功、不含授权依据；没开能力 403 forbidden；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
+    '总入口建任务成功、不含授权依据；没开能力 403 forbidden，不是总入口 403 not_entry；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
   'kb-search': '只命中角色项目里的条目，不命中日志；看不到的条目不出现',
   'kb-get': '别的项目的条目、日志与不存在的条目逐字节相同',
   'kb-research-write':
@@ -499,7 +500,12 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
       // 建任务：事件没有凭据字段，写入者是这个角色。
       const created = await h.call('/v1/delivery-tasks', 'role', {
         method: 'POST',
-        body: { goal: '整理周报', workspace: 'ws/demo' },
+        body: {
+          goal: '整理周报',
+          workspace: 'ws/demo',
+          assignee: GUARD_WAKE_ROLE,
+          idempotency_key: 'issued-1',
+        },
       })
       const createdId = created.body.data.task.id as string
       expect((await eventsOf(createdId)).find((e) => e.type === 'task.created')?.actor).toBe(

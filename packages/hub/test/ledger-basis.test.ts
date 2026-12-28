@@ -78,7 +78,13 @@ describe('来源只由中枢写', () => {
       return good.body.data
     }
     const wanted = { goal: '整理反馈', workspace: DELIVERY_WS, assignee: 'bot' }
-    await both(bot, '/v1/delivery-tasks', { goal: '整理反馈', workspace: DELIVERY_WS }, 201)
+    must(await e.setEntry('bot'))
+    await both(
+      bot,
+      '/v1/delivery-tasks',
+      { goal: '整理反馈', workspace: DELIVERY_WS, assignee: 'bot2', idempotency_key: 'k1' },
+      201,
+    )
     const { task } = await both(user, '/v1/delivery-tasks', wanted, 201)
     expect(task).not.toHaveProperty('basis')
     expect(task).not.toHaveProperty('last_claimant')

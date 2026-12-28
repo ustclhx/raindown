@@ -810,6 +810,32 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
+            },
+            "notes_unread": {
+              "type": "object",
+              "properties": {
+                "notes": {
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "补的话",
+                    "maxLength": 2000
+                  }
+                },
+                "seen_note": {
+                  "type": "string",
+                  "pattern": "^n-[0-9a-f]{16}$",
+                  "description": "最后一条的编号：看完再交时原样带上"
+                }
+              },
+              "required": [
+                "notes",
+                "seen_note"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -818,6 +844,63 @@
           ],
           "additionalProperties": false,
           "description": "重复提交：没有写事件，返回原来那份结果单的回执"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "duplicate": {
+              "type": "boolean",
+              "const": true
+            },
+            "approval_id": {
+              "type": "string",
+              "pattern": "^a-[0-9a-f]{16}$",
+              "description": "点头编号，由中枢在 bot 申请时分配"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "agreed",
+                "declined",
+                "used",
+                "void"
+              ]
+            },
+            "why": {
+              "description": "state 为 void 时：为什么",
+              "type": "string",
+              "enum": [
+                "note",
+                "returned",
+                "failed",
+                "cancelled",
+                "handed_off",
+                "released",
+                "disconnected"
+              ]
+            },
+            "note": {
+              "description": "使用者附的话",
+              "type": "string"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "required": [
+            "seq",
+            "approval_id",
+            "state",
+            "url"
+          ],
+          "additionalProperties": false
         },
         {
           "type": "object",

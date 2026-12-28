@@ -16,7 +16,8 @@
         "ready",
         "blocked",
         "failed",
-        "dropped"
+        "dropped",
+        "approval"
       ]
     },
     "summary": {
@@ -149,6 +150,69 @@
       "minLength": 1,
       "maxLength": 60
     },
+    "did": {
+      "description": "ready 时写明做了哪几件重要的事，点过头的写 approval_id；approval 时只写要做的那一件",
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "approval_id": {
+                "type": "string",
+                "pattern": "^a-[0-9a-f]{16}$",
+                "description": "点头编号，由中枢在 bot 申请时分配"
+              }
+            },
+            "required": [
+              "approval_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "publish",
+                  "pay",
+                  "message",
+                  "delete",
+                  "access",
+                  "rules"
+                ],
+                "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1,
+                "description": "对象",
+                "maxLength": 100
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "action",
+              "target",
+              "detail"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "seen_note": {
+      "description": "交结果时确认看过的最后一条补话；回执里有 notes_unread 时才用得上",
+      "type": "string",
+      "pattern": "^n-[0-9a-f]{16}$"
+    },
     "deliverables": {
       "description": "交付任务不接受，改用结果单字段 fields",
       "not": {}
@@ -161,5 +225,5 @@
   ],
   "additionalProperties": false,
   "title": "Delivery task report",
-  "description": "交付任务的结果单、提问、卡住与失败"
+  "description": "交付任务的结果单、提问、卡住、失败与申请点头"
 }
