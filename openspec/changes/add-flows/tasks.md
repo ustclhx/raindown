@@ -127,8 +127,8 @@
 
 改：`core/src/ops/{report,tasks}.ts`、`core/src/daemon/client.ts`、`core/src/deliverables/schema.ts`、`hub/src/server/run.ts`、`hub/src/ui/{app,source-routes}.tsx`、`hub/test/ui-pages.ts`。
 
-- [ ] 6.1 先按 D14 一次接上，页面换成真的服务；`core/src/flows/wire.ts` 并进原处后删掉，`ROLE_CLIENT_PROTOCOL` 加一，`role-events.ts`、`brief.ts`、`visibility.ts` 里两份格式只留有长文的一份。打开 `doc` 参数时把长文的读法加进说明的 `more`，并计入试排要留的位置。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
-- [ ] 6.2 端到端 `scripts/flows-e2e.test.ts`：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次。源码检查：工作流的代码和模板里没有平台名、没有启动进程。
+- [x] 6.1 先按 D14 一次接上，页面换成真的服务；`core/src/flows/wire.ts` 并进原处后删掉，`ROLE_CLIENT_PROTOCOL` 加一，`role-events.ts`、`brief.ts`、`visibility.ts` 里两份格式只留有长文的一份。打开 `doc` 参数时把长文的读法加进说明的 `more`，并计入试排要留的位置。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
+- [x] 6.2 端到端 `scripts/flows-e2e.test.ts`：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次。源码检查：工作流的代码和模板里没有平台名、没有启动进程。
 - [ ] 6.3 部署后拿 Raindown 自己的一份方案跑"多方独立出方案"，含一次换人、两次退回，记下每步用时。
 - [ ] 6.4 请一个没接触过的人从选模板到开跑，bot 已接好，计时不超过 3 分钟；用手机再做一次。
 - [ ] 6.5 归档。

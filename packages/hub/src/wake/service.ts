@@ -160,7 +160,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   })
 
   /** 按轮次叫的：工作流的任务。 */
-  const byTurns = (task: TaskView | null) => o.flows !== undefined && flowBasisOf(task) !== null
+  const byTurns = (task: TaskView | null) => o.flows !== null && flowBasisOf(task) !== null
   /** 这一轮从什么时候起算在等：有活了那一刻；工作流的从轮到它那一刻，还没轮到是 null。 */
   const turnOf = (task: TaskView | null, round: { seq: number; ts: string }): number | null =>
     !byTurns(task) ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)
