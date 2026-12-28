@@ -112,7 +112,7 @@ describe('按工具核对内部请求', () => {
         },
       },
     })
-    writePrincipal(h.home, 'cc', { name: '丙', kind: 'automated', workspaces: ['ws/demo'] })
+    writePrincipal(h.home, 'bb', { name: '丙', kind: 'automated', workspaces: ['ws/demo'] })
     entryInFile(h.home, 'ws/demo', 'aa')
     // aa 在这个内部数据源的写入名单里：data_put、data_query 都能成功。
     mkdirSync(join(raindownPaths(h.home).config, 'sources'), { recursive: true })
@@ -132,7 +132,7 @@ describe('按工具核对内部请求', () => {
       task_create: {
         goal: '另一张',
         workspace: 'ws/demo',
-        assignee: 'cc',
+        assignee: 'bb',
         idempotency_key: 'k1',
       },
       data_put: { source: 'site', status: 'ok', value: 1 },

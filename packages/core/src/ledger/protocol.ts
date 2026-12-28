@@ -62,6 +62,7 @@ import { exitEvent } from '../provenance/views.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { kbGetOutput, kbGetRequest, kbSearchOutput, kbSearchRequest } from '../schema/search.ts'
+import { shownSchema } from '../schema/shown.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { RETURN_UNASSIGNED_REASONS } from './auto-accept.ts'
 import { isChatEventType } from './chat-events.ts'
@@ -182,7 +183,8 @@ export const HEADERS = {
 /**
  * 角色客户端与中枢约定的版本。本机连接（`raindown mcp --role`）是使用者的工具起的进程，中枢升级后它还连着：
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
- * （`client_outdated`），什么都不写。角色收发的格式一变就加一，由 `core/test/role-protocol.test.ts` 检查。
+ * （`client_outdated`），什么都不写。角色收发的格式一变就加一，旧进程收不到的除外（新客户端在请求里写明要才给的项，如
+ * `roleListTasksRequest` 的 `chats`、`chatClaimRequest` 的 `rule`）；由 `core/test/role-protocol.test.ts` 检查。
  */
 export const ROLE_CLIENT_PROTOCOL = '7'
 
@@ -1056,7 +1058,11 @@ const readEventUnion = z
     ],
   )
   .meta({ title: 'Raindown ledger event (read)', description: '读出的账本事件；按 type 区分载荷' })
-export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
+/** 读的时候先遮蔽再给，会比写入时长：不套写入的长度上限。 */
+export const taskEventOut = shownSchema(readEventUnion) as unknown as z.ZodType<
+  TaskEventOut,
+  TaskEventOut
+>
 
 /**
  * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要、提问与报失败的重发号，其余身份去掉
@@ -1187,7 +1193,12 @@ export const roleListTasksQuery = z.strictObject({
   offset: z.coerce.number().int().nonnegative().default(0),
   limit: z.coerce.number().int().min(1).max(ROLE_LIST_LIMIT_MAX).default(ROLE_LIST_LIMIT_DEFAULT),
 })
-export type RoleListTasksQuery = z.infer<typeof roleListTasksQuery>
+/**
+ * 角色客户端发来的列表查询。`chats` 是它写明收得懂返回里的 `chats` 一项（有几轮对话在等），由客户端自己带上，不列给
+ * bot。没带的照旧一字不差：升级前就开着的本机会话读不懂多出来的项，会把整份清单当成失败。
+ */
+export const roleListTasksRequest = roleListTasksQuery.extend({ chats: queryFlag.optional() })
+export type RoleListTasksQuery = z.infer<typeof roleListTasksRequest>
 
 /** 阶段与"是不是自动完成的"只在读取时附加，不进入任务投影。 */
 const stagedTaskView = taskView.extend({

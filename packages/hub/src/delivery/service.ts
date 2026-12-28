@@ -42,6 +42,7 @@ import {
   fail,
   type HandoffBasis,
   type HandoffTaskData,
+  handedContract,
   handoffTaskRequest,
   hiddenKnowledgeProblems,
   hideSecrets,
@@ -1861,13 +1862,25 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         id = newTaskId(now())
       }
       // 连同以后总能问得了一件点头，说明里放不下的先不建，不等领取时才报错（add-conversation D11）。
+      // 角色建的是在别处转告的：按给它看的那一份（遮蔽过的）量。
+      const handed = handedContract(
+        caller.kind === 'role' ? { kind: 'relayed', entry: caller.principal.id } : undefined,
+        contract,
+      )
       const room = (goal: string) =>
         talkRoom(
-          { id, workspace: contract.workspace, goal, context: contract.context ?? [], readonly },
+          {
+            id,
+            workspace: contract.workspace,
+            goal,
+            context: handed.context ?? [],
+            readonly,
+            title_note: null,
+          },
           [],
           [],
         )
-      if (room(contract.goal) < 0) {
+      if (room(handed.goal) < 0) {
         return fail('failure', 'task_too_long', '这张任务写得太长，bot 领取时放不下，请写短一点', {
           bytes_left: Math.max(0, room('')),
         })
@@ -1880,7 +1893,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         assigned,
       )
       if (relayed) {
-        const room = goalRoom({ id, workspace: contract.workspace, contract, readonly })
+        const room = goalRoom({ id, workspace: contract.workspace, contract: handed, readonly })
         if (!room.ok) return room
         // 真要新建了才看今天到没到数；从这里到写入没有等待。
         const quota = o.entry?.quotaLeft(contract.workspace, now())

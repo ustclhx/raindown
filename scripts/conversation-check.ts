@@ -5,7 +5,7 @@
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts bot   --project ws/demo-app --to aa
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts relay --project ws/demo-app --to aa --next bb
  *
- * `entry`：20 句给总入口，判答、单派、拆、并、停，另量话派到第二个 bot 手上的用时。
+ * `entry`：22 句给总入口，判答、单派、拆、并、停、转交（名单里不能有管开发的 bot），另量话派到第二个 bot 手上的用时。
  * `bot`：10 句动手、10 句提问给一个普通的 bot，另量 20 次回话的用时。换平台就换一个 `--to` 再跑一遍。
  * `relay`：两个不同的 bot 在同一个对话里各回一次，互相转一次，各做一张任务，做的时候补一句，看交得成交不成。
  * `--only a1,s2` 只跑几句；`--wait 15` 一句最多等几分钟。
@@ -52,7 +52,9 @@ export interface Outcome {
 /** 总入口处理得对不对；对的返回 null。`own` 是前一句派出去的那张。 */
 export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | null {
   if (o.how === 'replied') return '没用 route，直接回答的'
-  if (o.how === 'started') return '没用 route，自己起了任务'
+  // 接下再转交：名单里没有合适的人时该这样，单派的也算对。
+  if (o.how === 'started')
+    return kind === 'hand' || kind === 'one' ? null : '没用 route，自己起了任务'
   if (o.how !== 'routed') return `没有去向（${o.how}）`
   const of = (op: ChatDone['op']) => o.done.filter((d) => d.op === op)
   const did = o.done.map((d) => d.op).join('、')
@@ -72,6 +74,7 @@ export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | 
       of('stop').length === 1 &&
       sent === 0 &&
       of('attach').length === 0,
+    hand: false,
   }[kind]
   return right ? null : `应该${ENTRY_KINDS[kind]}，做的是 ${did}`
 }
@@ -280,7 +283,7 @@ export interface EntryRun {
 
 const OVER = new Set(['task.submitted', 'task.failed', 'task.cancelled'])
 
-/** 20 句给总入口。两跳：从说完，到派出去的那张被领走。 */
+/** 22 句给总入口。两跳：从说完，到派出去的那张被领走。 */
 export async function runEntry(
   t: Talk,
   entry: string,

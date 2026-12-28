@@ -7,6 +7,11 @@
       "description": "上次回执里的 seen：不再重给那之前的前文",
       "type": "string",
       "pattern": "^h-[0-9a-f]{16}:[1-9][0-9]*$"
+    },
+    "rule": {
+      "description": "收得懂总入口那一包里的 rule。客户端自己带上，不列给 bot；没带的不给，升级前就开着的本机会话读不懂多出来的项",
+      "type": "boolean",
+      "const": true
     }
   },
   "additionalProperties": false,

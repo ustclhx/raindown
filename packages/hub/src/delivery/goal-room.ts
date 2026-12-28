@@ -13,6 +13,7 @@ export function goalRoom(task: {
   workspace: string
   contract: { goal: string; context?: string[] | undefined }
   readonly: boolean
+  title_note?: string | null
 }): Result<null> {
   const left = (goal: string) =>
     briefExtraLeft(

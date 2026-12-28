@@ -9,13 +9,20 @@ import {
   ENTRY_HELD_CHARS_MAX,
   ENTRY_ROSTER_MAX,
   ENTRY_TASKS_MAX,
+  type EntryPack,
+  entryRule,
   jsonBytes,
   layoutChatPack,
+  redactSecrets,
 } from '@raindown/core'
 import type { EntryService } from '../src/chat/types.ts'
+import { talkBrief } from '../src/delivery/notes.ts'
+import { talkTask } from '../src/ledger/brief-room.ts'
+import type { HubTokenStore } from '../src/server/tokens.ts'
+import { credsOf, FILES } from './chat-real.ts'
 import { codeIn, DAY, entryRig, HERE, OTHER, send, sends, whichIn } from './entry-rig.ts'
 import { must } from './ledger-helpers.ts'
-import { principalPath, writePrincipal } from './roles-fixtures.ts'
+import { credId, principalPath, writePrincipal } from './roles-fixtures.ts'
 
 /** 真的总入口（add-conversation 4.1–4.3，project-entry 的场景）。每一类拒绝都核过账本里一条都没多。 */
 
@@ -154,8 +161,8 @@ describe('那一包', () => {
       const s = await start({
         wrap: (real): EntryService => ({
           ...real,
-          async pack(turn, base) {
-            const made = await real.pack(turn, base)
+          async pack(turn, base, rule) {
+            const made = await real.pack(turn, base, rule)
             await during?.()
             return made
           },
@@ -178,8 +185,8 @@ describe('那一包', () => {
       const s = await start({
         wrap: (real): EntryService => ({
           ...real,
-          async pack(turn, base) {
-            const made = await real.pack(turn, base)
+          async pack(turn, base, rule) {
+            const made = await real.pack(turn, base, rule)
             await during?.()
             return made
           },
@@ -290,6 +297,12 @@ describe('那一包', () => {
         kind: 'automated',
         workspaces: [HERE],
       })
+    for (let i = 0; i < 20; i++)
+      must(
+        await (s.env.tokens as HubTokenStore).exclusive((tx) =>
+          tx.issueRole({ role: `helper-with-long-name-${i}`, kind: 'automated' }),
+        ),
+      )
     let chat_id: string | undefined
     // 四轮派 20 张。
     for (let i = 0; i < 4; i++) {
@@ -323,6 +336,314 @@ describe('那一包', () => {
     expect(again.owner.map(([, t]) => t)).toEqual(['发公告', '先别发'])
     expect(again.roster).toEqual(pack.roster)
     expect(again.tasks?.map(([id]) => id)).toEqual([task])
+  })
+})
+
+describe('接活的看得出只做哪一份', () => {
+  /** 总入口另写的标题，在任务说明里是上下文的第一条，写明是谁写的。 */
+  const only = (title: string) =>
+    `要求是使用者对总入口说的原话。你只做这一份（标题是总入口写的，不是使用者写的；和原话冲突时以原话为准）：${title}`
+
+  test('一句话拆成两份：各自的说明写着原话和自己那一份；重读、读合同都一样', async () => {
+    const s = await start()
+    const text = '让两个人各写一版道歉信给我挑，各写各的，不要互相看。'
+    const { pack } = await s.taken(text)
+    const titles = ['独立起草一版道歉信（一）', '独立起草一版道歉信（二）']
+    must2(
+      await s.route(pack, [
+        send([1], 'aa', { title: titles[0] }),
+        send([1], 'dd', { title: titles[1] }),
+      ]),
+    )
+    for (const [i, who] of (['aa', 'dd'] as const).entries()) {
+      const { brief } = (await s.next(who)) as unknown as { brief: Record<string, unknown> }
+      const note = only(titles[i] as string)
+      expect([brief.goal, brief.context]).toEqual([text, [{ text: note, truncated: false }]])
+      expect([brief.context_omitted, String(brief.more).includes('不用再读')]).toEqual([0, true])
+      const read = async (query = '') =>
+        (await s.env.roleCall(credsOf(who)[0], 'GET', `/v1/tasks/${brief.id}${query}`)).body.data
+      expect((await read()).context).toEqual(brief.context)
+      expect(await read('?section=contract')).toMatchObject({ goal: text, context: [note] })
+    }
+  })
+
+  test('bot 自己起的、使用者转成任务的、口头交代没有标题的：上下文里什么都不多', async () => {
+    const s = await start()
+    await s.say('写一段介绍', undefined, 'aa')
+    const own = await s.next('aa')
+    const started = await s.report(own, { status: 'start', summary: '写介绍' }, 'aa')
+    must2(started)
+    const { chat_id } = await s.say('再写一段', undefined, 'dd')
+    const { seen } = s.view(chat_id)
+    must(await s.chat.toTask({ chat_id, msgs: [1], to: 'dd', seen, key: 't' }))
+    const relayed = await s.relay({ assignee: 'dd', context: ['给老客户看'] })
+    const ids: [string, string, string[]][] = [
+      ['aa', started.body.data.task_id, []],
+      ['dd', s.view(chat_id).cards[0]?.task.id as string, []],
+      ['dd', relayed.body.data.task.id, ['给老客户看']],
+    ]
+    for (const [who, id, context] of ids) {
+      const read = async (query = '') =>
+        (await s.env.roleCall(credsOf(who)[0], 'GET', `/v1/tasks/${id}${query}`)).body.data
+      expect((await read()).context).toEqual(context.map((t) => ({ text: t, truncated: false })))
+      expect((await read('?section=contract')).context).toEqual(context)
+    }
+  })
+
+  test('来历里有外部内容的：标题只有接活的那位看得到，不能读外部内容的看不到', async () => {
+    const s = await start()
+    const { chat_id } = await s.say('看看反馈', undefined, 'bb')
+    const read = await s.next('bb')
+    must2(await s.report(read, { status: 'reply', summary: '外面写来的' }, 'bb'))
+    must(
+      s.store.append(
+        {
+          type: 'chat.sent',
+          workspace: HERE,
+          payload: {
+            chat_id,
+            turn_id: 'q-00000000000000e2',
+            to: 'demo-bot',
+            msgs: [3],
+            refs: [2],
+            key: `k:${'d'.repeat(64)}`,
+          },
+        },
+        { actor: 'user', texts: [{ chat_id, n: 3, text: '整理一下', external: false }] },
+      ),
+    )
+    const title = '标题里抄了外面的话'
+    must2(await s.route(await s.next(), [send([3], 'bb', { readonly: true, title })]))
+    const id = s.view(chat_id).cards[0]?.task.id
+    const show = async (who: string, query = '') =>
+      (await s.env.roleCall(credsOf(who)[0], 'GET', `/v1/tasks/${id}${query}`)).text
+    for (const query of ['', '?section=contract']) {
+      expect(await show('bb', query)).toContain(only(title))
+      expect(await show('aa', query)).not.toContain(title)
+    }
+  })
+})
+
+describe('别的 bot 写的字先遮蔽再给', () => {
+  /** 按键名认出来的疑似密码：写的时候收下，给别人看之前遮住。运行时拼，免得被当成真的。 */
+  const raw = ['password', 'exampleOnly123'].join('=')
+  const masked = (text: string) => {
+    expect(text).toContain('[REDACTED:assignment]')
+    expect(text).not.toContain('exampleOnly123')
+  }
+  const reads = async (s: Awaited<ReturnType<typeof start>>, who: string, id: string) => {
+    const get = async (query: string) =>
+      (await s.env.roleCall(credsOf(who)[0], 'GET', `/v1/tasks/${query}`)).text
+    masked(await get(id))
+    masked(await get(`${id}?section=contract`))
+  }
+
+  test('派活的标题：领取、重读、读合同都遮住，试排用的也是遮住的', async () => {
+    const s = await start()
+    const { pack, chat_id } = await s.taken('登录一下看看')
+    must2(await s.route(pack, [send([1], 'aa', { title: `登录 ${raw}` })]))
+    masked(JSON.stringify(await s.next('aa')))
+    const id = s.view(chat_id).cards[0]?.task.id as string
+    await reads(s, 'aa', id)
+    masked(String(talkTask(s.store.taskEvents(id)).title_note))
+  })
+
+  test('在别处转告的要求和补充：领取、重读、合同、清单都遮住；使用者自己写的一字不动', async () => {
+    const s = await start()
+    const relayed = await s.relay({ goal: `登录 ${raw}`, context: [`旧的 ${raw}`] })
+    const id = relayed.body.data.task.id as string
+    const task = talkTask(s.store.taskEvents(id))
+    masked(task.goal)
+    masked(String(task.context?.[0]))
+    masked(JSON.stringify(await s.next('aa')))
+    await reads(s, 'aa', id)
+    masked((await s.env.roleCall(credsOf('aa')[0], 'GET', '/v1/tasks?mine=true')).text)
+
+    const own = await s.env.create({ workspace: HERE, assignee: 'dd', goal: `登录 ${raw}` })
+    const show = await s.env.roleCall(credsOf('dd')[0], 'GET', `/v1/tasks/${own.id}`)
+    expect(show.body.data.goal).toBe(`登录 ${raw}`)
+  })
+
+  test('在别处转告的写到快放不下：按遮蔽后的长度收，建得成的都领得到、读得全', async () => {
+    const s = await start()
+    const got: boolean[] = []
+    for (const n of [40, 100, 140, 180, 200]) {
+      const goal = Array.from({ length: n }, () => raw).join(' ')
+      const r = await s.relay({ goal })
+      got.push(r.body.ok)
+      if (!r.body.ok) {
+        expect(r.body.error.code).toBe('task_too_long')
+        continue
+      }
+      const pack = await s.next('aa')
+      const { id } = r.body.data.task
+      const { goal: shown } = (pack as unknown as { brief: { goal: string } }).brief
+      expect(redactSecrets(goal)).toStartWith(shown)
+      const full = await s.env.roleCall(credsOf('aa')[0], 'GET', `/v1/tasks/${id}?section=contract`)
+      expect(full.body.data.goal).toBe(redactSecrets(goal))
+      expect((await s.env.post(`/v1/tasks/${id}/cancel`, {})).status).toBe(200)
+    }
+    expect([got[0], got.at(-1)]).toEqual([true, false])
+  })
+
+  test('转给另一个 bot 看的回话：领取和翻看都遮住；使用者说的、它自己说的不动', async () => {
+    const s = await start()
+    const { chat_id } = await s.say(`我的 ${raw}`, undefined, 'aa')
+    must2(await s.report(await s.next('aa'), { status: 'reply', summary: `用 ${raw}` }, 'aa'))
+    const move = async (to: string, refs: number[]) =>
+      must(await s.chat.send({ workspace: HERE, to, chat_id, text: '你看呢', key: s.key(), refs }))
+    await move('dd', [1, 2])
+    const pack = await s.next('dd')
+    const lines = pack.material as [string, string][]
+    expect(lines[0]).toEqual(['owner', `我的 ${raw}`])
+    masked(String(lines[1]?.[1]))
+    const page = await s.env.roleCall(credsOf('dd')[0], 'GET', `/v1/tasks/${pack.id}?part=1`)
+    masked(JSON.stringify(page.body.data.material[1]))
+    await move('aa', [2])
+    expect((await s.next('aa')).material).toEqual([['me', `用 ${raw}`]])
+  })
+
+  test('转手以后，前一个 bot 申请点头时写的遮住；申请的那个自己看到的是原样', async () => {
+    const s = await start()
+    const { id } = await s.env.create({ workspace: HERE, assignee: 'aa' })
+    const { claim } = (await s.call('aa', `/v1/tasks/${id}/claim`)).body.data
+    const did = [{ action: 'publish', target: 'demo-app', detail: `用 ${raw}` }]
+    must2(
+      await s.report(
+        { id, claim_id: claim.claim_id },
+        { status: 'approval', summary: '要发布', did, idempotency_key: 'ap' },
+        'aa',
+      ),
+    )
+    const events = s.store.taskEvents(id)
+    const seen = (claimant: string) =>
+      JSON.stringify(talkBrief({ claim_id: claim.claim_id, claimant }, events, 8000))
+    expect(seen('role:aa')).toContain(raw)
+    masked(seen('role:dd'))
+  })
+})
+
+describe('名单', () => {
+  test('写出谁收不到通知，登记了就不写；点名给它的照派', async () => {
+    const s = await start()
+    const { pack } = await s.taken('做一件')
+    expect(pack.roster).toContainEqual(['cc', '0/1', '写文案，收不到通知'])
+    expect(pack.roster).toContainEqual(['aa', '0/1', '查订单'])
+    must2(await s.route(pack, [send([1], 'cc')]))
+    s.role('cc', { wake: FILES.aa.wake })
+    await s.say('再做一件')
+    expect((await s.next()).roster).toContainEqual(['cc', '0/1', '写文案'])
+  })
+
+  test('从来没有凭据的、凭据全撤了的不在名单里，也派不过去；还剩一份的照旧；设置不变', async () => {
+    const s = await start()
+    writePrincipal(s.env.home, 'no-cred', { ...FILES.aa, name: '没接过' } as typeof FILES.aa)
+    must(await s.save({ can_send_to: ['aa', 'cc', 'dd', 'no-cred'] }))
+    const setting = await s.entry.setting(HERE)
+    const revoke = async (id: string, nth: 0 | 1) =>
+      must((await s.env.tokens?.revoke(credId(credsOf(id)[nth]))) as never)
+    await revoke('aa', 0)
+    for (const nth of [0, 1] as const) await revoke('dd', nth)
+    const { pack } = await s.taken('做一件')
+    expect(pack.roster.map(([id]) => id)).toEqual(['aa', 'cc'])
+    expect('roster_more' in pack).toBe(false)
+    for (const to of ['no-cred', 'dd']) {
+      const r = await s.nothing(() => s.route(pack, [send([1], to)]))
+      expect([codeIn(r), whichIn(r)]).toEqual(['route_rejected', [1]])
+      expect(codeIn(await s.nothing(() => s.relay({ assignee: to })))).toBe('invalid_arguments')
+    }
+    expect(await s.entry.setting(HERE)).toEqual(setting)
+  })
+})
+
+describe('不自己动手', () => {
+  test('没写明收得懂的客户端：排版时就没有这一段，前文和名单说明不为它让位', async () => {
+    const s = await start()
+    for (let i = 0; i < 15; i++) {
+      const id = `helper-with-long-name-${i}`
+      writePrincipal(s.env.home, id, {
+        name: `负责很多很多事情的第 ${i} 个帮手，名字长得很`,
+        kind: 'automated',
+        workspaces: [HERE],
+      })
+      must(
+        await (s.env.tokens as HubTokenStore).exclusive((tx) =>
+          tx.issueRole({ role: id, kind: 'automated' }),
+        ),
+      )
+    }
+    const { chat_id, pack } = await s.taken('前文')
+    must2(await s.report(pack, { status: 'reply', summary: '收到' }))
+    await s.say(`${'话'.repeat(1600)}${'😀'.repeat(400)}`, chat_id)
+    const old = await s.next()
+    expect('rule' in old).toBe(false)
+    expect(old.before).toEqual([
+      ['owner', '前文'],
+      ['me', '收到'],
+    ])
+    expect(old.roster.every((line) => line.length === 3)).toBe(true)
+    expect(jsonBytes(old)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+    // 同一轮带上这一段就放不下了：正好验到让位。
+    const again = await s.call('demo-bot', `/v1/tasks/${old.id}/claim`, { rule: true })
+    expect(again.body.data.rule).toBe(entryRule(60))
+    expect(again.body.data.before).toBeUndefined()
+  })
+
+  test('新客户端的每一包都写着这条规矩，带着它自己的领取时长；旧会话、普通 bot、暂停了的都没有', async () => {
+    const s = await start()
+    const claim = async (
+      who: string,
+      path = '/v1/tasks/claim-next',
+      body: object = { rule: true },
+    ) => (await s.call(who, path, body)).body.data as EntryPack
+    await s.say('把首页的错字改了')
+    const first = await claim('demo-bot')
+    expect(first.rule).toBe(entryRule(60))
+    for (const word of ['reply', 'dispatch', 'start', 'blocked', 'ready', 'ask', '60 分钟'])
+      expect(first.rule).toContain(word)
+    // 接手同一轮也在；已经开着的旧会话不会带 `rule`，多一项它就读不懂整包。
+    const path = `/v1/tasks/${first.id}/claim`
+    const { rule, ...rest } = await claim('demo-bot', path)
+    expect(rule).toBe(first.rule)
+    const old = await claim('demo-bot', path, {})
+    expect(old).toEqual({ ...rest, claim_id: old.claim_id } as EntryPack)
+    s.role('demo-bot', { claim_minutes: 300 })
+    expect((await claim('demo-bot', path)).rule).toContain('300 分钟')
+    must(await s.save({ paused: true }))
+    expect('rule' in (await claim('demo-bot', path))).toBe(false)
+    await s.say('在吗', undefined, 'aa')
+    expect('rule' in (await claim('aa'))).toBe(false)
+  })
+
+  test('用 start 接下再转交：换会话带编号再领就重新计时，几个小时后照样交得上；过了时间的交不上，等使用者安排', async () => {
+    const s = await start()
+    const begin = async () => {
+      const { pack } = await s.taken('把首页的错字改了')
+      const r = await s.report(pack, { status: 'start', summary: '改首页错字' })
+      must2(r)
+      return { id: r.body.data.task_id as string, claim_id: r.body.data.claim_id as string }
+    }
+    const ready = { status: 'ready', summary: '开发的那位改好了', fields: { output: '见合并记录' } }
+    const long = await begin()
+    let { claim_id } = long
+    for (const nth of [1, 0, 1, 0] as const) {
+      s.advance(50 * 60_000)
+      const r = await s.call('demo-bot', `/v1/tasks/${long.id}/claim`, {}, nth)
+      must2(r)
+      claim_id = r.body.data.claim.claim_id
+    }
+    s.advance(50 * 60_000)
+    must2(await s.report({ id: long.id, claim_id }, ready))
+
+    const late = await begin()
+    s.advance(61 * 60_000)
+    const r = await s.report(late, ready)
+    expect(codeIn(r)).toBe('claim_inactive')
+    expect(s.store.getTask(late.id)).toMatchObject({
+      status: 'blocked',
+      blocked: { reason: 'claim_expired' },
+    })
+    expect(codeIn(await s.call('demo-bot', `/v1/tasks/${late.id}/claim`))).toBe('claim_inactive')
   })
 })
 

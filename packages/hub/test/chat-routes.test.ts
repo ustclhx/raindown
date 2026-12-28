@@ -17,7 +17,7 @@ import type { EventInput } from '../src/index.ts'
 import { hubAuth, innerEnv } from '../src/server/auth.ts'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { leaked } from './chat-ids.ts'
-import { CHAT_ROLES, createChatReal, credsOf, entryStub } from './chat-real.ts'
+import { CHAT_ROLES, createChatReal, credsOf, entryStub, FILES } from './chat-real.ts'
 import { REGISTERED } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { credId, principalPath, roleSecret, writePrincipal } from './roles-fixtures.ts'
@@ -129,6 +129,13 @@ describe('领取和回话', () => {
     )
     const { turn_id } = await s.say('aa', '在吗')
     expect((await s.next('aa')).brief.id).toBe('t-m1')
+    // 清单里也一样：没做通的这份不提示，做得通的那份照常看到。
+    const waiting = async (nth: 0 | 1) => {
+      const path = '/v1/tasks?mine=true&chats=true'
+      return (await s.env.roleCall(credsOf('aa')[nth], 'GET', path)).body.data.chats
+    }
+    expect(await waiting(0)).toBeUndefined()
+    expect(await waiting(1)).toContain('有 1 轮')
     const early = await s.call('aa', `/v1/tasks/${turn_id}/claim`)
     expect([early.status, code(early)]).toEqual([409, 'not_claimable'])
     // 另一份凭据没有练习要做，照常领到。
@@ -223,6 +230,47 @@ describe('冒充不了使用者', () => {
     expect((await s.report('aa', secret, { status: 'reply', summary: '同意' })).status).toBe(200)
     expect(s.view(chat_id).messages.at(-1)?.from).toEqual({ role: 'aa' })
     expect(s.env.store.eventsAfter(0).filter((e) => e.type === 'chat.sent')).toHaveLength(1)
+  })
+
+  test('照旧说法先看清单的：有话在等就在清单里写明有几轮、怎么取；取走了、别人的、不在等的都没有', async () => {
+    const s = await start()
+    const list = async (role: string, query = '?mine=true&chats=true') =>
+      (await s.env.roleCall(credsOf(role)[0], 'GET', `/v1/tasks${query}`)).body.data
+    const none = await list('aa')
+    expect(none).toEqual({ tasks: [], total: 0, offset: 0, limit: 20, has_more: false })
+    await s.say('aa', '在吗')
+    await s.say('aa', '另一件')
+    const chats = '有 2 轮对话在等你回，不在这份清单里：调用 task_claim，不传参数去取'
+    for (const query of ['?mine=true&chats=true', '?chats=true', '?status=done&chats=true'])
+      expect(await list('aa', query)).toEqual({ ...none, chats })
+    // 已经开着的旧会话不会带这个参数：收到的和以前一字不差，不然它读不懂整份清单。
+    expect(await list('aa', '?mine=true')).toEqual(none)
+    expect(await list('cc')).toEqual(none)
+    // 手上正回着一轮，再领也不给，不催它去取。
+    const pack = await s.next('aa')
+    expect(await list('aa')).toEqual(none)
+    await s.report('aa', pack, { status: 'reply', summary: '在' })
+    expect((await list('aa')).chats).toContain('有 1 轮')
+    // 离开了那个项目，那几轮领不到，也不提。
+    writePrincipal(s.env.home, 'aa', { ...FILES.aa, workspaces: [CHAT_FAKE.workspaces.entry] })
+    expect((await list('aa')).chats).toBeUndefined()
+  })
+
+  test('清单说有就领得到：上一轮到期还没清扫的照样提示，差一毫秒到期的不提示', async () => {
+    const s = await start()
+    const list = async () =>
+      (await s.env.roleCall(credsOf('aa')[0], 'GET', '/v1/tasks?mine=true&chats=true')).body.data
+    await s.say('aa', '在吗')
+    await s.next('aa')
+    await s.say('aa', '另一件')
+    s.advance(CHAT_CLAIM_MINUTES * 60_000 - 1)
+    expect((await list()).chats).toBeUndefined()
+    s.advance(1)
+    const seq = s.env.store.seq()
+    expect((await list()).chats).toContain('有 1 轮')
+    // 读清单不写账本，到期由领取和清扫记。
+    expect(s.env.store.seq()).toBe(seq)
+    expect((await s.next('aa')).owner).toEqual([[1, '另一件']])
   })
 
   test('没绑定角色的旧工具：任务、事件、收件箱、日报里都没有对话的内容', async () => {
@@ -426,9 +474,9 @@ describe('同时来', () => {
     }
     const entry: EntryService = {
       ...base,
-      async pack(turn, p) {
+      async pack(turn, p, rule) {
         await wait()
-        return base.pack(turn, p)
+        return base.pack(turn, p, rule)
       },
       async route(caller, turn, actions) {
         await wait()
@@ -587,8 +635,8 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
       const s = await start({
         entry: {
           ...base,
-          async pack(turn, p) {
-            const made = await base.pack(turn, p)
+          async pack(turn, p, rule) {
+            const made = await base.pack(turn, p, rule)
             await during?.()
             return made
           },

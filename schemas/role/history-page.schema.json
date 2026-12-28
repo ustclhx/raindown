@@ -64,7 +64,6 @@
                               "goal": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 4000,
                                 "description": "任务目标"
                               },
                               "context": {
@@ -73,8 +72,7 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 512
+                                  "minLength": 1
                                 }
                               }
                             },
@@ -102,14 +100,12 @@
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 60,
                                     "description": "约定标题，1–60 字"
                                   },
                                   "description": {
                                     "default": "",
                                     "description": "约定说明，不超过 500 字；缺省为空",
-                                    "type": "string",
-                                    "maxLength": 500
+                                    "type": "string"
                                   },
                                   "fields": {
                                     "maxItems": 20,
@@ -127,14 +123,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -168,14 +162,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -187,8 +179,7 @@
                                               "type": "array",
                                               "items": {
                                                 "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 100
+                                                "minLength": 1
                                               },
                                               "description": "可选的值，2–20 个，不重复，每个 1–100 字"
                                             }
@@ -213,14 +204,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -260,14 +249,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -301,14 +288,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -789,7 +774,6 @@
                           "summary": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 2000,
                             "description": "结论"
                           },
                           "fields": {
@@ -930,7 +914,6 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "maxLength": 512,
                                   "description": "知识条目的标识"
                                 }
                               },
@@ -950,13 +933,11 @@
                                         },
                                         "id": {
                                           "type": "string",
-                                          "maxLength": 512,
                                           "description": "知识条目的标识"
                                         },
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -976,13 +957,11 @@
                                         },
                                         "id": {
                                           "type": "string",
-                                          "maxLength": 512,
                                           "description": "知识条目的标识"
                                         },
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -1003,7 +982,6 @@
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -1058,14 +1036,12 @@
                                     "target": {
                                       "type": "string",
                                       "minLength": 1,
-                                      "description": "对象",
-                                      "maxLength": 100
+                                      "description": "对象"
                                     },
                                     "detail": {
                                       "type": "string",
                                       "minLength": 1,
-                                      "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                      "maxLength": 500
+                                      "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                                     }
                                   },
                                   "required": [
@@ -1450,8 +1426,7 @@
                           "note": {
                             "description": "签收备注",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -1509,7 +1484,6 @@
                           "reason": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 2000,
                             "description": "退回原因"
                           }
                         },
@@ -1637,8 +1611,7 @@
                             "properties": {
                               "text": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 8192
+                                "minLength": 1
                               },
                               "options": {
                                 "minItems": 2,
@@ -1649,13 +1622,11 @@
                                   "properties": {
                                     "label": {
                                       "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 100
+                                      "minLength": 1
                                     },
                                     "description": {
                                       "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 8192
+                                      "minLength": 1
                                     }
                                   },
                                   "required": [
@@ -1667,8 +1638,7 @@
                               },
                               "recommended": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 100
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -1680,13 +1650,11 @@
                           },
                           "missing": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "tried": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "approval": {
                             "description": "reason 为 approval 时必有：这一次要做的是哪一件",
@@ -1712,14 +1680,12 @@
                               "target": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "对象",
-                                "maxLength": 100
+                                "description": "对象"
                               },
                               "detail": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                "maxLength": 500
+                                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                               }
                             },
                             "required": [
@@ -1874,8 +1840,7 @@
                               "note": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "附的话",
-                                "maxLength": 2000
+                                "description": "附的话"
                               }
                             },
                             "required": [
@@ -2036,8 +2001,7 @@
                           },
                           "retry_reason": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "note": {
                             "type": "string"
@@ -2050,8 +2014,7 @@
                           "return_reason": {
                             "description": "reason 为 owner_return 时：退回原因",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -2210,7 +2173,6 @@
                           },
                           "note": {
                             "description": "换手留言",
-                            "maxLength": 2000,
                             "type": "string",
                             "minLength": 1
                           }
@@ -2378,8 +2340,7 @@
                           "text": {
                             "type": "string",
                             "minLength": 1,
-                            "description": "补的话",
-                            "maxLength": 2000
+                            "description": "补的话"
                           }
                         },
                         "required": [

@@ -166,7 +166,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     { getTask: 5, roleHeldTasks: 1, taskEvents: 3 },
   ],
   'hub/src/chat/claim.ts': [
-    '先核这一轮是不是它的、凭据和项目还算不算数；对话里只给它取走过的几轮',
+    '先核这一轮是不是它的、凭据和项目还算不算数；对话里只给它取走过的几轮；有几轮在等只数它自己的、它进得去的项目里的',
     { chats: 7 },
   ],
   'hub/src/chat/entry.ts': [
@@ -352,8 +352,9 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     { latestDecision: 1, taskEvents: 1, taskObservation: 1 },
   ],
   'hub/src/ledger/tasks.ts': [
-    '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；其余只给使用者',
+    '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；`chats` 是请求里的同名一项，几轮由对话那边数；其余只给使用者',
     {
+      chats: 1,
       countTasks: 1,
       getReply: 1,
       getTask: 9,
@@ -363,7 +364,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       reviewOf: 1,
       roleExperienceRows: 1,
       taskEvents: 4,
-      taskObservation: 4,
+      taskObservation: 6,
       taskReplies: 2,
       taskSubmissions: 1,
       withTaskSnapshot: 1,

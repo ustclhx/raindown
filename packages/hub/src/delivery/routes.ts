@@ -194,9 +194,9 @@ export function createDeliveryRoutes(
     if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
     if (r.data.kind === 'turn' && caller.kind === 'role' && o.chat !== null) {
       const { kind: _kind, ...turn } = r.data
-      const seen = chatClaimRequest.safeParse(body.data ?? {}).data?.seen
+      const asked = chatClaimRequest.safeParse(body.data ?? {}).data
       // 组包里等过的，它自己在返回前再核一次；之后到返回没有等待。
-      return respond(c, await o.chat.pack(caller, { ...turn, seen }), chatClaimData)
+      return respond(c, await o.chat.pack(caller, { ...turn, ...asked }), chatClaimData)
     }
     if (r.data.kind === 'turn' || caller.kind !== 'role') {
       // 接入点给出了一轮，却没装对话：如实报错，不当成领到了任务。
@@ -218,11 +218,7 @@ export function createDeliveryRoutes(
     if (fresh.data.kind !== 'role') return respond(c, taskNotFound(id), chatClaimData)
     return respond(
       c,
-      await chat.claim(fresh.data, {
-        turn_id: id,
-        at: c.get('arrivedAt'),
-        seen: parsed.data.seen,
-      }),
+      await chat.claim(fresh.data, { turn_id: id, at: c.get('arrivedAt'), ...parsed.data }),
       chatClaimData,
     )
   }

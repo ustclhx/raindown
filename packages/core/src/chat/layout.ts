@@ -8,6 +8,7 @@ import {
   type ChatPage,
   chatBeforeMore,
   chatMaterialMore,
+  ENTRY_NO_NOTICE,
   type EntryPack,
 } from './schema.ts'
 
@@ -121,7 +122,7 @@ export function layoutChatPage(i: {
  * 已按张数取好。`owner` 一字不缩；放得下就原样给。放不下时依次：
  *
  * 1. 前文，从最早的一句开始去掉；
- * 2. 总入口的名单只留标识和张数，再去掉任务标题，再从最早的一张开始去掉任务，记进 `tasks_more`；
+ * 2. 总入口的名单只留标识、张数和收不收得到通知，再去掉任务标题，再从最早的一张开始去掉任务，记进 `tasks_more`；
  * 3. 资料，从最后一句往前平均分剩下的地方，各留开头，一句也放不下的不列；`material_more` 写明翻哪几页读全。
  *
  * 使用者没得到回话的话有 `CHAT_OPEN_BYTES_MAX` 管着，发的时候就保证它连同最小的外壳放得下。
@@ -142,7 +143,12 @@ export function layoutChatPack<T extends ChatPack | EntryPack>(full: T): T {
     } as ChatPack | EntryPack
   }
   if (!fits(pack) && pack.kind === 'entry')
-    pack = { ...pack, roster: pack.roster.map(([id, held]) => [id, held]) }
+    pack = {
+      ...pack,
+      roster: pack.roster.map(([id, held, what]) =>
+        what?.endsWith(ENTRY_NO_NOTICE) ? [id, held, ENTRY_NO_NOTICE] : [id, held],
+      ),
+    }
   if (!fits(pack) && pack.kind === 'entry' && pack.tasks !== undefined)
     pack = { ...pack, tasks: pack.tasks.map(([id, to, stage]) => [id, to, stage]) }
   while (!fits(pack) && pack.kind === 'entry' && pack.tasks !== undefined) {

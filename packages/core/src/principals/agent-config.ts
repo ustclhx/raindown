@@ -33,9 +33,9 @@ const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/
 
 /** "先试一试"命令的提示词：试单主任务会出现在角色自己的 `task_list` 里，不用再填任务编号。 */
 const TRY_PROMPT = `用 task_list（mine=true）找到指给你的练习任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有练习任务就告诉我。${ONLY_RAINDOWN_TOOLS}`
-/** "平时干活"命令的提示词：一次领一张，做完交结果单。 */
+/** "平时干活"命令的提示词：一次取一件，任务做完交结果单，对话就回话。先看任务清单的话会漏掉对话。 */
 const WORK_PROMPT =
-  '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 
 /** Claude Code 干活时另外放行的：读、改当前文件夹里的文件（`Edit` 规则同时管新建文件）。 */
 const CLAUDE_FILE_RULES = ['Read(./**)', 'Edit(./**)'] as const

@@ -31,7 +31,7 @@ const SIX = [...ROLE_SESSION_TOOLS]
 const TRY =
   '用 task_list（mine=true）找到指给你的练习任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有练习任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
 const WORK =
-  '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 
 describe('renderAgentConfig', () => {
   test('工具清单直接取角色会话的常量：没开能力六个，开了建任务七个', () => {

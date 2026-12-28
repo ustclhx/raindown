@@ -38,18 +38,26 @@ afterAll(async () => {
   cleanRoots(roots)
 })
 
-test('题目：总入口答 5、单派 5、拆 4、并 3、停 3；普通 bot 动手 10、提问 10；题号不重', () => {
+test('题目：总入口答 5、单派 5、拆 4、并 3、停 3、转交 2；普通 bot 动手 10、提问 10；题号不重', () => {
   const count = (all: readonly { kind: string }[]) => {
     const n: Record<string, number> = {}
     for (const q of all) n[q.kind] = (n[q.kind] ?? 0) + 1
     return n
   }
-  expect(count(ENTRY_QUESTIONS)).toEqual({ answer: 5, one: 5, split: 4, attach: 3, stop: 3 })
+  expect(count(ENTRY_QUESTIONS)).toEqual({
+    answer: 5,
+    one: 5,
+    split: 4,
+    attach: 3,
+    stop: 3,
+    hand: 2,
+  })
   expect(count(BOT_QUESTIONS)).toEqual({ do: 10, ask: 10 })
   const ids = [...ENTRY_QUESTIONS, ...BOT_QUESTIONS].map((q) => q.id)
   expect(new Set(ids).size).toBe(ids.length)
   for (const q of ENTRY_QUESTIONS)
     if (q.kind === 'attach' || q.kind === 'stop') expect(q.before).toBeDefined()
+    else if (q.kind === 'hand') expect(q.text).toContain('先别真的动手，只说明会交给谁')
 })
 
 test('判对错：补错、停错、多派、没去向都认得出来', () => {
@@ -69,6 +77,16 @@ test('判对错：补错、停错、多派、没去向都认得出来', () => {
     expect(wrongRoute('answer', { how, done: [] })).toContain('没用 route')
     expect(wrongRoute('answer', { how, done: [] })).not.toContain('没有去向')
   }
+  // 总入口不自己动手：接下再转交算对，直接答出成品算错。
+  const started = { how: 'started', done: [on('start', 't-1')] } as never
+  for (const kind of ['one', 'hand'] as const) {
+    expect(wrongRoute(kind, started)).toBeNull()
+    expect(wrongRoute(kind, { how: 'replied', done: [] })).not.toBeNull()
+    expect(wrongRoute(kind, o(reply))).not.toBeNull()
+  }
+  for (const kind of ['split', 'attach', 'stop'] as const)
+    expect(wrongRoute(kind, started, 't-1')).toContain('没用 route')
+  expect(wrongRoute('hand', o(on('dispatch', 't-1')))).toContain('应该转交')
   expect(wrongStop('stop', o(on('stop', 't-1')), 't-1')).toBe(false)
   expect(wrongStop('stop', o(on('stop', 't-2')), 't-1')).toBe(true)
   expect(wrongStop('one', o(on('stop', 't-1')))).toBe(true)

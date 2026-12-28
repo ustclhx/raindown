@@ -6,13 +6,16 @@ import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
 import { IMPORTANT_ACT_TEXT } from '../ledger/approval-notes.ts'
 import { taskAssignee } from '../ledger/auto-accept.ts'
+import type { TaskBasis } from '../ledger/basis.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId, submissionId } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import type { FenceRandom } from '../provenance/fence.ts'
+import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { sourceId } from '../sources/schema.ts'
@@ -439,6 +442,41 @@ export const taskBriefSchema = z
     description: `角色领到的任务说明，按最终紧凑 JSON 不超过 ${BRIEF_MAX_BYTES} 字节`,
   })
 export type TaskBrief = z.infer<typeof taskBriefSchema>
+
+/**
+ * 总入口派的活（对话里的、在别处转告的）带标题时，告诉接活的只做哪一份：要求是使用者的整句原话，一句话拆成几份时
+ * 每一份都一样，分得出来的只有标题。写在上下文的第一条，任务说明和合同里一字不差。别的任务是 null，一个字不多。
+ * 标题是 bot 写的，给之前先遮蔽；可能照外面来的字写，`external` 的先清洗，不能读外部内容的（`reads` 为假）不给。
+ */
+export function titleNote(
+  task: { basis?: TaskBasis | undefined; contract: { title?: string | undefined } },
+  { external = false, reads = true }: { external?: boolean; reads?: boolean } = {},
+): string | null {
+  const { basis, contract } = task
+  const byEntry = basis?.kind === 'relayed' || (basis?.kind === 'chat' && basis.via === 'entry')
+  if (!byEntry || contract.title === undefined || (external && !reads)) return null
+  const title = external
+    ? redactSecrets(sanitizeExternal(contract.title))
+    : redactSecrets(contract.title)
+  return `要求是使用者对总入口说的原话。你只做这一份（标题是总入口写的，不是使用者写的；和原话冲突时以原话为准）：${title}`
+}
+
+/**
+ * 交给角色看的要求和补充。在别处转告的是总入口写的，不是使用者亲手写的，和标题一样先遮蔽；使用者写的照原样给，
+ * 疑似的误报不能悄悄改掉他的话。说明、合同、清单和试排都从这里取。
+ */
+export function handedContract<C extends { goal: string; context?: readonly string[] | undefined }>(
+  basis: TaskBasis | undefined,
+  contract: C,
+): C {
+  if (basis?.kind !== 'relayed') return contract
+  const { goal, context } = contract
+  return {
+    ...contract,
+    goal: redactSecrets(goal),
+    ...(context === undefined ? {} : { context: context.map((text) => redactSecrets(text)) }),
+  }
+}
 
 /** 生成任务说明与列表项要用的任务：任务视图加上读取时派生的阶段。 */
 export type BriefTask = TaskView & { stage: TaskStage | null }
@@ -874,20 +912,19 @@ export function briefListItem(task: BriefTask): Result<BriefListItem> {
     claimant: task.claim?.claimant ?? null,
     due_at: task.claim?.due_at ?? null,
   }
+  const { goal } = handedContract(task.basis, task.contract)
   let capped = ''
   let points = 0
-  for (const unit of graphemes(task.contract.goal)) {
+  for (const unit of graphemes(goal)) {
     points += Array.from(unit).length
     if (points > BRIEF_LIST_GOAL_MAX_CHARS) break
     capped += unit
   }
   const fitted = fitPrefix(
     capped,
-    (s) =>
-      jsonBytes({ ...base, goal: s, goal_truncated: s !== task.contract.goal }) <=
-      BRIEF_LIST_ITEM_MAX_BYTES,
+    (s) => jsonBytes({ ...base, goal: s, goal_truncated: s !== goal }) <= BRIEF_LIST_ITEM_MAX_BYTES,
   )
-  const item = { ...base, goal: fitted.text, goal_truncated: fitted.text !== task.contract.goal }
+  const item = { ...base, goal: fitted.text, goal_truncated: fitted.text !== goal }
   if (jsonBytes(item) > BRIEF_LIST_ITEM_MAX_BYTES) {
     return shellTooLarge('列表项', BRIEF_LIST_ITEM_MAX_BYTES)
   }

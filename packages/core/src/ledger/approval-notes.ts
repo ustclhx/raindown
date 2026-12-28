@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { type IMPORTANT_ACTS, importantAct } from '../deliverables/schema.ts'
 import { codePoints } from '../principals/types.ts'
+import { shownSchema } from '../schema/shown.ts'
 import { DECISION_TEXT_MAX } from './delivery.ts'
 
 /** 重要动作点一次头、交结果时写明做了哪几件、给在做的任务补话（add-conversation D11–D13）的写法。 */
@@ -127,12 +128,12 @@ export const BRIEF_APPROVAL_PAST_MAX = 5
 export const BRIEF_APPROVAL_CUT =
   '标了 cut 的没给全：先用 task_show 的 section=history 读全那一件，再动手'
 
-/** 一件：编号、状态、作废原因、动作、对象总是全的；细节和附的话放不下时只有开头，并标 `cut`。 */
+/** 一件：编号、状态、作废原因、动作、对象总是全的（换过人的先遮蔽再给，可能比申请时长）；细节和附的话放不下时只有开头，并标 `cut`。 */
 export const briefApprovalItem = z
   .strictObject({
     ...approvalResult,
     action: importantAct,
-    target: actShape.target,
+    target: shownSchema(actShape.target),
     detail: z.string().optional().meta({ description: '细节；标了 cut 时可能只有开头，或没有' }),
     cut: z.literal(true).optional().meta({ description: '细节或附的话没给全' }),
   })

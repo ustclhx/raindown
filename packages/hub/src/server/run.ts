@@ -508,6 +508,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const entry = createEntryService({
         ledger,
         home: options.home,
+        credentials: tokens,
         registeredSecrets,
         now: chatNow,
         refuse,

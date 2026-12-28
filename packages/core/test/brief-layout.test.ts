@@ -22,10 +22,13 @@ import {
   leastBriefApproval,
   ledgerEvent,
   type Principal,
+  roleContractOf,
+  type TaskBasis,
   type TaskBrief,
   type TaskEventOut,
   taskBriefSchema,
   taskView,
+  titleNote,
 } from '../src/index.ts'
 import { type CatalogueEntry, catalogueEntryOf } from '../src/kb/catalogue.ts'
 import {
@@ -1396,6 +1399,87 @@ describe('对话和工作流另加的一段（add-task-sharing-rules D8）', () 
       // 截断不切开四字节的字。
       expect(/^𠮷*…?$/u.test(full.goal)).toBe(true)
     }
+  })
+})
+
+describe('总入口派的一份：标题写进上下文的第一条', () => {
+  const chat = (via: 'self' | 'entry' | 'owner'): TaskBasis => ({
+    kind: 'chat',
+    chat_id: 'h-0000000000000001',
+    msgs: [1],
+    via,
+  })
+  const relayed: TaskBasis = { kind: 'relayed', entry: 'demo-bot' }
+  const titled = (o: TaskOptions, basis?: TaskBasis, title?: string): BriefTask => {
+    const task = makeTask(o)
+    return {
+      ...task,
+      contract: { ...task.contract, ...(title === undefined ? {} : { title }) },
+      ...(basis === undefined ? {} : { basis }),
+    }
+  }
+  const NOTE =
+    '要求是使用者对总入口说的原话。你只做这一份（标题是总入口写的，不是使用者写的；和原话冲突时以原话为准）：写第二版'
+
+  test('对话里派的、在别处转告的有标题就写；原有的上下文照旧排在后面，不占它们的份', () => {
+    const context = Array.from({ length: 12 }, (_, i) => `${i}${'文'.repeat(80)}`)
+    for (const o of [{}, { context }]) {
+      const plain = layout(titled(o), [], ALPHA)
+      for (const basis of [chat('entry'), relayed]) {
+        const b = layout(titled(o, basis, '写第二版'), [], ALPHA)
+        expect(b).toEqual({
+          ...plain,
+          context: [{ text: NOTE, truncated: false }, ...plain.context],
+        })
+        expect(roleContractOf(titled(o, basis, '写第二版'), undefined).context).toEqual([
+          NOTE,
+          ...('context' in o ? context : []),
+        ])
+      }
+    }
+  })
+
+  test('没有标题的、不是总入口派的：说明一个字不变', () => {
+    const plain = JSON.stringify(layout(titled({}), [], ALPHA))
+    for (const task of [
+      titled({}, chat('entry')),
+      titled({}, relayed),
+      titled({}, chat('self'), '写第二版'),
+      titled({}, chat('owner'), '写第二版'),
+      titled({}, undefined, '写第二版'),
+    ]) {
+      expect(JSON.stringify(layout(task, [], ALPHA))).toBe(plain)
+      expect(roleContractOf(task, undefined).context).toEqual([])
+    }
+  })
+
+  test('标题来自外部内容：清洗之后才拼出来的密钥照样遮住；不能读外部内容的不给', () => {
+    const fake = ['AKIA', 'IOSFODNN7', 'EXAMPLQ'].join('')
+    const task = titled({}, chat('entry'), `看${fake.slice(0, 6)}\u200b${fake.slice(6)}`)
+    const note = titleNote(task, { external: true })
+    expect(note).toContain('你只做这一份')
+    expect(note).not.toContain(fake)
+    expect(titleNote(task, { external: true, reads: false })).toBeNull()
+  })
+
+  test('标题写到最长也算进试排：按它收下的补话，领取时一定排得出来，标题不丢', () => {
+    const task = titled({ goal: LONG_GOAL }, chat('entry'), '\u0001'.repeat(30))
+    const title_note = titleNote(task)
+    const fixed = { id: TASK, workspace: WS, contract: { goal: LONG_GOAL }, readonly: false }
+    const left = briefExtraLeft({ ...fixed, title_note }, { notes: [''] })
+    // 连同两边的外壳和逗号，一个字节都没漏算。
+    expect(briefExtraLeft(fixed, { notes: [''] }) - left).toBe(
+      bytes([{ text: title_note, truncated: false }]) - 2,
+    )
+    const notes = ['x'.repeat(left - BRIEF_READ_FIRST_BYTES)]
+    const r = layoutTaskBrief(task, [], ALPHA, {
+      knowledge: { norms: fullNorms(0), skills: longSkills() },
+      extra: () => ({ notes }),
+    })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(bytes(r.data)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
+    expect(r.data.context[0]).toEqual({ text: title_note as string, truncated: false })
+    expect(r.data.notes).toEqual(notes)
   })
 })
 

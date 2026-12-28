@@ -252,7 +252,14 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
   const flowHooks = o.hooks?.(runtime.hooks) ?? runtime.hooks
   let wake: WakeService | undefined
   const { refuse } = flowHooks
-  const entry = createEntryService({ ledger: store, home, registeredSecrets, now, refuse })
+  const entry = createEntryService({
+    ledger: store,
+    home,
+    credentials,
+    registeredSecrets,
+    now,
+    refuse,
+  })
   const chat = createChatService({
     ledger: store,
     home,

@@ -7,6 +7,7 @@ import {
   type Caller,
   type CancelTaskData,
   canUnboundSeeTask,
+  chatsWaitingText,
   checkAssignee,
   chosenOptionText,
   EXPERIENCE_MAX_ITEMS,
@@ -48,7 +49,7 @@ import {
   retryTaskRequest,
   roleActor,
   roleContractOf,
-  roleListTasksQuery,
+  roleListTasksRequest,
   rolePast,
   roleShowTaskQuery,
   type ShowTaskData,
@@ -210,8 +211,15 @@ export interface TaskService {
    * 不是本人的，只给经手人看的在分页之前排除（add-task-sharing-rules D4）。
    */
   listTasks(filter?: unknown, opts?: GetTaskOptions): Result<ListTasksData>
-  /** 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。 */
-  roleListTasks(principal: Principal, filter?: unknown): Result<RoleTaskListData>
+  /**
+   * 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。
+   * `waiting` 答有几轮对话领得到（`ChatService.waiting`），请求里写明收得懂才问。
+   */
+  roleListTasks(
+    principal: Principal,
+    filter: unknown,
+    waiting: () => number,
+  ): Result<RoleTaskListData>
   /**
    * 角色读一张**已判为可见**的任务（D6、D8）：不带 section 是任务说明，`history` 是净化后的历史分页，
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
@@ -305,6 +313,7 @@ export async function roleBriefOf(
   const { briefExtra } = read
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     facts,
+    external: ledger.taskObservation(task.id)?.external != null,
     ...(observation === undefined ? {} : { observation }),
     ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
       ? {}
@@ -675,10 +684,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       return ok({ tasks: shown([...head, ...rest]) })
     },
 
-    roleListTasks(principal, filter = {}) {
-      const parsed = roleListTasksQuery.safeParse(filter)
+    roleListTasks(principal, filter, chatsWaiting) {
+      const parsed = roleListTasksRequest.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
-      const { offset, limit, mine, workspace, status } = parsed.data
+      const { offset, limit, mine, workspace, status, chats } = parsed.data
       const where: TaskListFilter = {
         role: { id: principal.id, workspaces: principal.workspaces },
         ...(workspace === undefined ? {} : { workspace }),
@@ -694,6 +703,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         items.push(item.data)
       }
       const has_more = offset + items.length < total
+      const waiting = chats === true ? chatsWaiting() : 0
       return ok({
         tasks: items,
         total,
@@ -701,6 +711,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         limit,
         has_more,
         ...(has_more ? { next_offset: offset + items.length } : {}),
+        ...(waiting === 0 ? {} : { chats: chatsWaitingText(waiting) }),
       })
     },
 
@@ -748,7 +759,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         // 合同不读历史：只取建单那一条事件里固定的规范与技能。
         const created = ledger.latestTaskEvent(task.id, 'task.created')
         const knowledge = created?.type === 'task.created' ? created.payload.knowledge : undefined
-        return ok(roleContractOf(task, knowledge))
+        const external = ledger.taskObservation(task.id)?.external != null
+        return ok(roleContractOf(task, knowledge, { external, reads: principal.reads_external }))
       }
       if (section === 'history') {
         const events = ledger.taskEvents(task.id)

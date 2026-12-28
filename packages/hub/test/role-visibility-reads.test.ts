@@ -371,7 +371,7 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     const contract = await w.call(`/v1/tasks/${ID}?section=contract`)
     expect([contract.status, contract.calls]).toEqual([
       200,
-      ['roleTaskLookup', 'getTask', 'latestTaskEvent'],
+      ['roleTaskLookup', 'getTask', 'latestTaskEvent', 'taskObservation'],
     ])
     const brief = await w.call(`/v1/tasks/${ID}`)
     expect(brief.status).toBe(200)

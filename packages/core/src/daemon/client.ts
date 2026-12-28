@@ -353,9 +353,9 @@ export class HubClient {
   showTask(id: string, query?: ShowTaskQuery): Promise<Result<TaskShowResponse>> {
     return this.request('tasks-show', query, id)
   }
-  /** 角色读任务列表（add-role-claims D6、D8）：精简列表项与分页信息。 */
+  /** 角色读任务列表（add-role-claims D6、D8）：精简列表项与分页信息，有对话在等时多一句（`chats`）。 */
   listRoleTasks(input: z.input<typeof roleListTasksQuery> = {}): Promise<Result<RoleTaskListData>> {
-    return this.send('tasks-list', input, undefined, roleTaskListData)
+    return this.send('tasks-list', { ...input, chats: true }, undefined, roleTaskListData)
   }
   /**
    * 角色读任务详情（D8）：不带 section 是任务说明；`history` 是历史分页（续页把上一页交给
@@ -406,10 +406,14 @@ export class HubClient {
    * 领到的可能是一轮对话，`seen` 是上次回执里给的。
    * 本人用 `request('tasks-claim', …)`。
    */
-  claimRoleTask(id?: string, input: ClaimNextRequest = {}): Promise<Result<RoleClaimData>> {
+  claimRoleTask(
+    id?: string,
+    input: Omit<ClaimNextRequest, 'rule'> = {},
+  ): Promise<Result<RoleClaimData>> {
+    const body: ClaimNextRequest = { ...input, rule: true }
     return id === undefined
-      ? this.request('tasks-claim-next', input)
-      : this.send('tasks-claim', input, id, roleClaimData)
+      ? this.request('tasks-claim-next', body)
+      : this.send('tasks-claim', body, id, roleClaimData)
   }
   /** 角色回一轮对话（add-conversation D3）：编号是 `q-…`，和上报任务同一个接口，回执不同。 */
   reportChat(id: string, input: unknown): Promise<Result<ChatReportData>> {

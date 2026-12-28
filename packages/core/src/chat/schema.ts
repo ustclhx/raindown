@@ -69,6 +69,10 @@ export const chatSeen = z.string().regex(CHAT_SEEN_RE)
 /** 领取的请求体：带不带编号都一样，任务和对话也一样。 */
 export const chatClaimRequest = z.strictObject({
   seen: chatSeen.optional().meta({ description: '上次回执里的 seen：不再重给那之前的前文' }),
+  rule: z.literal(true).optional().meta({
+    description:
+      '收得懂总入口那一包里的 rule。客户端自己带上，不列给 bot；没带的不给，升级前就开着的本机会话读不懂多出来的项',
+  }),
 })
 
 // ---------- 领取 ----------
@@ -130,6 +134,11 @@ const chatPackShape = {
 export const chatPack = z.strictObject({ kind: z.literal('chat'), ...chatPackShape })
 export type ChatPack = z.infer<typeof chatPack>
 
+/** 名单里收不到通知的，说明的末尾写这几个字；说明放不下去掉时，只剩这几个字。 */
+export const ENTRY_NO_NOTICE = '收不到通知'
+/** 总入口每一包都带的规矩（add-conversation D8）：它只沟通、派活、汇报。`minutes` 是它自己的领取时长。 */
+export const entryRule = (minutes: number): string =>
+  `你只沟通、派活、汇报，再小的成品也不自己做。问的、聊的用 reply。要动手的，名单里有合适的就 dispatch；没有、你能在自己平台转交的，不用 route，用 start 接成任务，原话转过去，卡住报 blocked，做完交 ready，写明谁做的、产出在哪；${minutes} 分钟到期，之前带编号再领就重新计时。拿不准给谁就 ask`
 /** 名单的一行：标识、手上几张和上限、一句话说明（放不下时去掉）。 */
 const rosterLine = z.union([
   z.tuple([principalId, z.string().regex(/^\d+\/\d+$/), z.string()]),
@@ -144,6 +153,7 @@ const entryTaskLine = z.union([
   z.tuple([taskId, entryTaskBy, z.string()]),
 ])
 const entryShape = {
+  rule: z.string().min(1).optional().meta({ description: '它该怎么做，每一包都在' }),
   roster: z.array(rosterLine).max(ENTRY_ROSTER_MAX),
   roster_more: z.number().int().min(1).optional(),
   tasks: z.array(entryTaskLine).min(1).max(ENTRY_TASKS_MAX).optional(),

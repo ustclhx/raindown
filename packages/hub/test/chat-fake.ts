@@ -39,6 +39,7 @@ import {
   ENTRY_DAILY_RELAYED_MAX,
   ENTRY_HELD_CHARS_MAX,
   ENTRY_HELD_MSGS_MAX,
+  ENTRY_NO_NOTICE,
   ENTRY_ROSTER_MAX,
   ENTRY_TASK_BY,
   ENTRY_TASKS_MAX,
@@ -47,6 +48,7 @@ import {
   type EntryAction,
   type EntryPack,
   type EventPayload,
+  entryRule,
   eventPayloads,
   fail,
   findHighConfidenceSecrets,
@@ -76,6 +78,7 @@ import {
   type TaskView,
   taskStage,
   taskStageNote,
+  titleNote,
   USER_ACTOR,
   viaOf,
   visibilityOfTask,
@@ -85,6 +88,7 @@ import {
 import { PINNED_GENERAL } from '../../core/test/helpers.ts'
 import { ENTRY_UNRECORDED, entryProblem } from '../src/chat/entry.ts'
 import type {
+  ChatAsked,
   ChatCard,
   ChatMessage,
   ChatRecipient,
@@ -493,6 +497,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     workspace: string,
     texts: readonly string[],
     readonly = false,
+    title_note: string | null = null,
   ): Result<null> => {
     if (texts.length > CHAT_MSGS_MAX)
       return no('task_too_long', `一张任务最多选 ${CHAT_MSGS_MAX} 句，请少选几句`, {
@@ -508,7 +513,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const left = (text: string) =>
       -BRIEF_READ_FIRST_BYTES +
       briefExtraLeft(
-        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly },
+        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly, title_note },
         readonly ? {} : { approval: leastBriefApproval([]) },
       )
     return left(goal) >= 0
@@ -685,6 +690,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         workspace: t.view.workspace,
         contract: { goal, ...(context === undefined ? {} : { context }) },
         readonly: t.created.readonly === true,
+        title_note: titleNote(t.view, { external: t.created.provenance !== undefined }),
       },
       {
         ...(t.created.readonly === true ? {} : { approval }),
@@ -838,7 +844,23 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (a.op === 'dispatch')
         return names.includes(a.to)
           ? both(assignable(turn.workspace, a.to, { readonly: a.readonly === true }), () =>
-              goalFits(turn.workspace, textsOf(chat, own(a)), a.readonly === true),
+              goalFits(
+                turn.workspace,
+                textsOf(chat, own(a)),
+                a.readonly === true,
+                titleNote(
+                  {
+                    basis: {
+                      kind: 'chat',
+                      chat_id: turn.chat_id,
+                      msgs: mergeMsgs(own(a)),
+                      via: 'entry',
+                    },
+                    contract: { title: a.title },
+                  },
+                  { external: false },
+                ),
+              ),
             )
           : bad(`不能派给 ${nameOf(a.to)}`)
       if (a.op !== 'attach' && a.op !== 'stop') return ok(null)
@@ -989,7 +1011,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       leftovers.delete(workspace)
       return ok({ setting: settingOf(workspace), note: noteNow() })
     },
-    pack: async (turn, base) => () => {
+    pack: async (turn, base, rule) => () => {
       const s = usableEntry(turn.workspace)
       if (s?.role !== turn.role) return notEntry()
       const names = canSendTo(turn.workspace, s)
@@ -1004,9 +1026,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const pack: EntryPack = {
         ...base,
         kind: 'entry',
-        roster: names
-          .slice(0, ENTRY_ROSTER_MAX)
-          .map((r) => [r.id, `${heldBy(r.id)}/1`, short(r.name, ENTRY_WHAT_MAX)]),
+        ...(rule ? { rule: entryRule(60) } : {}),
+        roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
+          const name = short(r.name, ENTRY_WHAT_MAX)
+          return [r.id, `${heldBy(r.id)}/1`, r.notifiable ? name : `${name}，${ENTRY_NO_NOTICE}`]
+        }),
         ...(names.length > ENTRY_ROSTER_MAX
           ? { roster_more: names.length - ENTRY_ROSTER_MAX }
           : {}),
@@ -1147,7 +1171,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       .sort((a, b) => a.wait_seq - b.wait_seq)
   const packNow = async (
     caller: RoleCaller,
-    i: TurnClaim & { seen?: string | undefined },
+    i: TurnClaim & ChatAsked,
   ): Promise<Result<ChatClaimData>> => {
     /** 还是这一次、还是这份凭据领的，它也还能进这个项目。 */
     const mine = (): Result<{ chat: FakeChat; turn: FakeTurn }> => {
@@ -1167,7 +1191,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const { chat, turn } = before.data
     const base = packOf(chat, turn, caller, i.claim_id, i.seen)
     const pack = turn.entry
-      ? (await entry.pack(turn, base))()
+      ? (await entry.pack(turn, base, i.rule === true))()
       : await Promise.resolve(ok(layoutChatPack(base)))
     const after = mine()
     return after.ok ? pack : after
@@ -1517,6 +1541,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         entry: settingOf(workspace),
       })
     },
+    waiting(caller, at) {
+      sweep(at)
+      const me = caller.principal.id
+      return offline.has(me) || answering(me) ? 0 : waitingFor(me).length
+    },
     claimNext(caller, at) {
       sweep(at)
       const me = caller.principal.id
@@ -1527,7 +1556,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       return ok(take(chats.get(turn.chat_id) as FakeChat, turn, caller))
     },
     pack: packNow,
-    async claim(caller, { turn_id, at, seen }) {
+    async claim(caller, { turn_id, at, ...asked }) {
       const hit = findTurn(turn_id, at)
       if (hit?.turn.role !== caller.principal.id) return gone()
       const { chat, turn } = hit
@@ -1540,7 +1569,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
             ? `你手上还有一轮没回，先回了再领：${busy.turn_id}`
             : '你手上还有一轮没结束，暂时不能领，过一会儿再来',
         )
-      return packNow(caller, { ...take(chat, turn, caller), seen })
+      return packNow(caller, { ...take(chat, turn, caller), ...asked })
     },
     async report(caller, { turn_id, at, body }) {
       const hit = findTurn(turn_id, at)

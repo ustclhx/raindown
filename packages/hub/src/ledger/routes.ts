@@ -63,7 +63,7 @@ export interface TaskRoutesDeps {
   >
   tasks: TaskService
   /** 对话（add-conversation D2）：带轮次编号读的是翻看以前的话。必须写明：null 是没有对话，当没有这个编号。 */
-  chat: Pick<ChatService, 'page'> | null
+  chat: Pick<ChatService, 'page' | 'waiting'> | null
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
   logger?: Pick<HubLogger, 'warn'>
   /** 中枢的时钟，判领取到没到期；默认系统时钟。 */
@@ -180,7 +180,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const query = c.req.query()
     const auth = c.get('auth')
     if (auth?.kind === 'role') {
-      return respond(c, tasks.roleListTasks(auth.principal, query), roleTaskListData)
+      const caller = callerFrom(auth, c.get('actor') ?? 'unknown')
+      const waiting = () =>
+        chat === null || caller.kind !== 'role' ? 0 : chat.waiting(caller, c.get('arrivedAt'))
+      return respond(c, tasks.roleListTasks(auth.principal, query, waiting), roleTaskListData)
     }
     // 试单筛选只给使用者本人（D13）：降级身份、普通绑定带 trial 都是用法错误。
     if (query.trial !== undefined && !isUserCaller(c)) {

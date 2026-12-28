@@ -15,7 +15,9 @@ import {
   ok,
   parseRoleActor,
   type Result,
+  redactSecrets,
   roleActor,
+  sanitizeExternal,
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
 import { generateClaimId, trialPending } from '../delivery/service.ts'
@@ -30,7 +32,7 @@ import {
   refuse,
   stamps,
 } from './context.ts'
-import { expireTurns } from './expiry.ts'
+import { expireTurns, isTurnDue } from './expiry.ts'
 import {
   type ChatFacts,
   callerNow,
@@ -48,8 +50,21 @@ import type { ChatService, TurnClaim } from './types.ts'
 /** bot 来领一轮、接手、翻前文（add-conversation D2）。 */
 export function createClaims(
   d: ChatContext,
-): Pick<ChatService, 'claimNext' | 'pack' | 'claim' | 'page'> {
+): Pick<ChatService, 'waiting' | 'claimNext' | 'pack' | 'claim' | 'page'> {
   const { ledger } = d
+
+  /**
+   * 这份凭据此刻不带编号领得到的几轮，先来的在前。清单里说有几轮和领取给哪一轮都只问它，两边不会不一样：
+   * 练习没做通的凭据一轮也没有；正在回一轮时别的要等它回完，那一轮到期了就不算在回，清扫没跑到也一样。
+   */
+  function takeable(me: RoleCaller, at: number): ChatTurnRow[] {
+    const role = me.principal.id
+    if (trialPending(ledger, me.credential.id)) return []
+    if (ledger.chats.turns({ role, state: 'claimed' }).some((t) => !isTurnDue(t, at))) return []
+    return ledger.chats
+      .turns({ role, state: 'waiting' })
+      .filter((t) => me.principal.workspaces.includes(t.workspace))
+  }
 
   /** 写下这次领取。调用前已经核过：没有别的在回，这一轮没结束。 */
   function take(t: ChatTurnRow, caller: RoleCaller, at: number): Result<TurnClaim> {
@@ -100,12 +115,18 @@ export function createClaims(
       if (!m.external) return [who, m.text]
       return [who, reads ? m.text : CHAT_EXTERNAL_HIDDEN, 'external']
     }
+    /** 别的 bot 说的：和标题一样先遮蔽，外面来的先清洗。 */
+    const others = (n: number, who: `role:${string}`): ChatMaterialLine => {
+      const [, text, ...rest] = line(n, who)
+      const shown = rest.length > 0 ? redactSecrets(sanitizeExternal(text)) : redactSecrets(text)
+      return [who, shown, ...rest] as ChatMaterialLine
+    }
     const taken = takenMsgs(t)
     return {
       material: refsOf(c, taken).map((n): ChatMaterialLine => {
         const who = parseRoleActor(textOf(c, n).from)
         if (who === null) return line(n, 'owner')
-        return who === t.row.role ? line(n, 'me') : line(n, `role:${who}` as const)
+        return who === t.row.role ? line(n, 'me') : others(n, `role:${who}`)
       }),
       before: [
         ...taken.map((n): [number, ChatLine] => [n, line(n, 'owner')]),
@@ -183,7 +204,7 @@ export function createClaims(
     // 名单只给此刻的总入口；领走以后暂停、换人了，照普通的一轮给，它还能回话（D6）。
     const isEntry = () => row.entry && isEntryNow(d, row.workspace, row.role)
     if (d.entry === null || !isEntry()) return ok(layoutChatPack(base))
-    const made = await d.entry.pack(row, base)
+    const made = await d.entry.pack(row, base, i.rule === true)
     // 等过了：再认一次角色、凭据、这一轮还归不归它这一次，和它还是不是总入口。
     const after = held(caller, i)
     if (!after.ok) return after
@@ -193,6 +214,11 @@ export function createClaims(
   }
 
   return {
+    waiting(caller, at) {
+      const me = callerNow(d, caller)
+      return me === null ? 0 : takeable(me, at).length
+    },
+
     claimNext(caller, at) {
       const me = callerNow(d, caller)
       if (me === null) return null
@@ -200,16 +226,13 @@ export function createClaims(
       const swept = expireTurns(ledger, at, { role })
       if (!swept.ok) return notWritten(swept)
       // 正在回的那一轮不给第二份会话（D2）。
-      if (ledger.chats.turns({ role, state: 'claimed' }).length > 0) return null
-      const next = ledger.chats
-        .turns({ role, state: 'waiting' })
-        .find((t) => me.principal.workspaces.includes(t.workspace))
+      const [next] = takeable(me, at)
       return next === undefined ? null : take(next, me, at)
     },
 
     pack,
 
-    async claim(caller, { turn_id, at, seen }) {
+    async claim(caller, { turn_id, at, ...asked }) {
       const row = ledger.chats.turn(turn_id)
       if (row?.role !== caller.principal.id) return gone()
       const me = callerNow(d, caller)
@@ -231,7 +254,7 @@ export function createClaims(
             : '你手上还有一轮没结束，暂时不能领，过一会儿再来',
         )
       const taken = take(fresh, me, at)
-      return taken.ok ? pack(me, { ...taken.data, seen }) : taken
+      return taken.ok ? pack(me, { ...taken.data, ...asked }) : taken
     },
 
     page(caller, turn_id, part) {

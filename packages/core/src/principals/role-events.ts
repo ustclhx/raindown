@@ -27,6 +27,7 @@ import { eventPayloads } from '../ledger/events.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { deliveryContractShape, replyId, replyKind } from '../ledger/task.ts'
 import type { ReportQuestion } from '../ledger/worker-report.ts'
+import { shownSchema } from '../schema/shown.ts'
 import { USER_ACTOR } from '../write/policy.ts'
 import { roleActor } from './types.ts'
 
@@ -66,7 +67,7 @@ const blocked = eventPayloads['task.blocked'].shape
 
 const fieldsDescription = eventPayloads['task.submitted'].shape.fields.description ?? ''
 
-/** 每类事件留给角色的载荷。 */
+/** 每类事件留给角色的载荷：只管留哪些字段，文字的长度上限由 `shownSchema` 去掉。 */
 const roleEventPayloads = {
   // 只留合同目标、上下文与约定副本：不含负责人、父任务、幂等键、指派、试单标记和授权依据。
   'task.created': z.strictObject({
@@ -200,7 +201,8 @@ const variants = ROLE_VISIBLE_EVENT_TYPES.map((type) =>
     ts: timestamp,
     type: z.literal(type),
     actor,
-    payload: roleEventPayloads[type] as z.ZodType,
+    // 历史先遮蔽再给，会比写入时长。
+    payload: shownSchema(roleEventPayloads[type]) as z.ZodType,
     external: z.literal(true).optional().meta({
       description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
     }),
