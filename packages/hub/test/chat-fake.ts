@@ -24,6 +24,7 @@ import {
   type ChatReportRequest,
   type ChatRequeue,
   type ClaimView,
+  canSeeTask,
   chatBeforeMore,
   chatReportRequest,
   chatReportTexts,
@@ -75,6 +76,7 @@ import {
   taskStageNote,
   USER_ACTOR,
   viaOf,
+  visibilityOfTask,
   type WakeResultCode,
   wakeResultPhrase,
 } from '@raindown/core'
@@ -287,7 +289,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   const gone = () => no('not_found', '没有这个对话')
   const stale = () => no('chat_changed', '这个对话刚才有了变化，请看过再点')
   const conflict = () => no('idempotency_conflict', '上一次已经送出去了，这次改过的没有送')
-  const inactive = () => no('claim_inactive', '这次领取已经不算数了，请停手')
+  const inactive = () => no('claim_inactive', '这次领取已经作废了，请停手')
   /** 记一条事件：返回序号，并当成页面要带回的那个。 */
   const event = (chat: FakeChat): number => {
     chat.seen = ++seq
@@ -937,6 +939,10 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   }
 
   const entry: EntryService = {
+    usable: (workspace) => {
+      const s = usableEntry(workspace)
+      return s && { role: s.role, deliverable: s.deliverable }
+    },
     setting: async (workspace) => settingOf(workspace),
     leftover: async (workspace) => leftovers.get(workspace) ?? null,
     async save(workspace, i) {
@@ -1173,6 +1179,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         close(chat, turn, 'failed')
         return receipt()
       case 'start': {
+        if (turn.entry && usableEntry(chat.workspace)?.role !== me)
+          return no('not_entry', '你现在不是这个项目的总入口了，这次只能回话')
         const fits = assignable(chat.workspace, me, { readonly: tainted, external: tainted })
         if (!fits.ok)
           return no(
@@ -1504,7 +1512,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (turn.state === 'ended' || offline.has(turn.role)) return inactive()
       const busy = answering(turn.role)
       if (busy && busy !== turn)
-        return no('claim_limit', `你手上还有一轮没回，先回了再领：${busy.turn_id}`)
+        return no(
+          'claim_limit',
+          roles.get(turn.role)?.workspaces.includes((chats.get(busy.chat_id) as FakeChat).workspace)
+            ? `你手上还有一轮没回，先回了再领：${busy.turn_id}`
+            : '你手上还有一轮没结束，暂时不能领，过一会儿再来',
+        )
       return packNow(caller, { ...take(chat, turn, caller), seen })
     },
     async report(caller, { turn_id, at, body }) {
@@ -1528,10 +1541,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         return n > 0 ? { more: n } : {}
       }
       const same = JSON.stringify(parsed.data)
-      if (turn.answered !== null && key !== null && turn.answered.key === key)
-        return turn.answered.body === same
-          ? ok({ ...turn.answered.data, ...more() } as ChatReportData)
-          : no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
+      if (turn.answered !== null && key !== null && turn.answered.key === key) {
+        if (turn.answered.body !== same)
+          return no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
+        const { data } = turn.answered
+        const task = 'task_id' in data ? tasks.get(data.task_id)?.view : undefined
+        if (task !== undefined && !canSeeTask(caller.principal, visibilityOfTask(task)))
+          return no('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
+        return ok({ ...data, ...more() } as ChatReportData)
+      }
       if (turn.state !== 'claimed') return inactive()
       if (chatReportTexts(parsed.data).some((t) => findHighConfidenceSecrets(t).length > 0))
         return no('secret_detected', '内容里有密钥，没有收')
@@ -1651,7 +1669,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   /** 它此刻能不能替这张任务说话。 */
   const holding = (t: FakeTask): Result<ClaimView> =>
     t.view.claim === null || offline.has(holder(t) ?? '')
-      ? no('claim_inactive', '这次领取已经不算数了，请停手')
+      ? no('claim_inactive', '这次领取已经作废了，请停手')
       : ok(t.view.claim)
   /** 等点头、答了还没来取：除了报失败都不收。 */
   const paused = (t: FakeTask): Result<never> | null => {

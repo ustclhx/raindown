@@ -35,6 +35,14 @@ export const timestamp = z.iso
   .datetime({ offset: true })
   .meta({ description: 'ISO 8601 时间，例如 2026-10-24T08:00:00.000Z' })
 
+/**
+ * 请求到达的时刻（add-conversation D2）：处理要花时间，事件自己的时间是写下的那一刻，到没到期看这一个。
+ * 写入和重放都从事件里读它；没写就按事件自己的时间。
+ */
+export const arrivedAt = timestamp
+  .optional()
+  .meta({ description: '请求到达的时刻，判到没到期用；没写就是事件自己的时间' })
+
 /** 任务状态（task-ledger spec）。定义在这里，task.ts 与 delivery.ts 都从这里引用，避免循环引用。 */
 export const TASK_STATUSES = [
   'queued',

@@ -7,6 +7,7 @@ import {
   parseInboxConfig,
   raindownPaths,
 } from '@raindown/core'
+import { remindUnclaimed } from '../src/chat/expiry.ts'
 import {
   bindInboxLevels,
   createInboxReactor,
@@ -141,6 +142,38 @@ const ROWS: Row[] = [
       return e.store
     },
   },
+  {
+    name: '对话没人来取',
+    source: 'chat',
+    level: 'interrupt',
+    make: async (levels) => {
+      const l = await tempLedger()
+      cleanups.push(l.cleanup)
+      bind(l.store, levels)
+      const said = must(
+        l.store.append(
+          {
+            type: 'chat.sent',
+            workspace: 'ws/demo',
+            payload: {
+              chat_id: 'h-0123456789abcdef',
+              turn_id: 'q-0123456789abcdef',
+              to: 'aa',
+              msgs: [1],
+              refs: [],
+              key: `k:${'a'.repeat(64)}`,
+            },
+          },
+          {
+            actor: 'user',
+            texts: [{ chat_id: 'h-0123456789abcdef', n: 1, text: '在吗', external: false }],
+          },
+        ),
+      )
+      must(remindUnclaimed(l.store, Date.parse(said.ts) + 15 * 60_000, (id) => id))
+      return l.store
+    },
+  },
 ]
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
@@ -148,9 +181,9 @@ const RETIRED: InboxSource[] = ['proposal', 'isolation']
 
 /**
  * 已经定下、还没有地方会产生条目的来源（add-task-sharing-rules 1.2）。
- * 对话（add-conversation 3.7）、工作流（add-flows 4.9）开始产生条目时，从这里移走，并在 ROWS 里加一行。
+ * 工作流（add-flows 4.9）开始产生条目时，从这里移走，并在 ROWS 里加一行。
  */
-const NOT_OPEN: InboxSource[] = ['chat', 'flow']
+const NOT_OPEN: InboxSource[] = ['flow']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store

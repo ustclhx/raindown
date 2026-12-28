@@ -75,9 +75,9 @@ export interface McpEntryDeps extends McpEntryOptions {
   home: string
   /**
    * 中枢应用自己的 `fetch`：内部请求不出进程，但完整经过认证、路由与服务。
-   * `code` 是这次请求来自的专用地址，登录签发的令牌靠它认（add-bot-connect D7）。
+   * `outer` 是外层请求：从它带上专用地址（登录签发的令牌靠它认，add-bot-connect D7）和到达的时刻。
    */
-  appFetch: (request: Request, code?: string) => Response | Promise<Response>
+  appFetch: (request: Request, outer: Context) => Response | Promise<Response>
   /** `/v1` 信封的错误响应（`app.ts` 的 `errorResponse`）。 */
   errorResponse: (c: Context, code: EntryErrorCode, message: string) => Response
 }

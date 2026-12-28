@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { principalId } from '../principals/types.ts'
 import { CHAT_MSGS_MAX, chatId, messageNo } from './basis.ts'
-import { taskId, timestamp } from './common.ts'
+import { arrivedAt, taskId, timestamp } from './common.ts'
 import { claimId, roleCredentialSnapshot } from './delivery.ts'
 import { keyDigest, reportKeySchema, wakePlanSchema } from './event-parts.ts'
 
@@ -145,6 +145,7 @@ export const CHAT_EVENT_PAYLOADS = {
     credential: roleCredentialSnapshot,
     due_at: timestamp.meta({ description: '到这个时刻还没回就作废' }),
     entry: z.boolean().meta({ description: '给它的是不是总入口的那一包' }),
+    arrived_at: arrivedAt,
   }),
   'chat.ended': z
     .strictObject({
@@ -162,6 +163,7 @@ export const CHAT_EVENT_PAYLOADS = {
         .optional()
         .meta({ description: '做了哪几件、各依据哪几句' }),
       report: reportKeySchema.optional(),
+      arrived_at: arrivedAt,
     })
     .superRefine((e, ctx) => {
       const wrong = (path: string, message: string) =>
@@ -170,6 +172,7 @@ export const CHAT_EVENT_PAYLOADS = {
       if (bot !== (e.claim_id !== undefined))
         wrong('claim_id', 'bot 结束的才带、并且必须带领取编号')
       if (!bot && e.report !== undefined) wrong('report', 'bot 结束的才有重发号')
+      if (!bot && e.arrived_at !== undefined) wrong('arrived_at', 'bot 结束的才有到达的时刻')
       if ((e.how === 'replied' || e.how === 'failed') !== (e.reply !== undefined))
         wrong('reply', `${e.how} 的话的编号不对`)
       const ops = DONE_OF[e.how]

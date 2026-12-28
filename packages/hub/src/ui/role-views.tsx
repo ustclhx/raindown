@@ -5,6 +5,7 @@ import {
   type AgentConfig,
   type AgentConnect,
   type ExperienceItem,
+  isChatTrigger,
   LOCAL_COMMAND_ARGS_MAX,
   MAX_ACTIVE_MAX,
   MAX_ACTIVE_MIN,
@@ -1659,7 +1660,25 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
             {r.trigger === 'test' ? '试一次' : '有活时自动通知'} · {WAKE_METHOD_TEXT[r.method]} ·{' '}
             {resultText(r.result)}
             {r.duration_ms === null ? '' : ` · 用时 ${durationText(r.duration_ms)}`}
-            {r.triggers.length > 0 ? (
+            {r.triggers.length === 0 ? null : r.triggers.some(isChatTrigger) ? (
+              <>
+                {' '}
+                ·{' '}
+                {r.triggers.map((t, i) => (
+                  <Fragment key={t.task_id}>
+                    {i > 0 ? '、' : ''}
+                    {isChatTrigger(t) ? (
+                      '对话里的话'
+                    ) : (
+                      <>
+                        任务 <TextLink href={taskHref(t.task_id)}>{t.task_id}</TextLink>
+                      </>
+                    )}
+                  </Fragment>
+                ))}
+                {r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 件` : ''}
+              </>
+            ) : (
               <>
                 {' '}
                 · 任务{' '}
@@ -1671,7 +1690,7 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
                 ))}
                 {r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 张` : ''}
               </>
-            ) : null}
+            )}
           </li>
         ))}
       </ul>

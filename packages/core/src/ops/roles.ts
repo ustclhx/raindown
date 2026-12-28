@@ -45,7 +45,11 @@ import {
   type WakeCleared,
   type WakeEditInput,
 } from '../principals/wake.ts'
-import { type WakeRecentRecord, wakeAddressProblem } from '../principals/wake-result.ts'
+import {
+  isChatTrigger,
+  type WakeRecentRecord,
+  wakeAddressProblem,
+} from '../principals/wake-result.ts'
 import { withWakeSecrets } from '../principals/wake-secret.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
@@ -155,6 +159,12 @@ const WAKE_TRIGGER_LABEL: Record<WakeRecentRecord['trigger'], string> = {
   test: '试一次',
 }
 
+/** 触发它的几件事：全是任务时只写一次"任务"，混着对话的逐个写明。 */
+const triggersText = (triggers: WakeRecentRecord['triggers']) =>
+  triggers.some(isChatTrigger)
+    ? triggers.map((t) => `${isChatTrigger(t) ? '对话' : '任务'} ${t.task_id}`).join('、')
+    : `任务 ${triggers.map((t) => t.task_id).join('、')}`
+
 const recentWakeLine = (r: WakeRecentRecord) =>
   [
     `  ${r.started_at}`,
@@ -163,7 +173,7 @@ const recentWakeLine = (r: WakeRecentRecord) =>
     r.result === null ? '还在进行' : `结果 ${r.result}`,
     r.duration_ms === null ? '' : `用时 ${r.duration_ms} 毫秒`,
     r.triggers.length > 0
-      ? `任务 ${r.triggers.map((t) => t.task_id).join('、')}${r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 个` : ''}`
+      ? `${triggersText(r.triggers)}${r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 个` : ''}`
       : '',
   ]
     .filter(Boolean)

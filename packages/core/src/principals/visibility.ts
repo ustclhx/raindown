@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chatPage } from '../chat/schema.ts'
 import { rolePinnedDeliverable } from '../deliverables/schema.ts'
 import {
   publicTaskKnowledge,
@@ -225,6 +226,14 @@ export function roleContractOf(
   }
 }
 
-/** 角色读任务详情的三种响应：任务说明、历史分页、合同（D8）。 */
-export const roleTaskShowData = z.union([taskBriefSchema, briefHistoryPageSchema, roleTaskContract])
+/**
+ * 角色读任务详情的响应：任务说明、历史分页、合同（D8）；编号是一轮对话（`q-…`）时，是翻看的一页
+ * （add-conversation D2）。
+ */
+export const roleTaskShowData = z.union([
+  taskBriefSchema,
+  briefHistoryPageSchema,
+  roleTaskContract,
+  chatPage,
+])
 export type RoleTaskShowData = z.infer<typeof roleTaskShowData>

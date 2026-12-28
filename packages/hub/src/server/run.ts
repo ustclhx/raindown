@@ -234,6 +234,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       options.secrets?.onChange?.(status)
       // 密钥补上后，之前因缺少密钥未启动的渠道重试启动。
       void inbox?.channels.refresh()
+      // 通知缺密钥、没发出去的话，补上以后接着发（add-conversation D14）。
+      wake?.refreshSlots()
     },
   })
   /** 密钥库里这个位置现在的值；没有就是 null。 */
@@ -697,7 +699,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             samples,
             catalogue,
             briefExtra: hooks.briefExtra,
-            now: () => clock.now(),
             ...(evidence ? { evidence } : {}),
           }),
         },

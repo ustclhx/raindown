@@ -36,7 +36,7 @@ import {
   noteId,
   noteText,
 } from './approval-notes.ts'
-import { chatMsgsShape, flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
+import { actedBasis, flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
 import { CHAT_EVENT_PAYLOADS, CHAT_EVENT_SCOPES, isChatEventType } from './chat-events.ts'
 import { actor, taskId, timestamp } from './common.ts'
 import {
@@ -338,8 +338,7 @@ export const eventPayloads = {
   'task.noted': z.strictObject({
     note_id: noteId,
     text: noteText,
-    basis: z
-      .strictObject(chatMsgsShape)
+    basis: actedBasis
       .optional()
       .meta({ description: '总入口补进来的：依据哪个对话里的哪几句；使用者在卡片上写的没有' }),
   }),
@@ -390,8 +389,7 @@ export const eventPayloads = {
   }),
   'task.cancelled': z.strictObject({
     reason: z.string().optional(),
-    basis: z
-      .strictObject(chatMsgsShape)
+    basis: actedBasis
       .optional()
       .meta({ description: '总入口停掉的：依据哪个对话里的哪几句；其他取消没有' }),
   }),

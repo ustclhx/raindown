@@ -6,7 +6,6 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
  * 每行是事件、载荷里的位置、值；写了值的只拦这个值，没写的有这一项就拦。位置里的 `*` 是数组的每一项，最多一处。
  */
 export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
-  ['inbox.item_created', 'source', 'chat'],
   ['inbox.item_created', 'source', 'flow'],
 ]
 

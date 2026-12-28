@@ -6,6 +6,9 @@
  *   （转手、本人回答、本人退回）先异步读这几个角色的文件，再按同一个纯函数算一次。
  * - 每次发之前同步算该为哪几轮叫（add-bot-connect D16）：在等它的、使用者或自动化安排给它的、还没叫过、也没
  *   提醒过使用者的，按该给它的次序取到空名额那么多；叫过的记进 `state/wake-state.json`，重启后不再叫。
+ * - 对话（add-conversation D14）：有人说了话，或回完一轮 30 秒后还有在等的，都再看一遍那个 bot；算法同上，
+ *   只是不占名额，正在回话时先不叫；开始等的时候没有通知计划的不叫。一时不能通知的（关了通知、离开项目、角色
+ *   没了、密钥没取到），能了以后再看一遍，仍按原来的时刻和编号。
  * - 没有新事也会再看一遍：名额从满变成有空 60 秒后仍有空，以及中枢启动后。
  * - 停止（D11）：先停订阅、不再放新的触发，再交给发送器丢弃待发、取消在途地址请求、整组结束在途命令；
  *   之后才由中枢关账本。
@@ -14,6 +17,7 @@
  */
 import {
   canSeeTask,
+  isChatEventType,
   type LedgerEvent,
   loadPrincipal,
   type Principal,
@@ -26,11 +30,13 @@ import {
   visibilityOfTask,
   WAKE_TRIGGER_EVENTS,
   type WakeConfig,
+  type WakeResultCode,
   type WakeRole,
   type WakeTrigger,
   wakeTargets,
   workspaceRefsSync,
 } from '@raindown/core'
+import { plannedFor } from '../chat/facts.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
 import type { WaitedMs } from '../delivery/pickup-overdue.ts'
 import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
@@ -41,6 +47,8 @@ import { createWakeState, wakeStatePath } from './state.ts'
 
 /** 名额空出后隔多久再看一遍：做完的会话通常会接着领。 */
 export const WAKE_REVIEW_DELAY_MS = 60_000
+/** 回完一轮还有在等的：给它这么久自己接着取，没取再通知一次。 */
+export const CHAT_REVIEW_DELAY_MS = 30_000
 
 export type WakeLedger = Pick<
   LedgerStore,
@@ -54,6 +62,8 @@ export type WakeLedger = Pick<
   | 'reviewOf'
   | 'pickupOverdueRounds'
   | 'eventsAfter'
+  | 'eventsBetween'
+  | 'chats'
 >
 
 export interface WakeServiceOptions
@@ -81,13 +91,21 @@ export interface WakeService {
   start(): void
   /** 中枢启动、扫过到期和没来取之后：给每个有事在等的角色看一遍。 */
   review(): void
-  /** 角色文件改了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算）。 */
+  /**
+   * 角色文件改了、密钥补上了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算），和有话在等的
+   * 是不是能通知了（add-conversation D14）。
+   */
   refreshSlots(): void
   /**
    * 这一轮等了多久（没来领、没来取用）：名额占满时停表，空出后接着走；没占满、只是在做别的不停。角色已删或
    * 读不出时不看名额。还有该先做完的通知时返回 null：正在发的、排定的补发，和还没叫过这一轮的首次空位复查。
    */
   waited: WaitedMs
+  /**
+   * 为这一次等待（编号 `seq`）发的通知怎样了，对话页用（add-conversation D15）。结果只在内存里：叫过却查不到的
+   * （中枢重启过，或记录太旧）是 `tried`；没叫过是 null，其中缺密钥、此刻发不了的是 `secret_missing`，现算。
+   */
+  notified(role: string, seq: number): WakeResultCode | 'sending' | 'tried' | null
   /** 停止（D11 的 ①–④）：停订阅，丢弃待发，取消在途地址请求，整组结束在途命令。只做一次。 */
   stop(): Promise<void>
 }
@@ -184,7 +202,99 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (item.kind !== 'trial' && free-- <= 0) return []
       return [triggerOf(task, round)]
     })
-    return [...rounds, ...offered.filter((t) => stillHeld(role, principal, t))]
+    const chats = chatRounds(role, principal).flatMap(({ ready_at, trigger }) =>
+      ready_at <= now() ? [trigger] : [],
+    )
+    return [...chats, ...rounds, ...offered.filter((t) => stillHeld(role, principal, t))]
+  }
+
+  // ---------- 对话 ----------
+
+  /**
+   * 它刚回完的那一条：给它 `CHAT_REVIEW_DELAY_MS` 自己接着取。只从账本算，重启前后判得一样。之后又取走过别的，
+   * 那一次再结束时按那一次算，所以为 null。
+   */
+  const justEnded = (role: string): LedgerEvent | null => {
+    const at = now()
+    const mine = (type: 'chat.ended' | 'chat.claimed') =>
+      ledger
+        .eventsBetween(
+          type,
+          new Date(at - CHAT_REVIEW_DELAY_MS).toISOString(),
+          new Date(at + 1).toISOString(),
+          -1,
+        )
+        .findLast((e) => e.actor === roleActor(role))
+    // 写入者是它自己的结束，才是它回完的；停了、到期、改发的都不是。
+    const end = mine('chat.ended')
+    return end !== undefined && (mine('chat.claimed')?.seq ?? 0) < end.seq ? end : null
+  }
+
+  /**
+   * 等它来取、还没叫过的几轮，和从什么时候起可以叫：它刚回完时已经在等的，都等满 30 秒一起叫；别的马上。
+   * 正在回的时候叫来也领不到，先不叫，等那一轮结束再看。没登记通知、缺密钥、进不了项目的，此刻发不了，就当没轮到。
+   */
+  const chatRounds = (role: string, principal: Principal) => {
+    if (principal.wake === undefined || !sender.canSend(principal.wake)) return []
+    if (ledger.chats.turns({ role, state: 'claimed' }).length > 0) return []
+    const end = justEnded(role)
+    const eventAt = (seq: number) => ledger.eventsAfter(seq - 1, {}, 1)[0]
+    return ledger.chats.turns({ role, state: 'waiting' }).flatMap((t) => {
+      const e = eventAt(t.wait_seq)
+      if (
+        state.called(t.wait_seq) ||
+        !principal.workspaces.includes(t.workspace) ||
+        !plannedFor(eventAt(t.since_seq), role) ||
+        (e?.type !== 'chat.sent' && e?.type !== 'chat.ended')
+      )
+        return []
+      const ready_at =
+        end !== null && t.wait_seq <= end.seq ? Date.parse(end.ts) + CHAT_REVIEW_DELAY_MS : now()
+      const trigger = { kind: 'chat' as const, event: e.type, seq: e.seq, task_id: t.turn_id }
+      return [{ ready_at, trigger }]
+    })
+  }
+
+  /** 还在等的那一次等待（`wait_seq`）；已经取走、结束或换了一次的为 undefined。 */
+  const waitingTurn = (role: string, seq: number) =>
+    ledger.chats.turns({ role, state: 'waiting' }).find((t) => t.wait_seq === seq)
+
+  const notified: WakeService['notified'] = (role, seq) => {
+    if (state.called(seq)) return sender.resultOf(role, seq) ?? 'tried'
+    const turn = waitingTurn(role, seq)
+    const principal = turn === undefined ? null : roleNow(role)
+    if (
+      turn !== undefined &&
+      principal?.wake !== undefined &&
+      principal.workspaces.includes(turn.workspace) &&
+      !sender.canSend(principal.wake)
+    )
+      return 'secret_missing'
+    return sender.resultOf(role, seq)
+  }
+
+  /** 等着到时间再叫的定时，每个角色一个。 */
+  const chatTimers = new Map<string, () => void>()
+  /** 每个有话在等的 bot 看一遍：能叫的马上叫，没到时间的排到那时再看。 */
+  const reviewChats = () => {
+    if (stopped) return
+    for (const role of new Set(ledger.chats.turns({ state: 'waiting' }).map((t) => t.role))) {
+      const principal = roleNow(role)
+      if (!principal?.wake) continue
+      const at = chatRounds(role, principal).map((r) => r.ready_at)
+      if (at.some((ms) => ms <= now())) sender.review(role)
+      const next = Math.min(...at.filter((ms) => ms > now()))
+      chatTimers.get(role)?.()
+      chatTimers.delete(role)
+      if (Number.isFinite(next))
+        chatTimers.set(
+          role,
+          setTimer(() => {
+            chatTimers.delete(role)
+            reviewChats()
+          }, next - now()),
+        )
+    }
   }
 
   // ---------- 名额 ----------
@@ -268,6 +378,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     due,
     mark: (triggers) => state.mark(triggers.map((t) => t.seq)),
     unmark: (triggers) => state.unmark(triggers.map((t) => t.seq)),
+    waiting: (role, t) => waitingTurn(role, t.seq) !== undefined,
     setTimeout: setTimer,
     secret: (path) => o.secret(path),
     ...(o.home === undefined ? {} : { home: o.home }),
@@ -280,6 +391,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   })
 
   const onEvent = (event: LedgerEvent) => {
+    if (isChatEventType(event.type)) return reviewChats()
     if (stopped || event.task_id === undefined) return
     for (const claimant of new Set(ledger.taskClaims(event.task_id).map((c) => c.claimant))) {
       const role = parseRoleActor(claimant)
@@ -328,8 +440,13 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
         if (role !== null) roles.add(role)
       }
       for (const role of roles) sender.review(role)
+      reviewChats()
     },
-    refreshSlots,
+    refreshSlots() {
+      refreshSlots()
+      reviewChats()
+    },
+    notified,
     waited(role, round, at) {
       if (sender.settling(role, round.seq) || awaitsReview(role, round)) return null
       const total = at - Date.parse(round.ts)
@@ -345,6 +462,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
         unsubscribe?.()
         unsubscribe = null
         for (const role of [...reviews.keys()]) cancelReview(role)
+        for (const cancel of chatTimers.values()) cancel()
+        chatTimers.clear()
         await sender.stop()
       })()
       return stopping

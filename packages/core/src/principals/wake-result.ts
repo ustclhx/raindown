@@ -44,6 +44,9 @@ export const WAKE_TRIGGER_EVENTS = [
   'task.handed_off',
   'task.unblocked',
   'task.returned',
+  // 对话（add-conversation D14）：说了一句，或回完一轮还有在等的。
+  'chat.sent',
+  'chat.ended',
 ] as const
 export type WakeTriggerEvent = (typeof WAKE_TRIGGER_EVENTS)[number]
 
@@ -66,7 +69,9 @@ export const wakeRecentRecord = z
     triggers: z
       .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
       .max(WAKE_RECENT_TRIGGERS_MAX)
-      .meta({ description: `触发它的事件类型与任务编号，最多 ${WAKE_RECENT_TRIGGERS_MAX} 个` }),
+      .meta({
+        description: `触发它的事件类型与任务编号（对话是那一轮的编号），最多 ${WAKE_RECENT_TRIGGERS_MAX} 个`,
+      }),
     more_triggers: z
       .number()
       .int()
@@ -74,6 +79,9 @@ export const wakeRecentRecord = z
       .meta({ description: `超出 ${WAKE_RECENT_TRIGGERS_MAX} 个的触发数量` }),
   })
   .meta({ title: '最近的通知记录' })
+/** 触发它的是一轮对话，不是任务。 */
+export const isChatTrigger = (t: { event: WakeTriggerEvent }): boolean =>
+  t.event === 'chat.sent' || t.event === 'chat.ended'
 export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
 /** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能用（不是合格网址或不能放进请求头）。 */

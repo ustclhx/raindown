@@ -978,6 +978,52 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     })
 })
 
+describe('最近的通知里写触发它的是什么', () => {
+  const rec = (triggers: WakeRecentRecord['triggers'], more_triggers = 0): WakeRecentRecord => ({
+    started_at: new Date(NOW - 60_000).toISOString(),
+    duration_ms: 5,
+    method: 'url',
+    result: 'ok',
+    trigger: 'auto',
+    triggers,
+    more_triggers,
+  })
+  const A = 't-20261221-000000-aaaaaa'
+  const B = 't-20261221-000000-bbbbbb'
+  const line = async (r: WakeRecentRecord) => {
+    const { get } = await setup({ recent: [r] })
+    return /<li data-wake-record=""[^>]*>(.*?)<\/li>/s.exec((await get('/ui/roles/ee')).html)?.[1]
+  }
+  const link = (id: string) => `<a [^>]*href="/ui/tasks/${id}"[^>]*>${id}</a>`
+
+  test('全是任务的，和没有对话以前逐字节一样', async () => {
+    const got = await line(
+      rec(
+        [
+          { event: 'task.created', task_id: A },
+          { event: 'task.created', task_id: B },
+        ],
+        3,
+      ),
+    )
+    expect(got).toMatch(new RegExp(` · 任务 ${link(A)}、${link(B)} 等另外 3 张$`))
+  })
+
+  test('混着对话的，分开写是任务还是对话，不带对话的编号', async () => {
+    const got = await line(
+      rec(
+        [
+          { event: 'chat.sent', task_id: 'q-0123456789abcdef' },
+          { event: 'task.created', task_id: A },
+        ],
+        2,
+      ),
+    )
+    expect(got).toMatch(new RegExp(` · 对话里的话、任务 ${link(A)} 等另外 2 件$`))
+    expect(got).not.toContain('q-0123456789abcdef')
+  })
+})
+
 test('页面上没有会话的内容', async () => {
   const { e, get } = await setup()
   const session = e.session.split('=')[1] ?? ''

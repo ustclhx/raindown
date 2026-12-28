@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import {
+  CHAT_BEFORE_CHARS_MAX,
   flowReportToolInput,
   flowShowToolFields,
   OPEN_ROLE_TOOLS,
@@ -21,15 +22,19 @@ import {
   startSizeHub,
   writeSampleKnowledge,
 } from './agent-text-fixtures.ts'
+import { CHAT_FAKE } from './chat-fake.ts'
+import { createChatReal, credsOf } from './chat-real.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
-import type { EntryHub } from './mcp-entry-fixtures.ts'
-import { cleanRoots } from './roles-fixtures.ts'
+import { must } from './ledger-helpers.ts'
+import { callMsg, type EntryHub } from './mcp-entry-fixtures.ts'
+import { cleanRoots, roleSecret } from './roles-fixtures.ts'
 
 /**
  * bot 要读的字数上限（role-session "bot 要读的东西有上限"）。bot 按字数花钱，工具清单每个会话都读一遍。
  * `TOOL_SIZES`、`STEP_SIZES` 是压短之后的实测值，合计超过它们加 5% 的余量就失败，并指出是哪一项涨了多少。
  */
 const MARGIN = 1.05
+const CHAT_WS = CHAT_FAKE.workspaces.plain
 
 /** 每个工具在清单里占的字符数。 */
 const TOOL_SIZES: Record<string, number> = {
@@ -63,6 +68,11 @@ const CLAIM_WITH_KNOWLEDGE = 2327
  * 知识库里有三十条笔记时走完一张。先删话，不提这几个数。
  */
 const HARD_MAX = { list: 3300, task: 2150, taskWithKnowledge: 3100 }
+
+/** 问答各 20 字的一轮对话（add-conversation D16），每一步请求加返回的字符数；`前文` 是放满时领取多出来的。 */
+const CHAT_SIZES: Record<string, number> = { 领: 287, 回: 317, 前文: 1606 }
+/** 一轮对话不能超过的总数：没有前文、前文放满。先删话，不提这两个数。 */
+const CHAT_MAX = { plain: 650, full: 2300 }
 
 const HOW =
   '先删说明里从名字和结构就看得出的话；参数说明写在操作定义的 roleParams，工具说明写在 ROLE_SESSION_SUMMARIES 或 CAPABILITY_TOOLS，长内容改成要用时再带参数取。' +
@@ -226,6 +236,72 @@ test('知识库里有东西：只有领取多一节目录，不超过上限，�
     await full.hub.stop()
     cleanRoots(more)
   }
+}, 60_000)
+
+/** 走一轮问答。对话还没接到真实中枢上，返回取自真实路由，外壳照真实入口量出来的加。 */
+async function measureChat(rounds: number, shell: (data: unknown) => number) {
+  const s = await createChatReal()
+  try {
+    const twenty = '上周卖得最好的三样东西各卖了多少件呢？'.padEnd(20, '。')
+    const ask = async (text: string, key: string, chat_id?: string) =>
+      must(
+        await s.chat.send({
+          workspace: CHAT_WS,
+          to: 'aa',
+          text,
+          key,
+          ...(chat_id === undefined ? {} : { chat_id }),
+        }),
+      )
+    const walk = async (reply: string) => {
+      const post = (path: string, body: unknown) =>
+        s.env.roleCall(credsOf('aa')[0], 'POST', path, body)
+      const pack = await post('/v1/tasks/claim-next', {})
+      const { id, claim_id } = pack.body.data
+      const said = { claim_id, status: 'reply', summary: reply, idempotency_key: 'reply-1' }
+      const done = await post(`/v1/tasks/${id}/report`, said)
+      if (done.status !== 200) throw new Error(done.text)
+      const size = (name: string, args: Record<string, unknown>, body: unknown) =>
+        JSON.stringify(callMsg(name, args).params).length + shell(body)
+      return {
+        领: size('task_claim', {}, pack.body),
+        回: size('raindown_report', { id, ...said }, done.body),
+        before: pack.body.data.before as unknown[] | undefined,
+      }
+    }
+    let chat_id: string | undefined
+    for (let i = 0; i < rounds; i++) {
+      chat_id = (await ask('问'.repeat(CHAT_BEFORE_CHARS_MAX / 6), `k${i}`, chat_id)).chat_id
+      await walk('答'.repeat(CHAT_BEFORE_CHARS_MAX / 6))
+    }
+    await ask(twenty, 'last', chat_id)
+    return await walk(twenty)
+  } finally {
+    await s.close()
+  }
+}
+
+test('一轮问答不超过上限；前文放满也不超过', async () => {
+  // 真实入口的一次调用：外壳就是整个返回去掉里面那段文字。
+  const real = await h.rpc(callMsg('task_claim'), { token: roleSecret(SIZE_ROLES['bot-min'].cred) })
+  const text = real.json().result.content[0].text as string
+  expect(text).toBe(JSON.stringify(JSON.parse(text)))
+  expect(Object.keys(JSON.parse(text))).toEqual(['ok', 'data'])
+  const outside = real.text.length - JSON.stringify(text).length
+  const shell = (body: unknown) => outside + JSON.stringify(JSON.stringify(body)).length
+
+  const plain = await measureChat(0, shell)
+  const full = await measureChat(3, shell)
+  expect(plain.before ?? []).toEqual([])
+  expect(full.before).toHaveLength(6)
+  const problem = overBudget(
+    '一轮问答',
+    { 领: plain.领, 回: plain.回, 前文: full.领 - plain.领 },
+    CHAT_SIZES,
+  )
+  if (problem !== null) throw new Error(problem)
+  expect(plain.领 + plain.回).toBeLessThanOrEqual(CHAT_MAX.plain)
+  expect(full.领 + full.回).toBeLessThanOrEqual(CHAT_MAX.full)
 }, 60_000)
 
 test('平台签收的题面不超过上限；没启用的回执、任务说明一个字不多', async () => {

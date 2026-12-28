@@ -173,7 +173,7 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       // 第 6 步：交给与本机会话同一个角色服务。通道只属于这一次外层请求。
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? ''
       const internalFetch = deps.internalFetch
-      const appFetch = async (r: Request) => deps.appFetch(r, c.get('connectCode'))
+      const appFetch = async (r: Request) => deps.appFetch(r, c)
       const session = {
         role: current.data.principal.id,
         can: current.data.principal.can,

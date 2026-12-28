@@ -49,6 +49,11 @@ declare module 'hono' {
     roleRecheck: () => Promise<Result<RoleAuth>>
     /** 请求来自哪个专用地址（add-bot-connect D1）；由地址检查那一层写，只在专用地址上有。 */
     connectCode: string
+    /**
+     * 请求到达中枢的时刻（毫秒，add-conversation D2）：由 `hubAuth` 进门第一步取，在认证之前。按到达判到期的入口只读它，
+     * 不自己看钟，认证和读请求体花多久都不改判。
+     */
+    arrivedAt: number
   }
 }
 
@@ -65,9 +70,21 @@ const MIDDLEWARE = new WeakSet<object>()
  * 键是这个模块里的符号，外面的请求造不出来；登录签发的令牌因此只能经专用地址用，直接拿去请求 `/v1` 是 401。
  */
 const CONNECT_CODE = Symbol('connect-code')
-export const connectEnv = (code: string): object => ({ [CONNECT_CODE]: code })
+/** 同上，带的是外层请求到达的时刻：重走一遍不另算到达。 */
+const ARRIVED_AT = Symbol('arrived-at')
+interface InnerEnv {
+  [CONNECT_CODE]?: string | undefined
+  [ARRIVED_AT]?: number
+}
+/** 从外层请求取要带进去的。 */
+export const innerEnv = (outer: Context): object =>
+  ({
+    [CONNECT_CODE]: outer.get('connectCode'),
+    [ARRIVED_AT]: outer.get('arrivedAt'),
+  }) satisfies InnerEnv
+const innerOf = (c: Context): InnerEnv => (c.env as InnerEnv | undefined) ?? {}
 const connectCodeOf = (c: Context): string | undefined =>
-  c.get('connectCode') ?? (c.env as { [CONNECT_CODE]?: string } | undefined)?.[CONNECT_CODE]
+  c.get('connectCode') ?? innerOf(c)[CONNECT_CODE]
 
 /** 登记一个中间件并原样返回：`app.use(path, asMiddleware(handler))`。 */
 export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
@@ -186,6 +203,8 @@ const ENDPOINT_PATHS: Readonly<Record<string, string>> = Object.fromEntries(
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
 export interface HubAuthOptions {
+  /** 中枢的时钟，记请求到达的时刻用；默认系统时钟。 */
+  now?: () => number
   /** user token（`state/hub.token`）。 */
   token?: string
   tokens?: BoundTokenLookup
@@ -234,9 +253,11 @@ export interface HubAuthOptions {
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, principals, roleEvidence } = options
+  const { token, tokens, principals, roleEvidence, now = Date.now } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
+    // 先记到达的时刻，再认证：下面读角色文件花多久都不算进去。
+    c.set('arrivedAt', innerOf(c)[ARRIVED_AT] ?? now())
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
       c.set('actor', 'unknown')
       c.set('auth', { kind: 'none' })

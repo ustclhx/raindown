@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { principalId } from '../principals/types.ts'
-import { taskId } from './common.ts'
+import { arrivedAt, taskId } from './common.ts'
 import { submissionId } from './delivery.ts'
 
 /**
@@ -71,6 +71,9 @@ export const chatMsgsShape = {
     .refine((msgs) => new Set(msgs).size === msgs.length, '同一句只能写一次')
     .meta({ description: '依据的是哪几句' }),
 }
+
+/** 总入口补进、停掉时写的依据：另带那次上报到达的时刻，和这一轮的结束写同一个。 */
+export const actedBasis = z.strictObject({ ...chatMsgsShape, arrived_at: arrivedAt })
 
 export const flowInput = z.strictObject({
   step: flowKey,
