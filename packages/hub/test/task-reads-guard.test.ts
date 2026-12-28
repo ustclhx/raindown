@@ -475,7 +475,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/wake/flow-turns.ts': [
     '只算轮到谁，不交给角色',
-    { getTask: 1, pickupOverdueRounds: 1, taskRound: 2 },
+    { getTask: 1, listTasks: 1, pickupOverdueRounds: 2, taskRound: 3 },
   ],
   'hub/src/wake/service.ts': [
     '发通知前用 canSeeTask 判收通知的角色',

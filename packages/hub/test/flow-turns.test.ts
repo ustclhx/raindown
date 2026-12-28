@@ -328,6 +328,126 @@ test('对话先给，不占轮到他的那一份：名额只有一个也照样�
   expect(h.store.getTask(plain)?.status).toBe('queued')
 })
 
+/** 只有第一步轮得到的几步。 */
+const pair = (id: string): FlowDefinition => ({
+  ...sideBySide({ hours: 168, parallel: 2 }, { one: 'aa', two: 'cc' }),
+  ...{ id, name: id },
+})
+
+test('设置坏着时他占满过：旧的那份收回，好了以后 A、C 照先后各叫一次，都是新编号', async () => {
+  const { h, quiet, pass, step, idsOf, next, spoil } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const a = await h.start(APP, limited(3))
+  await quiet()
+  const old = idsOf('aa')
+  expect(old).toHaveLength(1)
+  const b = await h.start(APP, pair('fb'))
+  const c = await h.start(APP, pair('fc'))
+  const mend = spoil('bb')
+  await h.claim(b, 'one')
+  await step()
+  await h.submit(b, 'one')
+  await pass(61_000)
+  await step()
+  // A 停着，正常的 C 先叫。
+  expect(idsOf('aa')).toHaveLength(2)
+  mend()
+  await pass(310_000)
+  await step()
+  expect(new Set(idsOf('aa')).size).toBe(idsOf('aa').length)
+  expect(idsOf('aa')).toHaveLength(3)
+  expect(await next('aa')).toBe(h.taskOf(a, 'draft', 1))
+  await h.submit(a, 'draft', 1)
+  await pass(61_000)
+  await step()
+  expect(idsOf('aa')).toHaveLength(4)
+  expect(await next('aa')).toBe(h.taskOf(c, 'one'))
+})
+
+test('首发没送到，设置坏着时占满过：旧编号不再补，名额空出 60 秒后是新的一次', async () => {
+  const { h, down, quiet, pass, step, idsOf, spoil } = await hub()
+  h.edit('aa', { max_active: 1 })
+  down.add('aa')
+  await h.start(APP, limited(3))
+  await quiet()
+  const mend = spoil('bb')
+  const b = await h.start(APP, pair('fb'))
+  await quiet()
+  // A 停着，B 的那份先叫了一次，也没送到。
+  const before = idsOf('aa')
+  expect(before).toHaveLength(2)
+  await h.claim(b, 'one')
+  await h.submit(b, 'one')
+  await pass(10_000)
+  mend()
+  down.clear()
+  await step()
+  await pass(20_000)
+  await step()
+  expect(idsOf('aa')).toEqual(before)
+  await pass(61_000)
+  await step()
+  expect(idsOf('aa')).toHaveLength(3)
+  expect(before).not.toContain(idsOf('aa')[2])
+})
+
+test('设置坏着时到时限停下、又延长：好了以后是新的一次；只是坏过、没停也没占满的不变', async () => {
+  const { h, quiet, pass, step, idsOf, spoil } = await hub()
+  const run = await h.start(APP, limited(1))
+  await quiet()
+  const old = idsOf('aa')
+  const twice = async (between: () => Promise<unknown>) => {
+    const mend = spoil('bb')
+    await between()
+    await step()
+    mend()
+    await step()
+    await pass(61_000)
+    await step()
+  }
+  await twice(step)
+  expect(idsOf('aa')).toEqual(old)
+  await twice(async () => {
+    h.clock.time += 168 * HOUR
+    await step()
+    expect(h.view(run).pauses.map((p) => p.pause.reason)).toEqual(['deadline'])
+    await h.decide(run, { op: 'more_time', hours: 2 })
+  })
+  expect(idsOf('aa')).toHaveLength(2)
+  expect(idsOf('aa')[1]).not.toBe(old[0])
+})
+
+for (const [how, more, give] of [
+  ['换给别人', true, 'swap'],
+  ['换给别人，没有别的运行', false, 'swap'],
+  ['整次停掉，再没有在跑的', false, 'stop'],
+] as const)
+  test(`工作流让开以后，被它挤到后面的普通任务有人叫：${how}`, async () => {
+    const { h, quiet, pass, step, idsOf, task, next } = await hub()
+    h.edit('aa', { max_active: 1 })
+    h.edit('dd', { model: 'model-e' })
+    const a = await h.start(APP, limited(3))
+    await quiet()
+    const plain = await task('aa')
+    await quiet()
+    expect(idsOf('aa')).toHaveLength(1)
+    const c = more ? await h.start(APP, named('fc')) : null
+    if (give === 'swap') await h.decide(a, { op: 'swap', step: 'draft', seat: 1, to: 'dd' })
+    else await h.decide(a, { op: 'stop' })
+    for (let i = 0; i < 12; i++) {
+      await pass(30_000)
+      await step()
+    }
+    expect(idsOf('aa')).toHaveLength(2)
+    expect(await next('aa')).toBe(plain)
+    if (c === null) return
+    await h.good(h.report('aa', plain, { status: 'failed', summary: '不成', reason: '额度用完' }))
+    await pass(61_000)
+    await step()
+    expect(idsOf('aa')).toHaveLength(3)
+    expect(await next('aa')).toBe(h.taskOf(c, 'draft', 1))
+  }, 30_000)
+
 test('自己来领的人，换给他、回答他以后都最多等一天；普通任务照旧', async () => {
   const { h, task } = await hub()
   h.edit('dd', { model: 'model-e', wake: undefined, claim_minutes: 10_080 })

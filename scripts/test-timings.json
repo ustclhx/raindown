@@ -498,6 +498,7 @@
     "packages/hub/test/wake-command.test.ts": 1349,
     "packages/hub/test/wake-delivery.test.ts": 10506,
     "packages/hub/test/wake-http-runtimes.test.ts": 2861,
+    "packages/hub/test/wake-no-flows.test.ts": 19000,
     "packages/hub/test/wake-not-enabled.test.ts": 4792,
     "packages/hub/test/wake-plan-legacy.test.ts": 247,
     "packages/hub/test/wake-plan-requests.test.ts": 1833,

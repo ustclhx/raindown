@@ -1,4 +1,4 @@
-import type { TaskView } from '@raindown/core'
+import { parseRoleActor, type TaskView, taskAssignee } from '@raindown/core'
 import type { DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime, FlowWaiting } from '../flows/service.ts'
@@ -13,7 +13,9 @@ import type { FlowTurn, WakeState } from './state.ts'
  *   他占满了，没领走的就收回；空出来 60 秒后再轮。
  * - 运行里同时在做的空几个位置，就轮到几份，按步骤的先后、同一步里按位置。叫了 5 分钟还没来领，再轮到下一个；
  *   先来的先领，不替谁留着。手上接着做的不占位置。
- * - 有人的设置读不出来的那次运行停着：轮到的留着，不叫也不催，读得出再接着。
+ * - 有人的设置读不出来的那次运行：轮到的留着，不叫也不催，读得出再接着。他占满了、这次运行停下了，和读不读得出
+ *   无关，照常收回。
+ * - 普通的任务排在轮到他的几份后面时先不叫；让开的原因很多，所以每看一遍都看它们此刻该不该叫，不靠某一条事件。
  *
  * 不另起定时器：到了 5 分钟由每 30 秒那一次清扫看出来。
  */
@@ -24,7 +26,7 @@ export type FlowTurnSource = Pick<FlowRuntime, 'running' | 'waiting'>
 export interface FlowTurns {
   /** 账本又写了：在跑的都看一遍。 */
   onEvent(): void
-  /** 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫。 */
+  /** 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫，普通的也是。 */
   review(): void
   /** 等人来的这一份此刻轮没轮到，没轮到、停着是 undefined；刚看过一遍才准。 */
   current(task: TaskView | null, seq: number): FlowTurn | undefined
@@ -36,18 +38,21 @@ interface Seat {
   task_id: string
   seq: number
   who: string
+  held: boolean
   may: FlowWaiting['seats'][number]['may']
 }
 type Run = Omit<FlowWaiting, 'seats'> & { run_id: string; seats: Seat[] }
 
 export function createFlowTurns(o: {
-  ledger: Pick<LedgerStore, 'getTask' | 'taskRound' | 'seq' | 'pickupOverdueRounds'>
+  ledger: Pick<LedgerStore, 'getTask' | 'listTasks' | 'taskRound' | 'seq' | 'pickupOverdueRounds'>
   flows: FlowTurnSource
-  state: Pick<WakeState, 'turn' | 'giveTurn' | 'takeTurn'>
+  state: Pick<WakeState, 'called' | 'turn' | 'giveTurn' | 'takeTurn'>
   now: () => number
   queue: Pick<DeliveryQueue, 'slots' | 'waiting'>
   /** 名额刚空出来，还没到 60 秒。 */
   resting(role: string): boolean
+  /** 为这一轮的通知还没有定论：正在发，或排着补发。 */
+  settling(role: string, seq: number): boolean
   /** 登记了通知，此刻发得了。 */
   canCall(role: string): boolean
   /** 去叫。 */
@@ -68,7 +73,13 @@ export function createFlowTurns(o: {
       }
     })
 
-  /** 他此刻一件一件领，会拿到的那几件里工作流的。 */
+  /** 占满了；角色文件读不出时说不准，不算。 */
+  const isFull = (role: string): boolean => {
+    const { used, max } = o.queue.slots(role)
+    return max !== null && used >= max
+  }
+
+  /** 他此刻一件一件领，会拿到的那几件：工作流的，和有计划的普通任务。 */
   const nextUp = (runs: readonly Run[], role: string): ReadonlySet<number> => {
     const up = new Set<number>()
     const { used, max } = o.queue.slots(role)
@@ -90,8 +101,8 @@ export function createFlowTurns(o: {
         const free = room.get(run_id) ?? 0
         if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
         room.set(run_id, free - 1)
-        up.add(round.seq)
       } else if (!item.planned) continue
+      up.add(round.seq)
       left--
     }
     return up
@@ -116,6 +127,27 @@ export function createFlowTurns(o: {
         }),
     )
   }
+  /** 还没叫过、也没提醒过使用者的普通任务，各在等谁。 */
+  const uncalled = (): { seq: number; who: string }[] =>
+    (['queued', 'running'] as const).flatMap((status) =>
+      ledger.listTasks({ status, limit: -1 }).flatMap((task) => {
+        const seq = ledger.taskRound(task.id)?.seq
+        const who = task.claim ? parseRoleActor(task.claim.claimant) : taskAssignee(task)
+        return seq === undefined ||
+          who === null ||
+          flowBasisOf(task) !== null ||
+          state.called(seq) ||
+          ledger.pickupOverdueRounds(task.id).length > 0
+          ? []
+          : [{ seq, who }]
+      }),
+    )
+  /**
+   * 有工作流在跑时没叫过的普通任务，运行都结束以后接着看到叫过为止。没有工作流时派的不看：它们照原来的，跟着事件、
+   * 名额空出和启动叫。
+   */
+  let owed = new Set<number>()
+
   /** 账本写到第几条时看过：一批事件逐条通知，只看一遍。 */
   let seen = -1
 
@@ -128,7 +160,13 @@ export function createFlowTurns(o: {
     const take: number[] = []
     const give: number[] = []
     for (const run of runs) {
-      if (run.unreadable) continue
+      if (run.unreadable) {
+        // 谁行不行说不准，都留着；只收和读不读得出无关的。
+        for (const { seq, who, held } of run.seats)
+          if (state.turn(seq) !== undefined && (isFull(who) || (run.stopped && !held)))
+            take.push(seq)
+        continue
+      }
       let open = run.free
       const rest: Seat[] = []
       for (const seat of run.seats) {
@@ -148,6 +186,15 @@ export function createFlowTurns(o: {
     if (give.length > 0) state.giveTurn(give, at)
     for (const who of people)
       if (ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)
+
+    if (runs.length === 0 && owed.size === 0) return
+    const plain = uncalled().filter(({ seq }) => runs.length > 0 || owed.has(seq))
+    owed = new Set(plain.map((x) => x.seq))
+    for (const who of new Set(plain.map((x) => x.who))) {
+      if (o.resting(who) || !o.canCall(who)) continue
+      const up = ups.get(who) ?? nextUp(runs, who)
+      if (plain.some((x) => x.who === who && up.has(x.seq) && !o.settling(who, x.seq))) o.call(who)
+    }
   }
 
   return {
