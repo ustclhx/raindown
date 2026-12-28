@@ -1040,6 +1040,8 @@ describe('正文', () => {
       const path = join(dir, `mixed-${seed}.db`)
       const db = await openDatabase(path)
       db.exec('PRAGMA journal_mode = WAL')
+      // 两万多次提交，每次都等落盘在云端要半分钟；这里看的是文件里写了什么，和落没落盘无关。
+      db.exec('PRAGMA synchronous = OFF')
       db.exec('PRAGMA secure_delete = ON')
       db.exec(CHAT_DDL.slice(CHAT_DDL.indexOf('CREATE TABLE IF NOT EXISTS chat_texts')))
       db.exec('CREATE TABLE other (n INTEGER PRIMARY KEY, words TEXT)')
