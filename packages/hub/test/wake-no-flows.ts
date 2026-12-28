@@ -1,11 +1,12 @@
 import type { createWakeService } from '../src/wake/service.ts'
 import { answerDrafts, askDraft, awaitOf, submitDrafts, write } from './connect-ledger-fixtures.ts'
 import { createdDraft, minutes, releaseDraft, roleClaimDraft, T0 } from './wake-ledger-fixtures.ts'
-import { type Reply, type RoundRole, roundRig } from './wake-round-fixtures.ts'
+import { type Reply, roundRig } from './wake-round-fixtures.ts'
 
 /**
  * 没有工作流在跑时，普通任务该怎么叫还怎么叫（add-flows D3）：同一个种子就是同一串操作，换一份通知服务再走一遍，
- * 拿两边留下的记录比。记录里是接收端什么时候在哪个地址收到了第几个编号、为哪几件，和写了几条提醒。
+ * 拿两边留下的记录比。通知一直登记着，各同时只做一件，
+ * 名额总是从满变空：会多叫的那两种（一时发不了、没占满时又多出名额）另有用例。记录里是接收端什么时候在哪个地址收到了第几个编号、为哪几件，和写了几条提醒。
  */
 
 export type Service = typeof createWakeService
@@ -31,16 +32,14 @@ export async function trace(
   const rnd = mulberry32(seed)
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)] as T
   const cleanups: (() => unknown)[] = []
-  const now: Record<string, { max: number; wake: boolean }> = Object.fromEntries(
-    ROLES.map((id) => [id, { max: pick([1, 1, 2, 3]), wake: true }]),
+  const r = await roundRig(
+    roots,
+    cleanups,
+    Object.fromEntries(ROLES.map((id) => [id, { max_active: 1 }])),
+    {
+      service,
+    },
   )
-  const role = (id: string): RoundRole => ({
-    max_active: now[id]?.max ?? 1,
-    ...(now[id]?.wake ? {} : { wake: false }),
-  })
-  const r = await roundRig(roots, cleanups, Object.fromEntries(ROLES.map((id) => [id, role(id)])), {
-    service,
-  })
   const log: string[] = []
   const ids: string[] = []
   let seen = 0
@@ -132,31 +131,6 @@ export async function trace(
         // 回答了的等它来取，不再领走。
         const t = draw(asked)
         if (t !== undefined) put(answerDrafts(t.id, { await_pickup: awaitOf(t.role) }, ++n), t.role)
-      },
-    ],
-    [
-      3,
-      () => {
-        const id = pick(ROLES)
-        Object.assign(
-          now[id] as object,
-          rnd() < 0.5 ? { max: pick([1, 2, 3]) } : { wake: rnd() < 0.7 },
-        )
-        r.setRole(id, role(id))
-        if (rnd() < 0.5) r.svc.refreshSlots()
-      },
-    ],
-    [
-      3,
-      async () => {
-        // 撤下通知时派的，登记回来以后不会自己补叫，要等别的事一起。
-        const [id, who] = [`t-${++n}`, pick(ROLES)]
-        r.setRole(who, { ...role(who), wake: false })
-        waiting.push({ id, role: who })
-        put(createdDraft(id, { assignee: who, plan: planFor(who) }), who)
-        await look()
-        r.setRole(who, role(who))
-        await pass(pick([1, 7, 13]) * TICK)
       },
     ],
     [3, () => r.reply(pick<Reply>([200, 200, 503, 'drop']))],

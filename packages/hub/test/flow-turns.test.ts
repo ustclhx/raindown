@@ -5,7 +5,14 @@ import { type FlowDefinition, raindownPaths } from '@raindown/core'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import type { FlowTurn } from '../src/wake/state.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
-import { type FlowHub, flowBench, HOUR, sideBySide, threeDrafts } from './flow-hub-fixtures.ts'
+import {
+  type FlowHub,
+  flowBench,
+  HOUR,
+  type Person,
+  sideBySide,
+  threeDrafts,
+} from './flow-hub-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
@@ -495,3 +502,32 @@ test('状态文件里一次轮到是一份记录；没有工作流时一个字�
   expect(Object.keys(turn)).toEqual(['at', 'from', 'id', 'sent', 'called'])
   expect([turn.sent, turn.called]).toEqual([1, true])
 })
+
+for (const how of ['撤下通知', '缺密钥'] as const)
+  test(`最后一次运行停掉时正好${how}，又重启：能发了照样为后面的普通任务叫一次`, async () => {
+    const t = await hub()
+    const { quiet, step, idsOf, task, next, listen, restart } = t
+    t.h.edit('aa', { max_active: 1 })
+    const a = await t.h.start(APP, limited(3))
+    await quiet()
+    const plain = await task('aa')
+    await quiet()
+    const wake = t.h.people.aa?.wake as object
+    t.h.edit('aa', {
+      wake: how === '缺密钥' ? { ...wake, url: 'secret://bots/none' } : undefined,
+    } as Partial<Person>)
+    await t.h.decide(a, { op: 'stop' })
+    await step()
+    await restart()
+    await step()
+    t.h.wake?.review()
+    await quiet()
+    expect(idsOf('aa')).toHaveLength(1)
+    listen('aa')
+    for (let i = 0; i < 12; i++) {
+      await t.h.clock.advance(30_000)
+      await step()
+    }
+    expect(idsOf('aa')).toHaveLength(2)
+    expect(await next('aa')).toBe(plain)
+  }, 30_000)
