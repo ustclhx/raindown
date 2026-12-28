@@ -41,7 +41,7 @@ const BREAKS: Break[] = [
   {
     rule: '停下了却没有能点的',
     what: '到了时限，不给"再等等"',
-    near: 9,
+    near: 2,
     edits: [
       [
         'flows/view.ts',
@@ -53,7 +53,7 @@ const BREAKS: Break[] = [
   {
     rule: '没停也没结束，又没有谁能动',
     what: '停下了，页面上不写',
-    near: 2,
+    near: 9,
     edits: [['flows/view.ts', 'pauses: state.pauses.map(', 'pauses: state.pauses.slice(9).map(']],
   },
   {
@@ -99,7 +99,7 @@ const BREAKS: Break[] = [
   {
     rule: '多出一张没人管的任务',
     what: '前面的要重做，后面正在做的没有取消',
-    near: 4,
+    near: 8,
     edits: [
       [
         'flows/apply-moves.ts',
@@ -128,7 +128,7 @@ const BREAKS: Break[] = [
   {
     rule: '看得出别人有动静',
     what: '说明里带着这次运行一共交了几份',
-    near: 3,
+    near: 26,
     edits: [
       ['flows/doc.ts', 'round: r.round,\n    ask,', 'round: r.round + sheets.length,\n    ask,'],
     ],
@@ -154,7 +154,7 @@ const BREAKS: Break[] = [
   {
     rule: '给使用者的话里有编号',
     what: '停因里写了任务编号，没写名字',
-    near: 8,
+    near: 9,
     edits: [
       // biome-ignore lint/suspicious/noTemplateCurlyInString: 这是源码原文
       ['flows/view.ts', '`${called(seat.who)} ${seat.why}`', '`${seat.task_id} ${seat.why}`'],
@@ -163,6 +163,7 @@ const BREAKS: Break[] = [
   {
     rule: '作废的还写得进去',
     what: '不看页面是不是旧的',
+    near: 7,
     edits: [
       ['flows/service.ts', 'if (seen !== facts.seq)', 'if (seen > facts.seq)'],
       [
@@ -175,7 +176,7 @@ const BREAKS: Break[] = [
   {
     rule: '重发又走了一次',
     what: '每次上报都当成新的重发号',
-    near: 52,
+    near: 7,
     edits: [
       [
         'delivery/service.ts',
@@ -227,13 +228,43 @@ const BREAKS: Break[] = [
   },
   {
     rule: '都配合也走不完',
-    what: '说名额满了，一直不放行',
-    near: 2,
+    what: '谁来交都说模型对不上',
     edits: [
       [
         'flows/service.ts',
-        '      return refusalOf(\n',
-        "      if (act === 'claim' && seat > 1) return { code: 'flow_full', message: '名额满了' }\n      return refusalOf(\n",
+        'if (unfit !== null) return fail(',
+        "if (unfit === null) return fail('failure', 'model_mismatch', '模型对不上')\n          if (unfit !== null) return fail(",
+      ],
+    ],
+  },
+  {
+    rule: '没有人领得到',
+    what: '轮到了，没有去叫',
+    edits: [
+      [
+        'wake/flow-turns.ts',
+        'for (const who of new Set(give.map((r) => r.who))) o.call(who)',
+        'for (const who of new Set(give.map((r) => r.who))) if (who.length > 99) o.call(who)',
+      ],
+    ],
+  },
+  {
+    rule: '叫来了却领不到',
+    what: '停着、人不合适的也照样叫',
+    near: 2,
+    edits: [
+      ['wake/flow-turns.ts', "r.may === 'no' || (r.may === 'slot' && free <= 0)", 'free <= 0'],
+    ],
+  },
+  {
+    rule: '催早了',
+    what: '催领从任务建好算起，不从轮到它算起',
+    near: 2,
+    edits: [
+      [
+        'wake/service.ts',
+        '!byTurns(task) ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)',
+        '!byTurns(task) || state.turnAt(round.seq) ? Date.parse(round.ts) : null',
       ],
     ],
   },

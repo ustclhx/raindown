@@ -41,6 +41,7 @@ import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { principalNowFrom } from '../src/ledger/tasks.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { createReportRoutes } from '../src/reports/routes.ts'
+import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { must } from './ledger-helpers.ts'
@@ -182,8 +183,8 @@ export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Recor
 export interface FlowHubOptions {
   /** 挂上收件箱。 */
   inbox?: boolean
-  /** 挂上叫醒，通知发到角色文件里写的地址。 */
-  wake?: boolean
+  /** 挂上叫醒，通知发到角色文件里写的地址；给了收发的一端就不真的发出去。 */
+  wake?: boolean | WakeTransport
   clock?: FakeClock
   /** 把接入点换一层（测试让推进写到一半出错、在中间插一手）。 */
   hooks?: (real: DeliveryHooks) => DeliveryHooks
@@ -256,6 +257,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
       now,
       setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
       logger: { warn() {} },
+      ...(o.wake === true ? {} : { transport: o.wake }),
     })
     wake.start()
   }
