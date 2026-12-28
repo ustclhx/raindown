@@ -34,7 +34,7 @@ afterEach(async () => {
 })
 
 async function start(role = 'aa', entry?: EntryService | true) {
-  const s = await createChatReal(entry === undefined ? {} : { entry })
+  const s = await createChatReal({ trial_first: 1, ...(entry === undefined ? {} : { entry }) })
   closes.push(s.close)
   const { env, chat } = s
   let key = 0
@@ -116,7 +116,7 @@ const cases: Record<
         code: 'Ab12Cd',
         decoyId: 't-d1',
       })
-      const trial = { ...contract.trial, credential_id: credId(credsOf('aa')[0]) }
+      const trial = { ...contract.trial, credential_id: credId(credsOf('aa')[1]) }
       const made = (task_id: string, c: object) =>
         ({
           type: 'task.created',
@@ -131,7 +131,7 @@ const cases: Record<
         }),
       )
       const { turn_id } = await s.say(HERE, '在吗')
-      return s.call(`/v1/tasks/${turn_id}/claim`)
+      return s.call(`/v1/tasks/${turn_id}/claim`, {}, 1)
     },
   },
   invalid_arguments: {

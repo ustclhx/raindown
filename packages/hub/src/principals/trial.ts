@@ -49,7 +49,7 @@ export type TrialLedger = Pick<
 
 export interface TrialServiceDeps {
   home: string
-  tokens: Pick<HubTokenStore, 'exclusive' | 'list' | 'active' | 'loginIssued'>
+  tokens: Pick<HubTokenStore, 'exclusive' | 'list' | 'active'>
   ledger: TrialLedger
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。 */
   principals?: (id: string) => Promise<Result<Principal>>
@@ -74,8 +74,8 @@ export type TrialContinuation =
 
 export interface TrialService {
   /**
-   * 开一轮试单。给了 `credentialId` 就只有那份凭据做得了（add-bot-connect D17），它须是登录签发、属于这个角色、
-   * 此刻还有效的；写法不对是 `invalid_arguments`，其余不合格的都是 `not_found`，什么都不写。
+   * 开一轮试单。给了 `credentialId` 就只有那份凭据做得了（add-bot-connect D17），它须属于这个角色、此刻还
+   * 有效；写法不对是 `invalid_arguments`，其余不合格的都是 `not_found`，什么都不写。
    */
   start(roleId: string, credentialId?: string): Promise<Result<StartRoleTrialData>>
   /**
@@ -442,11 +442,8 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
         if (!hubTokenId.safeParse(credentialId).success) {
           return fail('usage', 'invalid_arguments', '凭据编号格式不合法')
         }
-        if (
-          !tokens.loginIssued(credentialId) ||
-          tokens.active(credentialId)?.role?.id !== loaded.data.id
-        ) {
-          return fail('failure', 'not_found', `这个角色没有这份登录凭据：${credentialId}`)
+        if (tokens.active(credentialId)?.role?.id !== loaded.data.id) {
+          return fail('failure', 'not_found', `这个角色没有这份凭据：${credentialId}`)
         }
         return begin(roleId, credentialId)
       })

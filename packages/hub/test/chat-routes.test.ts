@@ -105,7 +105,7 @@ describe('领取和回话', () => {
   })
 
   test('试一试还没过：先给试一试，对话不给，带着编号也领不到', async () => {
-    const s = await start()
+    const s = await start({ trial_first: 0 })
     const contract = trialMainContract({
       workspace: WS,
       roleId: 'aa',

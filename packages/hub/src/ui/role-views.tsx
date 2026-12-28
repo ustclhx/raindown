@@ -71,6 +71,7 @@ import {
   CONNECT_HREF,
   CreateForm,
   ENDED_TEXT,
+  headerHref,
   type PendingItem,
   PendingRequests,
 } from './connect-parts.tsx'
@@ -893,6 +894,13 @@ export interface LoginRow {
   trial: 'passed' | 'not_passed' | 'running' | null
 }
 
+export interface HeaderTrial {
+  credential_id: string
+  state: 'none' | 'running' | 'not_passed'
+  /** 给这一份补开、重跑的表单随机值。 */
+  once: string
+}
+
 export interface RoleDetailModel {
   id: string
   name: string | null
@@ -921,6 +929,8 @@ export interface RoleDetailModel {
   once: string
   /** 试单表单的一次性随机值。 */
   trialOnce: string
+  /** 填请求头接入、还没做通试一试的凭据，各看各的结果。 */
+  headerTrials: HeaderTrial[]
   /** 签发失败后回填的备注。 */
   issueNote: string
   revokeRetry: RevokeRetry | null
@@ -1024,6 +1034,33 @@ const manualCredentials = (model: RoleDetailModel): RoleCredentialView[] => {
   return model.credentials.filter((c) => !logins.has(c.id))
 }
 
+const HEADER_TRIAL_TEXT = {
+  none: '还没有试一试',
+  running: '试一试还没做完',
+  not_passed: '试一试没有做通',
+} as const
+
+const HeaderTrialRow: FC<{ model: RoleDetailModel; trial: HeaderTrial | undefined }> = ({
+  model,
+  trial,
+}) =>
+  trial ? (
+    <div className="flex flex-col items-start gap-2" data-header-trial={trial.state}>
+      <p className={note}>
+        {HEADER_TRIAL_TEXT[trial.state]}。做通之前，它自己来领任务时只领得到试一试。
+      </p>
+      {model.problems.length > 0 ? null : (
+        <TrialStart
+          role={model.id}
+          once={trial.once}
+          step={model.step}
+          again={trial.state !== 'none'}
+          open={openTrial(model)}
+        />
+      )}
+    </div>
+  ) : null
+
 const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
   <ItemRows>
     {manualCredentials(model).map((c) => (
@@ -1046,6 +1083,10 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
           {c.last_used_at ? <Time iso={c.last_used_at} now={model.now} /> : '还没用过'} · 签发于{' '}
           <Time iso={c.issued_at} now={model.now} />
         </p>
+        <HeaderTrialRow
+          model={model}
+          trial={model.headerTrials.find((t) => t.credential_id === c.id)}
+        />
         <Disclosure summary="详情">
           <KeyValue
             items={[
@@ -2267,7 +2308,7 @@ const CredentialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   // 还没有能用的凭据时，签发就是这一步最要紧的事。
   const first = !hasCredential(model)
   return (
-    <Section level={3} title="凭据" data-section="credentials">
+    <Section id="credentials" level={3} title="凭据" data-section="credentials">
       <p className="text-body text-muted-foreground">
         工具靠凭据文件证明自己是这个角色。明文只在签发成功后显示一次，配置里只写文件的路径。同一个角色的几份凭据权限一样，领到的任务也共用。
       </p>
@@ -2376,7 +2417,7 @@ const LoginsSection: FC<{ model: RoleDetailModel; logins: LoginRow[] }> = ({ mod
               <AlertDialog
                 trigger="断开全部"
                 title={`断开“${model.name ?? model.id}”的全部连接？`}
-                description="断开后它马上就领不了任务、交不了结果，手动填写接上的也一起断开。它的设置和任务记录都在，手里没做完的会列出来请你安排。要再用它，得重新接入。"
+                description="断开后它马上就领不了任务、交不了结果，填请求头和手动填写接上的也一起断开。它的设置和任务记录都在，手里没做完的会列出来请你安排。要再用它，得重新接入。"
                 action={actionHref(model.id, '/disconnect', null)}
                 confirm="确认断开全部"
               />
@@ -2427,31 +2468,63 @@ const NeedCredential: FC<{ id: string }> = ({ id }) => (
   </div>
 )
 
-/** 开一轮试单。上一轮还没做完时先确认：重跑会马上结束它。 */
-const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
-  if (model.problems.length > 0 || !hasCredential(model)) return null
-  const { latest, unreadable } = model.trial
-  const action = actionHref(model.id, '/trials', model.step)
-  const variant = model.step === null ? 'outline' : 'primary'
-  if (unreadable || (latest && !trialEnded(latest))) {
+/** 开一轮试单的按钮。给哪一份凭据开记在 `once` 里。`open`：上一轮还没做完，重跑会马上结束它，先确认。 */
+export const TrialStart: FC<{
+  role: string
+  once: string
+  step: WizardStep | null
+  variant?: 'primary' | 'outline'
+  again?: boolean
+  open?: 'running' | 'unreadable' | null
+}> = ({ role, once, step, variant = 'outline', again = false, open = null }) => {
+  const action = actionHref(role, '/trials', step)
+  if (open !== null)
     return (
       <div data-form="trial">
         <AlertDialog
           trigger="重跑一次"
           title="重跑一次？"
-          description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
+          description={`${open === 'unreadable' ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '最近一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
           action={action}
-          fields={{ _once: model.trialOnce }}
+          fields={{ _once: once }}
           confirm="结束这一轮，重新跑"
         />
       </div>
     )
-  }
   return (
     <form method="post" action={action} encType="multipart/form-data" data-form="trial">
-      <input type="hidden" name="_once" value={model.trialOnce} />
-      <Button variant={variant}>{latest ? '重跑一次' : '试一试'}</Button>
+      <input type="hidden" name="_once" value={once} />
+      <Button variant={variant}>{again ? '重跑一次' : '试一试'}</Button>
     </form>
+  )
+}
+
+const openTrial = ({ trial }: RoleDetailModel) =>
+  trial.unreadable ? 'unreadable' : trial.latest && !trialEnded(trial.latest) ? 'running' : null
+
+/** 有没有普通凭据：登录和填请求头接入的各自重跑，不从"试一试"一节开。 */
+const hasPlain = (model: RoleDetailModel) =>
+  manualCredentials(model).some((c) => c.revoked_at === null && !c.trial_first)
+
+const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
+  if (model.problems.length > 0 || !hasCredential(model)) return null
+  if (!hasPlain(model))
+    return model.headerTrials.length === 0 ? null : (
+      <p className="text-body">
+        填请求头接入的，在
+        <TextLink href={`${roleHref(model.id)}#credentials`}>它那份凭据</TextLink>
+        下面点“试一试”。
+      </p>
+    )
+  return (
+    <TrialStart
+      role={model.id}
+      once={model.trialOnce}
+      step={model.step}
+      variant={model.step === null ? 'outline' : 'primary'}
+      again={model.trial.latest !== null}
+      open={openTrial(model)}
+    />
   )
 }
 
@@ -2785,7 +2858,8 @@ const Resume: FC<{ model: RoleDetailModel }> = ({ model }) => {
             title="还没连上，它现在领不了任务。"
             action={<CreateForm label="重新接入" role={model.id} />}
           >
-            bot 说它加不了、登录不了，可以
+            bot 说它不能登录，可以
+            <TextLink href={headerHref(model.id)}>填请求头接入</TextLink>；还是不行，再
             <TextLink href={roleHref(model.id, 3)}>手动填写</TextLink>。
           </Alert>
         </div>
@@ -2811,6 +2885,20 @@ const Resume: FC<{ model: RoleDetailModel }> = ({ model }) => {
       )
     if (model.connect.logins.some((l) => l.ended === null)) return null
   }
+  if (model.headerTrials.length > 0 && !hasPlain(model))
+    return (
+      <div data-resume="header">
+        <Alert
+          variant="waiting"
+          title="填请求头接入的，试一试还没做通。"
+          action={
+            <ButtonLink size="sm" href="#credentials">
+              去看看
+            </ButtonLink>
+          }
+        />
+      </div>
+    )
   // 用过了、也有能用的凭据，就算接好了；没有凭据时不管试单怎样，都先去签发。
   if (ready && (model.last_used_at !== null || step === 6 || model.trial.unreadable)) return null
   const to = step === 5 && latest ? trialHref(model.id, latest.run_id, 5) : roleHref(model.id, step)

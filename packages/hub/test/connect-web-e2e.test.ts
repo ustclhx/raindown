@@ -1,16 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { DEVICE } from './connect-rig.ts'
 import { startConnectHub } from './connect-start.ts'
+import { hubWeb } from './hub-web.ts'
 import { callMsg, type EntryHub, type RpcDoc, toolDoc } from './mcp-entry-fixtures.ts'
 import { memoryVault } from './memory-vault.ts'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
-import { tidyHtml } from './tidy-html.ts'
 import { formTo, unescapeHtml } from './ui-fixtures.ts'
 import { startReceiver } from './wake-hub-fixtures.ts'
-import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
  * 接入 bot 从头走一遍（add-bot-connect 6.5）：真的中枢、真的登录后端，使用者那一头全经网页的表单，
@@ -41,63 +39,7 @@ async function setup() {
     },
   )
   vault.install(h.home)
-  /** 登录一次网页，返回会话 cookie。 */
-  const signIn = async () => {
-    const issued = await h.user('/v1/ui/login-code', {})
-    const login = await fetch(`${h.hub.url}${issued.body.data.login_path}`, { redirect: 'manual' })
-    return (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
-  }
-  const session = await signIn()
-  const read = async (res: Response) => {
-    const html = tidyHtml(await res.text())
-    expect(webWordingProblems(html)).toEqual([])
-    return {
-      status: res.status,
-      headers: res.headers,
-      location: unescapeHtml(res.headers.get('location') ?? ''),
-      html,
-      text: visibleText(html).replace(/\s+/g, ' '),
-    }
-  }
-  const forms = browserForms((page) => get(page))
-  const seen = (path: string, page: Awaited<ReturnType<typeof read>>) => {
-    forms.see(path, page.html)
-    return page
-  }
-  const get = async (path: string, cookie: string | null = session) =>
-    seen(
-      path,
-      await read(
-        await fetch(`${h.hub.url}${path}`, {
-          redirect: 'manual',
-          headers: cookie === null ? {} : { Cookie: cookie },
-        }),
-      ),
-    )
-  const post = async (
-    path: string,
-    fields: FormFields = {},
-    o: FillOptions & { origin?: string | null; cookie?: string | null } = {},
-  ) => {
-    const form = await forms.fill(path, fields, o)
-    const origin = o.origin === undefined ? h.hub.url : o.origin
-    const cookie = o.cookie === undefined ? session : o.cookie
-    return seen(
-      path,
-      await read(
-        await fetch(`${h.hub.url}${path}`, {
-          method: 'POST',
-          redirect: 'manual',
-          body: form.body,
-          headers: {
-            ...form.headers,
-            ...(origin === null ? {} : { Origin: origin }),
-            ...(cookie === null ? {} : { Cookie: cookie }),
-          },
-        }),
-      ),
-    )
-  }
+  const { signIn, get, post } = await hubWeb(h)
   /** 点“生成一段话”，从那段话里读出地址的码，和 bot 收到的一样。 */
   const message = async (role?: string) => {
     const made = await post('/ui/connect', role === undefined ? {} : { role })

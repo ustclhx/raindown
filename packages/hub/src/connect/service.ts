@@ -144,7 +144,10 @@ export interface ConnectDeps {
   logins: LoginStore
   tokens: HubTokenStore
   cimd: Cimd
-  principals: Pick<PrincipalService, 'evidence' | 'issuable' | 'affectedWithoutCredentials'>
+  principals: Pick<
+    PrincipalService,
+    'evidence' | 'freshId' | 'issuable' | 'affectedWithoutCredentials'
+  >
   /** 建一轮绑定这份凭据的试单；已经在写入队列里，不能再排一次。 */
   startTrial(role: string, credentialId: string): Promise<Result<unknown>>
   /** 绑定这份凭据的最近一轮试单编号。 */
@@ -330,12 +333,7 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
         }
         let role = a.role
         if (input.kind === 'new') {
-          let fresh: string
-          do fresh = `bot-${pick('23456789abcdefghjkmnpqrstuvwxyz', 6)}`
-          while (
-            principals.evidence(fresh) !== null ||
-            (await readPrincipal(home, fresh)).state !== 'absent'
-          )
+          const fresh = await principals.freshId()
           const made = await createPrincipal(
             home,
             fresh,

@@ -9,6 +9,10 @@ export const CONNECT_HREF = '/ui/connect'
 export const CODE_HREF = '/ui/connect/code'
 /** 不用登录、自己填配置的那条路（原来的接入向导）。 */
 export const MANUAL_HREF = '/ui/roles/new/start'
+/** 不能登录、只能填请求头的走这里；给了 `role` 就接到它上面。 */
+export const HEADER_HREF = '/ui/connect/header'
+export const headerHref = (role: string | null) =>
+  role === null ? HEADER_HREF : `${HEADER_HREF}?role=${encodeURIComponent(role)}`
 export const connectHref = (code: string) => `/ui/connect/${encodeURIComponent(code)}`
 export const requestHref = (id: string) => `/ui/connect/requests/${encodeURIComponent(id)}`
 

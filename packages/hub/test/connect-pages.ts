@@ -1,3 +1,4 @@
+import { fail } from '@raindown/core'
 import type { ConnectService, LoginView } from '../src/connect/types.ts'
 import type { FillOptions } from './browser-form.ts'
 import { CONNECT_FAKE, createConnectFake } from './connect-fake.ts'
@@ -136,6 +137,7 @@ const enter = (w: PageWorld) =>
   w.u.post('/ui/connect/code', { user_code: user_codes.waiting.toLowerCase() })
 
 const REQUEST = '/ui/connect/requests'
+const HEADER = '/ui/connect/header'
 type Row = [name: string, route: string | null, open: UiPage['open']]
 
 export const CONNECT_PAGES: Row[] = [
@@ -160,6 +162,17 @@ export const CONNECT_PAGES: Row[] = [
     'connect-code-rejected',
     'POST /ui/connect/code',
     post('/ui/connect/code', { user_code: 'ZZZ-ZZZ' }),
+  ],
+  ['connect-header', 'GET /ui/connect/header', get(HEADER)],
+  ['connect-header-existing', 'GET /ui/connect/header', get(`${HEADER}?role=${roles.switching}`)],
+  ['connect-header-missing', 'GET /ui/connect/header', get(`${HEADER}?role=nope`)],
+  [
+    'connect-header-rejected',
+    'POST /ui/connect/header',
+    async (w) => {
+      await w.u.get(HEADER)
+      return post(HEADER, { name: '' })(w)
+    },
   ],
   ['connect-request', 'GET /ui/connect/requests/:id', get(`${REQUEST}/${requests.browser}`)],
   [
@@ -207,6 +220,74 @@ const asked = async (w: PageWorld, id: string, role?: string) => {
 
 /** 批准、拒绝、断开之后的几页。 */
 export const CONNECT_DONE_PAGES: Row[] = [
+  [
+    'connect-header-values',
+    'POST /ui/connect/header',
+    async (w) => {
+      await w.u.get(HEADER)
+      return post(HEADER, { name: '小助手', workspaces: WS })(w)
+    },
+  ],
+  [
+    'connect-header-repeated',
+    'POST /ui/connect/header',
+    async (w) => {
+      const _once = w.u.hidden((await w.u.get(HEADER)).html, '_once')
+      const same = { _once, name: '小助手二号', workspaces: WS }
+      await w.u.post(HEADER, same)
+      return post(HEADER, same, { handmade: true })(w)
+    },
+  ],
+  [
+    'connect-header-failed',
+    'POST /ui/connect/header',
+    async (w) => {
+      const { principals } = w.u
+      if (!principals) throw new Error('演示环境没有角色服务')
+      const { issueCredential } = principals
+      principals.issueCredential = async () =>
+        fail('failure', 'credential_not_issued', '凭据未签发：没能写进登记表')
+      try {
+        await w.u.get(HEADER)
+        const shown = await post(HEADER, { name: '小助手三号', workspaces: WS })(w)
+        // 没签成照实回 500；这里登记的是它的样子。
+        if (shown.status !== 500) throw new Error('没有走到签发失败')
+        return { ...shown, status: 200 }
+      } finally {
+        principals.issueCredential = issueCredential
+      }
+    },
+  ],
+  // 试一试没开成：三样照给，这一页就能补开。
+  [
+    'connect-header-no-trial',
+    'POST /ui/connect/header',
+    async (w) => {
+      const { trials } = w.u
+      if (!trials) throw new Error('演示环境没有试单服务')
+      const { start } = trials
+      trials.start = async () => fail('failure', 'internal_error', '没开成')
+      try {
+        await w.u.get(HEADER)
+        return await post(HEADER, { name: '小助手四号', workspaces: WS })(w)
+      } finally {
+        trials.start = start
+      }
+    },
+  ],
+  // 两份填请求头接入的钥匙都没做通：各自写明，各自重跑。
+  [
+    'connect-header-role',
+    'GET /ui/roles/:id',
+    async (w) => {
+      const at = `${HEADER}?role=${LEAVING}`
+      for (let i = 0; i < 2; i++) {
+        await w.u.get(at)
+        await w.u.post(HEADER, { role: LEAVING })
+      }
+      return get(`/ui/roles/${LEAVING}?step=3`)(w)
+    },
+  ],
   [
     'connect-approved',
     'POST /ui/connect/requests/:id/approve',

@@ -36,6 +36,7 @@ import {
   type WakeRecentRecord,
   wakeCleared,
 } from '@raindown/core'
+import { pick } from '../connect/store.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
 import { closeRoleTrials, type TrialLedger } from './trial.ts'
@@ -89,6 +90,8 @@ export interface PrincipalService {
   issueCredential(
     id: string,
     req: IssueRoleCredentialRequest,
+    /** 填请求头接入签的（add-bot-connect D17）；接口和手动签发都不给，请求里也填不了。 */
+    opts?: { trialFirst: true },
   ): Promise<Result<IssueRoleCredentialData>>
   /**
    * 此刻能不能给这个角色签发凭据（D2、D3 第 1 步）：现读角色文件，存在、合法，类别与能不能读外部内容和依据一致。
@@ -101,6 +104,8 @@ export interface PrincipalService {
    * `role credential revoke` 都调用它，入口只做出参映射。普通令牌的结果与以前相同。
    */
   revokeToken(id: string): Promise<Result<RevokeTokenData>>
+  /** 给网页上只起了名字的 bot 定一个没用过的标识：现在没有这个角色，以前也没签发过。 */
+  freshId(): Promise<string>
   /**
    * 这个标识已有依据固定下来的类别（D2）：登记表里的签发记录（含已撤销的），或账本里用角色凭据写入的事实。
    * 都没有时为 null，任何类别都允许。
@@ -197,6 +202,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     last_used_at: t.last_used_at,
     revoked_at: t.revoked_at,
     // 登录签发的没有文件（add-bot-connect D7）。
+    ...(tokens.active(t.id)?.trial_first ? { trial_first: true as const } : {}),
     file: t.revoked_at === null && !tokens.loginIssued(t.id) ? tokens.credentialPath(t.id) : null,
   })
 
@@ -276,6 +282,12 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   const service: PrincipalService = {
     kindEvidence,
     evidence,
+    async freshId() {
+      for (;;) {
+        const id = `bot-${pick('23456789abcdefghjkmnpqrstuvwxyz', 6)}`
+        if (evidence(id) === null && (await readPrincipal(home, id)).state === 'absent') return id
+      }
+    },
     lastUsedAt,
     affectedWithoutCredentials: (id) =>
       tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),
@@ -487,7 +499,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       return ok(read.principal)
     },
 
-    issueCredential(id, req) {
+    issueCredential(id, req, opts) {
       return tokens.exclusive(async (tx) => {
         // 第 1 步。
         const role = await service.issuable(id)
@@ -497,6 +509,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           kind: role.data.kind,
           reads_external: role.data.reads_external,
           ...(req.note === undefined ? {} : { note: req.note }),
+          ...(opts?.trialFirst ? { trial_first: true } : {}),
         })
         if (!issued.ok) return issued
         return ok({

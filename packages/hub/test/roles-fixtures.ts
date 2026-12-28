@@ -46,6 +46,8 @@ export interface RoleRecordOptions {
   note?: string
   /** 签发时角色能读外部内容（add-observations-and-triage D11：首次签发起固定）。 */
   reads_external?: boolean
+  /** 填请求头接入签的。 */
+  trial_first?: boolean
 }
 
 /** 登记表里的一条角色凭据记录。 */
@@ -69,6 +71,7 @@ export function roleRecord(
       delegate: kind === 'human',
       ...(o.reads_external ? { reads_external: true } : {}),
     },
+    ...(o.trial_first ? { trial_first: true } : {}),
   }
 }
 

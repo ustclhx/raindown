@@ -349,7 +349,7 @@ describe('接入向导', () => {
 
     // 没做完：重跑前写明会怎样。
     const page = (await e.get('/ui/roles/bot')).html
-    expect(page).toContain('这一轮还没做完，重跑会马上结束它')
+    expect(page).toContain('最近一轮还没做完，重跑会马上结束它')
     expect(page).not.toMatch(/<form[^>]*data-form="trial"/)
     // 早先打开的页面不知道已经有这一轮：不开新的，也不动这一轮。过期、别的角色的随机值也一样。
     const before = e.store.seq()

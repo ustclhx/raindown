@@ -35,6 +35,7 @@ import {
   READS_EXTERNAL_ACT_MESSAGE,
   type RegisteredSecrets,
   type Result,
+  type RoleCredentialView,
   type RoleSummaryView,
   type RoleWakeView,
   RULE_FIXED_LIMITS,
@@ -80,6 +81,7 @@ import { friendlyMessage } from './error-text.ts'
 import {
   type FormValues,
   formValue,
+  issueOnce,
   readLimitedForm,
   SMALL_FORM_MAX_BYTES,
   TOO_LARGE,
@@ -90,6 +92,7 @@ import {
   type ConfigModel,
   type FieldProblems,
   HELD_STATUSES,
+  type HeaderTrial,
   type HeldTask,
   IssuedPage,
   IssuingPage,
@@ -138,6 +141,8 @@ export interface RolePagesDeps {
   ledger: Pick<
     LedgerStore,
     | 'roleLatestTrialRun'
+    | 'credentialLatestTrialRun'
+    | 'credentialPassedTrial'
     | 'automationDay'
     | 'roleExperienceRows'
     | 'taskSubmissions'
@@ -186,10 +191,9 @@ type WakeInput = Pick<
   | 'pickup_minutes'
 >
 
-/** 一次性结果与签发随机值各自最多留多少条、留多久。 */
+/** 一次性结果最多留多少条、留多久。 */
 const RESULTS_MAX = 64
 const RESULT_TTL_MS = 30 * 60_000
-const ONCE_MAX = 256
 
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
 const KIND_MISMATCH_LIST_TEXT = '文件里的类别与已锁定的类别不一致，请打开角色页查看。'
@@ -370,17 +374,6 @@ export function mountRolePages(
     | { role: string; state: 'fresh' | 'pending' | 'failed' }
     | { role: string; state: 'done'; credential: string; file: string | null }
   const onces = new Map<string, Once>()
-  /** 发一个新的随机值；最多留 `ONCE_MAX` 个，先发的先忘。 */
-  const issueOnce = <T,>(map: Map<string, T>, fresh: T): string => {
-    while (map.size >= ONCE_MAX) {
-      const oldest = map.keys().next().value
-      if (oldest === undefined) break
-      map.delete(oldest)
-    }
-    const value = randomBytes(16).toString('hex')
-    map.set(value, fresh)
-    return value
-  }
 
   /**
    * 试单表单的一次性随机值：同一张表单不管交几次（双击、刷新、后退重发）都只开一轮，后来的等第一次的结果。
@@ -389,7 +382,7 @@ export function mountRolePages(
   type TrialOnce = {
     role: string
     seen: string | null
-    /** 登录接入的连接：这一轮只给它做（D17）；手填的为 null。 */
+    /** 登录或填请求头接入的：这一轮只给它做（D17）；四步手动填写的为 null。 */
     credential: string | null
     started: ReturnType<TrialService['start']> | null
   }
@@ -1037,6 +1030,27 @@ export function mountRolePages(
     )
   }
 
+  /** 填请求头接入、还没做通试一试的凭据，各看各的结果，各自补开、重跑（D17）。 */
+  const headerTrials = (id: string, active: RoleCredentialView[]): Promise<HeaderTrial[]> =>
+    Promise.all(
+      active
+        .filter((k) => k.trial_first && !deps.ledger.credentialPassedTrial(k.id))
+        .map(async (k) => {
+          const run = deps.ledger.credentialLatestTrialRun(k.id)
+          const shown = run === null ? null : await deps.trials.show(id, run)
+          return {
+            credential_id: k.id,
+            state:
+              shown === null
+                ? ('none' as const)
+                : shown.ok && trialEnded(shown.data)
+                  ? ('not_passed' as const)
+                  : ('running' as const),
+            once: trialOnce(id, k.id),
+          }
+        }),
+    )
+
   const detail = async (
     c: Context,
     id: string,
@@ -1178,6 +1192,7 @@ export function mountRolePages(
         credential: null,
         started: null,
       }),
+      headerTrials: await headerTrials(id, active),
       now: deps.now(),
     }
     return gate.page(c, <RoleDetailPage model={model} />, status)
@@ -1904,7 +1919,11 @@ export function mountRolePages(
     // 上面等过，另一次提交可能已经开始了：这里再看一眼，中间不再等。
     once.started ??=
       once.credential === null ? deps.trials.start(id) : deps.trials.start(id, once.credential)
-    const r = await once.started
+    const r = await once.started.catch((e: unknown) => {
+      // 抛了异常也是没开成：别让它一直留在这张表单上。
+      once.started = null
+      throw e
+    })
     if (!r.ok) {
       // 没开成：这张表单还能再交。
       once.started = null

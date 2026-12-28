@@ -1059,7 +1059,7 @@
             "at_limit",
             "trial"
           ],
-          "description": "empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份登录凭据还没做通试单"
+          "description": "empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份凭据还没做通试单"
         },
         "held": {
           "description": "你名下正在做的，最多 5 张；要接手就带编号再领",

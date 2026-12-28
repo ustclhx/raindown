@@ -835,7 +835,7 @@ export const roleClaimData = z
       kind: z.literal('none').meta({ description: '这次没有给出任务' }),
       reason: z.enum(['empty', 'at_limit', 'trial']).meta({
         description:
-          'empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份登录凭据还没做通试单',
+          'empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份凭据还没做通试单',
       }),
       held: z
         .array(
@@ -1470,6 +1470,10 @@ export const roleCredentialView = z
       .string()
       .nullable()
       .meta({ description: '凭据文件的位置；已撤销的和登录签发的（没有文件）为 null' }),
+    trial_first: z
+      .literal(true)
+      .optional()
+      .meta({ description: '做通试一试之前，不带编号领取只给试单（登录和填请求头接入签的）' }),
   })
   .meta({ title: '角色凭据' })
 export type RoleCredentialView = z.infer<typeof roleCredentialView>

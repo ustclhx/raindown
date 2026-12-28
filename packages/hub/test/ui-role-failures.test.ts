@@ -390,7 +390,7 @@ describe('接不下去的试单', () => {
     expect(ready).not.toContain('data-need-credential')
     const form = ready.slice(ready.indexOf('data-form="trial"'))
     expect(form).toContain('重跑一次')
-    expect(form).toContain('这一轮还没做完，重跑会马上结束它')
+    expect(form).toContain('最近一轮还没做完，重跑会马上结束它')
   })
 
   test('主任务的项目被移出范围：三处同样不给提示词，说明原因；账本不变', async () => {

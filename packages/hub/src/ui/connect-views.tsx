@@ -1,17 +1,15 @@
-import type { PrincipalKind, ShowRoleTrialData } from '@raindown/core'
+import type { ShowRoleTrialData } from '@raindown/core'
 import {
   Alert,
   Button,
   ButtonLink,
   CopyBlock,
   cn,
-  Disclosure,
   Field,
   Input,
   KeyValue,
   PageBody,
   PageHeader,
-  RadioGroup,
   Section,
   StatusBadge,
   sectionCrumb,
@@ -19,12 +17,14 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import type { ConnectProblem, ConnectRequestView } from '../connect/types.ts'
+import { BotFields, type BotValues, GeneralProblem } from './bot-fields.tsx'
 import {
   CODE_HREF,
   CONNECT_HREF,
   CreateForm,
   connectHref,
   ENDED_TEXT,
+  headerHref,
   MANUAL_HREF,
   type PendingItem,
   PendingRequests,
@@ -32,15 +32,7 @@ import {
   timeLeft,
 } from './connect-parts.tsx'
 import type { ProjectNames } from './project-names.ts'
-import {
-  CapabilityChoices,
-  type FieldProblems,
-  ProjectChoices,
-  ReadsExternalChoice,
-  roleHref,
-  STEP_TEXT,
-  trialEnded,
-} from './role-views.tsx'
+import { type FieldProblems, roleHref, STEP_TEXT, trialEnded } from './role-views.tsx'
 import { Document, SitePage } from './shell.tsx'
 import { ErrorBanner, type PageError } from './task-shared.tsx'
 
@@ -52,7 +44,7 @@ import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 const list = cn('flex list-disc flex-col gap-1 pl-4 wrap-anywhere')
 const crumbs = [sectionCrumb('roles')]
-const connectCrumbs = [...crumbs, { label: '接入 bot', href: CONNECT_HREF }]
+export const connectCrumbs = [...crumbs, { label: '接入 bot', href: CONNECT_HREF }]
 
 /**
  * 过一会儿自己跳转或重新打开，不用脚本。React 会把它放进文档头。
@@ -80,8 +72,8 @@ export const AgainPage: FC<{ href: string }> = ({ href }) => (
 
 // ---------- 生成一段话 ----------
 
-/** 走不通时的两条出路。 */
-const OtherWays: FC = () => (
+/** 走不通时的几条出路。给了 `role` 就都接到它上面，不另建一个。 */
+const OtherWays: FC<{ role?: string | null }> = ({ role = null }) => (
   <Section title="接不上时" data-section="other-ways">
     <ul className={cn(list, 'text-body')}>
       <li>
@@ -89,8 +81,12 @@ const OtherWays: FC = () => (
         <TextLink href={CODE_HREF}>输入核对码</TextLink>
       </li>
       <li>
-        bot 说它加不了、登录不了：自己填到它的设置里，
-        <TextLink href={MANUAL_HREF}>查看填写内容</TextLink>
+        bot 不能登录，只能填请求头：
+        <TextLink href={headerHref(role)}>填请求头接入</TextLink>
+      </li>
+      <li>
+        上面都不行，再手动填写（步骤多）：
+        <TextLink href={role === null ? MANUAL_HREF : roleHref(role, 3)}>查看填写内容</TextLink>
       </li>
     </ul>
   </Section>
@@ -277,7 +273,7 @@ export const AddressPage: FC<{ model: AddressModel }> = ({ model }) => {
               发出去以后等它来申请，批准页会自己打开；没打开，这里也会出现入口。
             </p>
             <CreateForm label="重新生成一段" replaces={code} />
-            <OtherWays />
+            <OtherWays role={role?.id ?? null} />
           </>
         )
       case 'closed':
@@ -388,14 +384,6 @@ export const CodePage: FC<{ error: ReactNode }> = ({ error }) => (
 
 // ---------- 批准 ----------
 
-export interface ApproveValues {
-  name: string
-  workspaces: string[]
-  can: string[]
-  principal_kind: string
-  reads_external: boolean
-}
-
 export interface RequestModel {
   request: ConnectRequestView
   /**
@@ -403,16 +391,11 @@ export interface RequestModel {
    * 多一个，`again` 现在一个都没连着。
    */
   existing: { name: string; effect: keyof typeof EXISTING_TEXT } | null
-  values: ApproveValues
+  values: BotValues
   projects: ProjectNames
   problems: FieldProblems
   error: PageError | null
   now: number
-}
-
-const KIND_CHOICE: Record<PrincipalKind, string> = {
-  automated: '算它自己交的，等你签收',
-  human: '算你交的，它只是帮你做',
 }
 
 const EXISTING_TEXT = {
@@ -426,20 +409,11 @@ const REQUEST_FORM = 'connect-approve'
 
 export const RequestPage: FC<{ model: RequestModel }> = ({ model }) => {
   const { request: r, existing, values, projects, problems, error, now } = model
-  const problem = (field: string) => problems.get(field)?.join('；')
-  const general = problem('')
-  const moreOpen =
-    problems.has('can') ||
-    values.can.length > 0 ||
-    problems.has('reads_external') ||
-    problems.has('kind') ||
-    values.reads_external ||
-    values.principal_kind !== 'automated'
   return (
     <SitePage current="roles" title={existing ? '重新接入' : '批准接入'} crumbs={connectCrumbs}>
       <PageBody width="form">
         <ErrorBanner error={error} />
-        {general ? <Alert variant="danger" title={general} /> : null}
+        <GeneralProblem problems={problems} />
         <PageHeader
           title={existing ? `让这个 bot 接到“${existing.name}”？` : '让这个 bot 接进来？'}
         />
@@ -491,49 +465,7 @@ export const RequestPage: FC<{ model: RequestModel }> = ({ model }) => {
               它能做的事和手里的任务都不变。
             </p>
           ) : (
-            <>
-              <div data-field="name">
-                <Field
-                  id="c-name"
-                  label="在 Raindown 里叫什么"
-                  help="最多 40 个字，例如 设计师。"
-                  error={problem('name')}
-                  required
-                >
-                  <Input name="name" defaultValue={values.name} maxLength={40} autoComplete="off" />
-                </Field>
-              </div>
-              <ProjectChoices
-                values={values.workspaces}
-                projects={projects}
-                problem={problem('workspaces')}
-              />
-              <Disclosure summary="更多设置" open={moreOpen}>
-                <div className="flex flex-col gap-6">
-                  <CapabilityChoices
-                    can={values.can}
-                    problem={problem('can')}
-                    creating
-                    readsExternal={values.reads_external}
-                  />
-                  <RadioGroup
-                    name="principal_kind"
-                    legend="它交的结果算谁的"
-                    defaultValue={values.principal_kind}
-                    error={problem('kind')}
-                    options={(['automated', 'human'] as const).map((k) => ({
-                      value: k,
-                      label: KIND_CHOICE[k],
-                      id: `c-kind-${k}`,
-                    }))}
-                  />
-                  <ReadsExternalChoice
-                    checked={values.reads_external}
-                    problem={problem('reads_external')}
-                  />
-                </div>
-              </Disclosure>
-            </>
+            <BotFields values={values} projects={projects} problems={problems} />
           )}
         </form>
         <div className="flex flex-wrap gap-2 border-t border-border pt-4">

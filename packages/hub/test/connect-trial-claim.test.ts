@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createTrialService } from '../src/principals/trial.ts'
+import { openTokenStore } from '../src/server/tokens.ts'
 import { startConnectHub } from './connect-start.ts'
 import { deliveryEnv, type Env, ROLES } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -77,7 +78,10 @@ async function signedIn() {
 }
 
 async function setup() {
-  const e = await deliveryEnv({ roles: true })
+  const e = await deliveryEnv({
+    roles: true,
+    extraRoles: { helper: { ...ROLES.helper, trial_first: [NEW] } },
+  })
   envs.push(e)
   const { max_active: _wide, ...file } = ROLES.helper.file
   writePrincipal(e.home, 'helper', file)
@@ -184,4 +188,15 @@ test('绑定的那份凭据撤销了，这一轮就接不下去：还没领就�
     must(await t.tokens.revoke(credId(NEW)))
     expect(await state()).toEqual({ continuable: false, reason: 'credential_revoked' })
   }
+})
+
+test('填请求头接入的标记记在登记表里：重新读出来还在，从没开过试单也先只给试单；没有标记的旧记录照常读、不受限', async () => {
+  const t = await setup()
+  const real = await t.e.create({ assignee: 'helper' })
+  const reopened = must(await openTokenStore(t.e.home))
+  expect(reopened.active(credId(NEW))?.trial_first).toBe(true)
+  expect(reopened.active(credId(OLD))?.trial_first).toBeUndefined()
+  await reopened.close()
+  expect(await t.next(NEW)).toEqual({ kind: 'none', reason: 'trial' })
+  expect((await t.next(OLD)).brief.id).toBe(real.id)
 })
