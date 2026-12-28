@@ -41,6 +41,7 @@ import {
   ENTRY_HELD_MSGS_MAX,
   ENTRY_NO_NOTICE,
   ENTRY_ROSTER_MAX,
+  ENTRY_SELF,
   ENTRY_TASK_BY,
   ENTRY_TASKS_MAX,
   ENTRY_TITLE_MAX,
@@ -795,7 +796,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const s = settings.get(workspace)
     return s && !s.paused && problemOf(workspace, s) === null ? s : null
   }
-  /** 能派给谁：在名单里、能进项目、不是它自己。 */
+  /** 能派给哪几个别的 bot：在名单里、能进项目。派给它自己的不看名单。 */
   const canSendTo = (workspace: string, s: FakeSetting): FakeRole[] =>
     [...roles.values()].filter(
       (r) =>
@@ -815,6 +816,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     turn: ChatTurn,
     actions: EntryAction[],
     at: number,
+    maxActive = 1,
   ): Result<RouteOutcome & { apply: () => ChatDone[] }> => {
     const s = usableEntry(turn.workspace)
     if (s?.role !== who) return notEntry()
@@ -828,12 +830,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const missed = turn.msgs.filter((n) => !used.has(n))
     if (missed.length > 0) wrong(null, `第 ${missed.join('、')} 句没有去向`)
     const names = canSendTo(turn.workspace, s).map((r) => r.id)
-    const mine = tasksOf(turn.chat_id).filter(
-      (t) =>
-        t.view.basis?.kind === 'chat' &&
-        t.view.basis.via === 'entry' &&
-        t.view.created_by === roleActor(who),
-    )
+    names.push(who)
+    const mine = tasksOf(turn.chat_id).filter((t) => t.view.created_by === roleActor(who))
     // 不在这一轮里的上面已经写明，往下只拿这一轮的话试。
     const own = (a: EntryAction) => a.msgs.filter((n) => turn.msgs.includes(n))
     /** 按次序试到这一步时，这几张任务是什么样。 */
@@ -865,7 +863,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           : bad(`不能派给 ${nameOf(a.to)}`)
       if (a.op !== 'attach' && a.op !== 'stop') return ok(null)
       const now1 = sim.get(a.task)
-      if (!now1) return bad(`${a.task} 不是你在这个对话里派出去的`)
+      if (!now1) return bad(`${a.task} 不是你在这个对话里建的`)
       const { t } = now1
       if (isTerminalStatus(now1.status) && !isTerminalStatus(t.view.status))
         return bad(`${a.task} 前面已经写了停掉，不能再动它`)
@@ -958,6 +956,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                 sign_off: a.sign_off === true,
                 deliverable: s.deliverable,
               })
+              if (a.to === who && heldBy(who) < maxActive) startTask(t, who)
               return { op, msgs, task: t.view.id }
             }
             case 'attach':
@@ -1004,7 +1003,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       }
       const problem = problemOf(workspace, s)
       if (problem) return bad(problem.message)
-      if (i.can_send_to?.includes(i.role)) return bad('不能派给它自己')
+      if (i.can_send_to?.includes(i.role)) return bad('能派给谁里不用选总入口自己')
       if (i.can_send_to?.some((r) => !roles.get(r)?.workspaces.includes(workspace)))
         return bad('名单里有不能进这个项目的 bot')
       settings.set(workspace, s)
@@ -1014,11 +1013,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     pack: async (turn, base, rule) => () => {
       const s = usableEntry(turn.workspace)
       if (s?.role !== turn.role) return notEntry()
-      const names = canSendTo(turn.workspace, s)
+      const names = [roles.get(turn.role) as FakeRole, ...canSendTo(turn.workspace, s)]
       const mine = tasksOf(turn.chat_id).filter(
         (t) =>
-          t.view.basis?.kind === 'chat' &&
-          t.view.basis.via === 'entry' &&
           t.view.created_by === roleActor(turn.role) &&
           (t.view.finished_at === null || Date.parse(t.view.finished_at) > now - 24 * 60 * MINUTE),
       )
@@ -1029,7 +1026,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         ...(rule ? { rule: entryRule(60) } : {}),
         roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
           const name = short(r.name, ENTRY_WHAT_MAX)
-          return [r.id, `${heldBy(r.id)}/1`, r.notifiable ? name : `${name}，${ENTRY_NO_NOTICE}`]
+          const what = r.notifiable ? name : `${name}，${ENTRY_NO_NOTICE}`
+          return [r.id, `${heldBy(r.id)}/1`, r.id === turn.role ? ENTRY_SELF : what]
         }),
         ...(names.length > ENTRY_ROSTER_MAX
           ? { roster_more: names.length - ENTRY_ROSTER_MAX }
@@ -1225,8 +1223,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         close(chat, turn, 'failed')
         return receipt()
       case 'start': {
-        if (turn.entry && usableEntry(chat.workspace)?.role !== me)
+        const entryNow = usableEntry(chat.workspace)?.role === me
+        if (turn.entry && !entryNow)
           return no('not_entry', '你现在不是这个项目的总入口了，这次只能回话')
+        if (entryNow)
+          return bad(
+            turn.entry
+              ? '你是总入口，不用 start。用 route，dispatch 的 to 写你自己'
+              : '你现在是总入口，不用 start。先用 reply 回话，请使用者再说一句',
+          )
         const fits = assignable(chat.workspace, me, { readonly: tainted, external: tainted })
         if (!fits.ok)
           return no(
@@ -1270,11 +1275,29 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       }
       case 'route': {
         if (!turn.entry) return bad('route 只有这个项目的总入口能用')
-        const r = routeNow(me, turn, body.actions, now)
+        if (usableEntry(chat.workspace)?.role !== me) return notEntry()
+        const mine = body.actions.filter((a) => a.op === 'dispatch' && a.to === me).length
+        if (mine > 1 && body.tasks !== true)
+          return bad('这个会话是升级前开的，一次只能给自己接一张')
+        const r = routeNow(me, turn, body.actions, now, caller.principal.max_active)
         if (!r.ok) return r
         turn.done = r.data.apply()
         close(chat, turn, 'routed')
-        return receipt()
+        const own = turn.done.flatMap((d) => {
+          const t = d.op === 'dispatch' ? tasks.get(d.task as string) : undefined
+          if (t === undefined || t.view.assignee !== me) return []
+          const claim_id = t.view.claim?.claim_id
+          return [
+            {
+              title: titleOf(t),
+              task_id: t.view.id,
+              ...(claim_id === undefined ? { note: '手上的交了再领' } : { claim_id }),
+            },
+          ]
+        })
+        if (own.length === 0) return receipt()
+        const { title: _title, ...alone } = own[0] as (typeof own)[number]
+        return receipt(own.length === 1 ? alone : { tasks: own })
       }
     }
   }
@@ -1591,7 +1614,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const n = waitingFor(turn.role).length
         return n > 0 ? { more: n } : {}
       }
-      const same = JSON.stringify(parsed.data)
+      // 收不收得懂几张的回执不算内容；收不懂的只给普通回执。
+      const { tasks: readsTasks, ...said } = parsed.data
+      const same = JSON.stringify(said)
+      const shown = (data: ChatReportData) => {
+        if (!('tasks' in data)) return data
+        const { tasks: own, ...plain } = data
+        return readsTasks ? { ...plain, tasks: own } : plain
+      }
       if (turn.answered !== null && key !== null && turn.answered.key === key) {
         if (turn.answered.body !== same)
           return no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
@@ -1599,7 +1629,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const task = 'task_id' in data ? tasks.get(data.task_id)?.view : undefined
         if (task !== undefined && !canSeeTask(caller.principal, visibilityOfTask(task)))
           return no('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
-        return ok({ ...data, ...more() } as ChatReportData)
+        return ok({ ...shown(data), ...more() } as ChatReportData)
       }
       if (turn.state !== 'claimed') return inactive()
       if (chatReportTexts(parsed.data).some((t) => findHighConfidenceSecrets(t).length > 0))

@@ -1,7 +1,14 @@
 import { z } from 'zod'
 import { canonicalJson } from '../deliverables/version.ts'
 import { CHAT_ID_RE, CHAT_MSGS_MAX, messageNo } from '../ledger/basis.ts'
-import { CHAT_DONE_MAX, isTurnId, mergeMsgs, routeProblems, turnId } from '../ledger/chat-events.ts'
+import {
+  CHAT_DONE_MAX,
+  ENTRY_DISPATCH_MAX,
+  isTurnId,
+  mergeMsgs,
+  routeProblems,
+  turnId,
+} from '../ledger/chat-events.ts'
 import { taskId } from '../ledger/common.ts'
 import { claimId, SUBMISSION_IDEMPOTENCY_KEY_MAX } from '../ledger/delivery.ts'
 import { taskTitle } from '../ledger/task.ts'
@@ -136,9 +143,11 @@ export type ChatPack = z.infer<typeof chatPack>
 
 /** 名单里收不到通知的，说明的末尾写这几个字；说明放不下去掉时，只剩这几个字。 */
 export const ENTRY_NO_NOTICE = '收不到通知'
+/** 名单第一个是总入口自己，说明只写这几个字，放不下时也留着。 */
+export const ENTRY_SELF = '你自己'
 /** 总入口每一包都带的规矩（add-conversation D8）：它只沟通、派活、汇报。`minutes` 是它自己的领取时长。 */
 export const entryRule = (minutes: number): string =>
-  `你只沟通、派活、汇报，再小的成品也不自己做。问的、聊的用 reply。要动手的，名单里有合适的就 dispatch；没有、你能在自己平台转交的，不用 route，用 start 接成任务，原话转过去，卡住报 blocked，做完交 ready，写明谁做的、产出在哪；${minutes} 分钟到期，之前带编号再领就重新计时。拿不准给谁就 ask`
+  `只沟通、派活、汇报，成品再小也不自己做。问的、聊的用 reply。要动手的，名单有合适的 dispatch；没有、你平台能转交的，to 写你自己，一件一张，转原话，卡住报 blocked，做完交 ready，写明谁做、产出在哪；${minutes} 分钟到期前带编号再领，重新计时。补、停自己那张，也到平台告诉接手的人。拿不准 ask`
 /** 名单的一行：标识、手上几张和上限、一句话说明（放不下时去掉）。 */
 const rosterLine = z.union([
   z.tuple([principalId, z.string().regex(/^\d+\/\d+$/), z.string()]),
@@ -159,7 +168,7 @@ const entryShape = {
   tasks: z.array(entryTaskLine).min(1).max(ENTRY_TASKS_MAX).optional(),
   tasks_more: z.number().int().min(1).optional(),
 }
-/** 总入口的一轮：另有名单和它在这个对话派出去的任务。 */
+/** 总入口的一轮：另有名单和它在这个对话建的任务。 */
 export const entryPack = z.strictObject({
   kind: z.literal('entry'),
   ...chatPackShape,
@@ -255,6 +264,10 @@ export type ChatReportStatus = (typeof CHAT_REPORT_STATUSES)[number]
 const reportBase = {
   claim_id: claimId,
   idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX).optional(),
+  tasks: z.literal(true).optional().meta({
+    description:
+      '收得懂回执里的 tasks。客户端自己带上，不列给 bot；没带的一次只能给自己接一张，升级前就开着的本机会话读不懂多出来的项',
+  }),
 }
 /** 回话的请求体；编号在路径里。`route` 只有总入口的那一包能用，由中枢核。 */
 export const chatReportRequest = z.discriminatedUnion('status', [
@@ -314,7 +327,7 @@ export const chatReportTexts = (body: ChatReportRequest): string[] => [
     : []),
 ]
 
-/** 名额满了，任务建好了但没领走时，回执里的那一句。 */
+/** 名额满了，指给自己的任务建好了但没领走时，回执里的那一句。 */
 export const CHAT_START_QUEUED = '手上的交了再领'
 
 const receipt = {
@@ -322,14 +335,28 @@ const receipt = {
   seen: chatSeen,
   more: z.number().int().min(1).optional().meta({ description: '还有几轮在等它回' }),
 }
+/** 给自己接的一张：领到手的带领取编号，手上满了还没领的带一句话。 */
+const taken = { task_id: taskId, claim_id: claimId }
+const queued = { task_id: taskId, note: z.literal(CHAT_START_QUEUED) }
+const title = { title: taskTitle }
 /**
- * 回执，只有三种：普通的；起了任务并领到手；起了任务、手上满了还没领。
- * 重发时除 `more` 按当时算，其余与第一次相同。
+ * 回执：普通的；给自己接了一张（自己起的，或总入口派给自己的），领到手的和手上满了还没领的各一种；总入口一次给自己
+ * 接了几张的，按决定的次序写在 `tasks` 里，带标题分得清哪张是哪张。派给别人的不写。
+ * 重发时除 `more` 按当时算，其余与第一次相同；`tasks` 里不列已经不归它的。
  */
 export const chatReportData = z.union([
   z.strictObject(receipt),
-  z.strictObject({ ...receipt, task_id: taskId, claim_id: claimId }),
-  z.strictObject({ ...receipt, task_id: taskId, note: z.literal(CHAT_START_QUEUED) }),
+  z.strictObject({ ...receipt, ...taken }),
+  z.strictObject({ ...receipt, ...queued }),
+  z.strictObject({
+    ...receipt,
+    tasks: z
+      .array(
+        z.union([z.strictObject({ ...title, ...taken }), z.strictObject({ ...title, ...queued })]),
+      )
+      .min(1)
+      .max(ENTRY_DISPATCH_MAX),
+  }),
 ])
 export type ChatReportData = z.infer<typeof chatReportData>
 

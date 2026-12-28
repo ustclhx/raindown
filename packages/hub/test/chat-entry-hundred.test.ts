@@ -26,10 +26,11 @@ const daily = (i: number) => {
 describe('一批里的', () => {
   test('第五张不成立：前四张也没有，依次试每一种不成立', async () => {
     const { pack, chat_id } = await s.taken('一起办')
-    const good = sends(4, [1], ['aa', 'cc', 'dd'])
+    // 前四张里有一张给它自己：别的不成立时，它也没建、没领。
+    const good = sends(4, [1], ['aa', 'cc', 'demo-bot', 'dd'])
     const bad = [
       send([1], 'nobody'),
-      send([1], 'demo-bot'),
+      send([1], 'bb'),
       send([1, 7]),
       { op: 'attach', msgs: [1], task: 't-20260101-000000-ffffff' },
       { op: 'stop', msgs: [1], task: 't-20260101-000000-ffffff' },
@@ -46,7 +47,7 @@ describe('一批里的', () => {
 
   test('超过五张；派给名单外的', async () => {
     const { pack } = await s.taken('一起办')
-    const outside = ['nobody', 'zz', 'demo-bot', 'no-such-role']
+    const outside = ['nobody', 'zz', 'nobody-else', 'no-such-role']
     for (const i of nth) {
       const many = sends(6 + (i % 3), [1])
       expect(codeIn(await s.nothing(() => s.route(pack, many)))).toBe('invalid_arguments')

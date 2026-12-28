@@ -230,7 +230,6 @@ const cases: Record<
     },
   },
   hub_busy: {
-    role: 'demo-bot',
     entry: {
       ...stub,
       usable: (ws) => {

@@ -114,7 +114,8 @@ export const taskBasis = z
       kind: z.literal('chat'),
       ...chatMsgsShape,
       via: z.enum(['self', 'entry', 'owner']).meta({
-        description: 'self：bot 自己起的；entry：总入口派的；owner：本人点"转成任务"',
+        description:
+          'self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点"转成任务"',
       }),
     }),
     z.strictObject({

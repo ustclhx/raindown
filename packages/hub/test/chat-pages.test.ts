@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { TaskReview } from '../src/ui/task-review-view.tsx'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
-import { CHAT_PAGES, type ChatWorld, chatWorld, pickAt, QUESTION } from './chat-pages.tsx'
+import { CHAT_PAGES, type ChatWorld, chatWorld, OWN, pickAt, QUESTION } from './chat-pages.tsx'
 import { problems } from './page-checks.ts'
 import { webWordingProblems } from './web-wording.ts'
 
@@ -107,6 +107,22 @@ test('每种状态写什么', async () => {
     (await w.get(`/ui/chats/${id}`)).html.includes('name="_decision"')
   expect([await buttons(C.approval), await buttons(C.disconnected)]).toEqual([true, false])
   expect(await page(`/ui/tasks/${w.fake.relayed?.id}`)).toContain('总管 说是你在别处交代的')
+})
+
+test('总入口派给自己的：卡片和任务页写明是它自己接下转交；派给别人的、后来转给别人的没有这一句', async () => {
+  const OWN_TEXT = '自己接下，在它的平台上转交'
+  const id = task(C.dispatched)
+  expect(await chatText(C.dispatched)).not.toContain(OWN_TEXT)
+  w.patches.set(id, OWN)
+  expect(await chatText(C.dispatched)).toContain(`总管 ${OWN_TEXT}`)
+  expect(await page(`/ui/tasks/${id}`)).toContain(`总管（从一段对话里${OWN_TEXT}）`)
+  // 使用者又转给了别人：现在做的不是它了。
+  w.patches.set(id, (c) => {
+    const own = OWN(c)
+    const claim = own.task.claim && { ...own.task.claim, claimant: 'role:cc' }
+    return { ...own, task: { ...own.task, claim } }
+  })
+  expect(await chatText(C.dispatched)).not.toContain(OWN_TEXT)
 })
 
 test('有人在等回话才接着看；没人等就不看', async () => {

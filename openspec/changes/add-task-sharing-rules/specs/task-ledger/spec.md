@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: 叫醒计划的写入者
-带 `wake_plan` 的事件 SHALL 只接受以下写入者：`user`；`hub` 且这条 `task.created` 带 `automation`；任务有来源时与来源相符的写入者——对话里总入口派的是指派之外的某个角色，别处交代的是来源里写的那个角色，工作流的是 `hub`（含它写的原因为 `flow_rework`、`flow_backup` 的 `task.requeued`）。对话里 bot 给自己起的，写入者是指派的那个角色，同一批里就被它领走的 MUST NOT 带。
+带 `wake_plan` 的事件 SHALL 只接受以下写入者：`user`；`hub` 且这条 `task.created` 带 `automation`；任务有来源时与来源相符的写入者——对话里总入口派的是某个角色（派给它自己的就是指派的那个），别处交代的是来源里写的那个角色，工作流的是 `hub`（含它写的原因为 `flow_rework`、`flow_backup` 的 `task.requeued`）。对话里 bot 给自己起的，写入者是指派的那个角色；给自己接的（自己起的、总入口派给自己的），同一批里就被它领走的 MUST NOT 带。
 
 #### Scenario: 有来源的任务带叫醒计划
 - **WHEN** 测试分别构造带 `wake_plan` 的入队事件：总入口角色写的对话来源、总入口写的别处交代、中枢写的工作流来源、中枢写的 `flow_rework`、bot 给自己起而没领走的；再构造：bot 给自己起、同一批就领走的，别处交代但写入者不是来源里写的角色、工作流来源但写入者是角色

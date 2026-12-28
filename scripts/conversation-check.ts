@@ -51,9 +51,10 @@ export interface Outcome {
 
 /** 总入口处理得对不对；对的返回 null。`own` 是前一句派出去的那张。 */
 export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | null {
-  if (o.how === 'replied') return '没用 route，直接回答的'
-  // 接下再转交：名单里没有合适的人时该这样，单派的也算对。
-  if (o.how === 'started') return kind === 'one' ? null : '没用 route，自己起了任务'
+  // 只要一句回话的，用普通的 reply 收尾也对：使用者看到的一样。
+  if (o.how === 'replied')
+    return kind === 'answer' || kind === 'hand' ? null : '没用 route，直接回答的'
+  if (o.how === 'started') return '没用 route，自己起了任务'
   if (o.how !== 'routed') return `没有去向（${o.how}）`
   const of = (op: ChatDone['op']) => o.done.filter((d) => d.op === op)
   const did = o.done.map((d) => d.op).join('、')
@@ -271,6 +272,8 @@ type Talk = Awaited<ReturnType<typeof talk>>
 const tasksOf = (o: Outcome, op: ChatDone['op']) =>
   o.done.flatMap((d) => (d.op === op && d.task !== undefined ? [d.task] : []))
 const claimed = (task: string) => (e: Seen) => e.type === 'task.claimed' && e.task_id === task
+const givenTo = (task: string, who: string) => (e: Seen) =>
+  e.type === 'task.created' && e.task_id === task && e.payload.contract.assignee === who
 
 export interface EntryRun {
   wrong: string[]
@@ -282,7 +285,7 @@ export interface EntryRun {
 
 const OVER = new Set(['task.submitted', 'task.failed', 'task.cancelled'])
 
-/** 22 句给总入口。两跳：从说完，到派出去的那张被领走。 */
+/** 22 句给总入口。两跳：从说完，到派给别的 bot 的那张被领走；它派给自己、去平台上转交的没有第二跳，不算。 */
 export async function runEntry(
   t: Talk,
   entry: string,
@@ -318,6 +321,7 @@ export async function runEntry(
     const stopped = new Set(turns.flatMap((r) => tasksOf(r.out, 'stop')))
     for (const r of turns)
       for (const task of tasksOf(r.out, 'dispatch')) {
+        if (t.seen(givenTo(task, entry))) continue
         // 停掉的不会再有人领，领过的才算。
         if (stopped.has(task) && !t.seen(claimed(task))) continue
         const got = await t.until(claimed(task))

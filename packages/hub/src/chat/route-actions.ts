@@ -14,13 +14,14 @@ import {
   roleActor,
   type TaskView,
 } from '@raindown/core'
+import type { RoleCaller } from '../delivery/hooks.ts'
 import { noteClosed, noteFits, noteIdOf } from '../delivery/notes.ts'
 import { claimedByOther, TASK_CHANGED } from '../ledger/chat-checks.ts'
 import type { EventInput } from '../ledger/store.ts'
 import { refuse } from './context.ts'
 import { ENTRY_PAUSED, type EntryContext, NOT_IN_ROSTER } from './entry.ts'
-import { type ChatFacts, chatFacts, provenanceOf, textsOf } from './facts.ts'
-import type { MakeTask, TaskMaker } from './new-task.ts'
+import { type ChatFacts, chatFacts, provenanceOf, roleIn, textsOf } from './facts.ts'
+import { type MakeTask, ownRefused, ownRoom, type TaskMaker, takeOwn } from './new-task.ts'
 import type { ChatTurn, EntryService, RouteOutcome } from './types.ts'
 
 /**
@@ -28,7 +29,7 @@ import type { ChatTurn, EntryService, RouteOutcome } from './types.ts'
  * 一项项试，全部成立才给出要写的事件，由对话服务和这一轮的结束一起写下。有一项不成立，一条都不给。
  */
 
-/** 不是它在这个对话里派的，和没有这张任务一样回。 */
+/** 不是它在这个对话里建的（派给别人的和给自己接的都算），和没有这张任务一样回。 */
 const NO_TASK = '你在这个对话里没有派过这张任务'
 const STOPPED = '前面的决定已经停掉它，不能再动它'
 
@@ -40,7 +41,7 @@ interface Sim {
   events: readonly LedgerEvent[]
   stopped: boolean
 }
-type Did = { event?: EventInput; task?: string }
+type Did = { events?: EventInput[]; task?: string }
 
 export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService['route'] {
   const { ledger } = d
@@ -59,13 +60,19 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
   }
 
   function decide(
+    caller: RoleCaller,
     turn: ChatTurn,
     actions: readonly EntryAction[],
     make: MakeTask | null,
     at: number,
   ): Result<RouteOutcome> {
     const { workspace, chat_id, role } = turn
-    if (d.usable(workspace)?.role !== role) return refuse('not_entry', ENTRY_PAUSED)
+    // 备料时改了领取时长、同时做几张的，按此刻的算。
+    const principal = roleIn(d.home, role, workspace)
+    if (principal === null || d.usable(workspace)?.role !== role)
+      return refuse('not_entry', ENTRY_PAUSED)
+    const me: RoleCaller = { ...caller, principal }
+    const room = ownRoom(d, principal)
     const c = chatFacts(ledger, chat_id) as ChatFacts
     const actor = roleActor(role)
     const problems: Problem[] = []
@@ -105,9 +112,13 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
             : {}
         }
         case 'dispatch': {
-          const to = roster.find((r) => r.id === a.to)
+          const own = a.to === role
+          const to = own ? me.principal : roster.find((r) => r.id === a.to)
           if (to === undefined) return { message: NOT_IN_ROSTER }
           if (make === null || msgs.length === 0) return {}
+          const provenance = provenanceOf(c, msgs)
+          // 有空位的当场领走，不用再通知它自己。
+          const taken = own && room.free > 0
           const draft = () =>
             make({
               texts: textsOf(c, msgs),
@@ -116,18 +127,23 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
               assignee: to,
               title: a.title,
               readonly: a.readonly === true,
-              provenance: provenanceOf(c, msgs),
+              provenance,
               sign_off: a.sign_off === true,
+              taken,
             })
           let made = draft()
           // 编号只和账本里的比过，同一批的还没写进去。
           while (made.ok && ids.has(made.data.task_id)) made = draft()
           if (!made.ok) {
             if (made.error.kind === 'retryable') failed = made
-            return { message: made.error.message, left: made.error.details as RoomLeft }
+            const { error } = own && provenance !== undefined ? ownRefused(made) : made
+            return { message: error.message, left: error.details as RoomLeft }
           }
-          ids.add(made.data.task_id)
-          return { event: made.data.event, task: made.data.task_id }
+          const { event, task_id } = made.data
+          ids.add(task_id)
+          if (!taken) return { events: [event], task: task_id }
+          room.free--
+          return { events: [event, takeOwn(d, me, { task_id, workspace })], task: task_id }
         }
         case 'stop':
         case 'attach': {
@@ -140,8 +156,10 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
           const basis = { chat_id, msgs }
           if (a.op === 'stop') {
             sim.stopped = true
+            // 停掉的是自己手上的，空出来的位子后面就能用。
+            if (room.holds.delete(task.id)) room.free++
             return {
-              event: { ...base, type: 'task.cancelled', payload: { basis } },
+              events: [{ ...base, type: 'task.cancelled', payload: { basis } }],
               task: task.id,
             }
           }
@@ -165,7 +183,7 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
             actor,
           } as unknown as LedgerEvent
           sim.events = [...sim.events, pending]
-          return { event, task: task.id }
+          return { events: [event], task: task.id }
         }
       }
     }
@@ -179,7 +197,7 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
         problems.push({ action: i + 1, message, ...(isRoom(left) ? { left } : {}) })
         return
       }
-      if (r.event !== undefined) events.push(r.event)
+      events.push(...(r.events ?? []))
       done.push({
         op: a.op,
         msgs: mergeMsgs(a.msgs),
@@ -201,11 +219,11 @@ export function createRoute(d: EntryContext, taskMaker: TaskMaker): EntryService
     return ok({ events, done })
   }
 
-  return async (_caller, turn, actions) => {
+  return async (caller, turn, actions) => {
     const make = actions.some((a) => a.op === 'dispatch') ? await taskMaker(turn.workspace) : null
     return ok((at) => {
       if (make !== null && !make.ok) return make
-      return decide(turn, actions, make === null ? null : make.data, at)
+      return decide(caller, turn, actions, make === null ? null : make.data, at)
     })
   }
 }

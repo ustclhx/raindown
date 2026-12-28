@@ -30,7 +30,7 @@ import {
   submissionState,
 } from './task-parts.tsx'
 import { Checks, Delivered } from './task-review-view.tsx'
-import { confirmationLabel } from './task-shared.tsx'
+import { confirmationLabel, ENTRY_OWN_TEXT, isEntryOwn } from './task-shared.tsx'
 import type { ContextRef, PinnedNormView, TaskKnowledgeView, TaskPageModel } from './task-views.tsx'
 
 /** 任务页下半部分（redesign-web-ui D6）：目标与约定、经过和以前的结果、编号。只读，没有操作。 */
@@ -137,8 +137,8 @@ const Origin: FC<{ model: TaskPageModel }> = ({ model }) => {
     return (
       <span data-from-chat={basis.chat_id}>
         {nameOf(created_by, model.names)}（从一段
-        <TextLink href={chatHref(basis.chat_id)}>对话</TextLink>
-        里起的）
+        <TextLink href={chatHref(basis.chat_id)}>对话</TextLink>里
+        {isEntryOwn(model.task) ? ENTRY_OWN_TEXT : '起的'}）
       </span>
     )
   return nameOf(created_by, model.names)

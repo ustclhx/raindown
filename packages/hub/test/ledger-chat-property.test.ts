@@ -223,7 +223,8 @@ async function runSeed(seed: number) {
         (x) => x.chat === t.chat && x.by === t.role && x.to !== '' && x.notes < 6,
       )
       if (roll < 0.4 && fresh.length < 5) {
-        const to = pick(BOTS.filter((r) => r !== t.role))
+        // 也可以派给它自己。
+        const to = pick(BOTS)
         const id = `t-${seed}-${tasks.length + fresh.length}`
         made.push([me, chatTask(id, t.chat, [n], 'entry', to)])
         done.push({ op: 'dispatch', msgs: [n], task: id })
@@ -306,7 +307,7 @@ async function runSeed(seed: number) {
     const foreign = `t-${seed}-${t.chat}-${t.role}`
     reject(
       '停掉另一个项目的',
-      '只能动自己在这个对话里派出去的',
+      '只能动自己在这个对话里建的',
       [
         ...made,
         [me, cancelled(foreign, [t.chat, [n]], OTHER_WS)],

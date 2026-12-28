@@ -342,7 +342,7 @@ export function createChatChecks(q: {
 
   // ---------- 总入口补进、停掉 ----------
 
-  /** 角色写的补话和取消，要指得出是哪一轮的哪几句，而且只能动自己在这个对话里派出去、此后没变过的（D8）。 */
+  /** 角色写的补话和取消，要指得出是哪一轮的哪几句，而且只能动自己在这个对话里建的（派给别人的、给自己接的）、此后没变过的（D8）。 */
   function acted(d: Draft<'task.noted' | 'task.cancelled'>, ts: string, bound: number): Failure {
     const basis = d.payload.basis
     const role = parseRoleActor(d.actor)
@@ -359,12 +359,12 @@ export function createChatChecks(q: {
     if (!within(basis.msgs, t.msgs)) return invalid('依据的话不在这一轮里')
     const task = createdOf(d.task_id as string, bound)
     if (
-      task?.basis.via !== 'entry' ||
+      task === null ||
       task.basis.chat_id !== basis.chat_id ||
       task.workspace !== t.workspace ||
       task.actor !== d.actor
     )
-      return invalid('只能动自己在这个对话里派出去的任务')
+      return invalid('只能动自己在这个对话里建的任务')
     const changed = q.get(
       `SELECT 1 FROM events e JOIN tasks t ON t.id = e.task_id
         WHERE e.task_id = ? AND e.seq > ? AND e.seq < ? AND (e.type IN ${TASK_CHANGED_SQL}

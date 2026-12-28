@@ -16,6 +16,7 @@ import {
   DELIVERY_GOAL_MAX,
   type Did,
   ENTRY_DAILY_RELAYED_MAX,
+  ENTRY_SELF,
   type EntryPack,
   type ImportantThing,
   jsonBytes,
@@ -643,7 +644,7 @@ for (const [name, make] of Object.entries(subjects)) {
         expect(pack.owner.map(([, t]) => t)).toEqual([text])
         expect(pack).not.toHaveProperty('before')
         expect(pack.more).toMatch(/part=\d+$/)
-        if (pack.kind === 'entry') expect(pack.roster.length + (pack.roster_more ?? 0)).toBe(5)
+        if (pack.kind === 'entry') expect(pack.roster.length + (pack.roster_more ?? 0)).toBe(6)
         // 照 `more` 写的那一页翻，就是以前的话，不会再给一遍这一轮的资料。
         const from = Number(pack.more?.match(/part=(\d+)$/)?.[1])
         expect(s.pages(role, pack.id, from)[0]?.before?.at(-1)?.[0]).toBe('me')
@@ -1071,7 +1072,11 @@ for (const [name, make] of Object.entries(subjects)) {
       const s = await start()
       const { chat_id, pack } = await s.withEntry('发公告')
       expect(pack.kind).toBe('entry')
-      expect(pack.roster.map(([id]) => id)).toEqual(['aa', 'bb'])
+      expect(pack.roster.map(([id, , what]) => [id, what === ENTRY_SELF])).toEqual([
+        ['demo-bot', true],
+        ['aa', false],
+        ['bb', false],
+      ])
       expect(new TextEncoder().encode(JSON.stringify(pack)).length).toBeLessThanOrEqual(
         CHAT_PACK_MAX_BYTES,
       )
@@ -1081,6 +1086,57 @@ for (const [name, make] of Object.entries(subjects)) {
       const all = await s.next('demo-bot')
       expect(all.id).toBe(pack.id)
       expect(all.owner.map(([, text]) => text)).toEqual(['发公告', '先别发'])
+    })
+
+    test('派给自己：有空位的当场领走，满了的排队；回执、下一包、补、停都对；start 不收', async () => {
+      const s = await start()
+      const { chat_id, pack } = await s.withEntry('改首页错字', '补一页说明')
+      const own = (n: number, title: string) => ({
+        op: 'dispatch',
+        msgs: [n],
+        to: 'demo-bot',
+        title,
+      })
+      const before = s.view(chat_id)
+      const begin = await s.report('demo-bot', pack, { status: 'start', summary: '改错字' })
+      expect(codeOf(begin)).toBe('invalid_arguments')
+      if (!begin.ok) expect(begin.error.message).toContain('to 写你自己')
+      // 没写明收得懂的客户端读不了几张的回执：写之前就拒绝。
+      const both = [own(1, '改错字'), own(2, '写说明')]
+      expect(codeOf(await s.route(pack, both))).toBe('invalid_arguments')
+      expect(s.view(chat_id)).toEqual(before)
+      const body = {
+        status: 'route',
+        summary: '两件我来转',
+        actions: both,
+        idempotency_key: 'both',
+      }
+      const got = chatReportData.parse(
+        must(await s.report('demo-bot', pack, { ...body, tasks: true })),
+      )
+      // 收不懂的重发拿到普通回执，收得懂的照旧取回编号；谁也没有多建。
+      const { tasks: _tasks, ...plain } = got as typeof got & { tasks: unknown }
+      expect(must(await s.report('demo-bot', pack, body))).toEqual(plain)
+      expect(must(await s.report('demo-bot', pack, { ...body, tasks: true }))).toEqual(got)
+      const ids = s.view(chat_id).cards.map((c) => c.task.id) as [string, string]
+      expect('tasks' in got ? got.tasks : null).toEqual([
+        { title: '改错字', task_id: ids[0], claim_id: expect.any(String) },
+        { title: '写说明', task_id: ids[1], note: '手上的交了再领' },
+      ])
+      expect(s.view(chat_id).cards.map((c) => c.task.status)).toEqual(['running', 'queued'])
+      await s.say('demo-bot', '错字有两处', chat_id, ENTRY_WS)
+      const next = (await s.next('demo-bot')) as EntryPack
+      expect(next.roster[0]).toEqual(['demo-bot', '1/1', ENTRY_SELF])
+      expect(next.tasks?.map(([id, who]) => [id, who])).toEqual(ids.map((id) => [id, 'demo-bot']))
+      must(
+        await s.route(next, [
+          { op: 'attach', msgs: [3], task: ids[0] },
+          { op: 'stop', msgs: [3], task: ids[1] },
+        ]),
+      )
+      const after = s.view(chat_id).cards
+      expect(after[0]?.notes).toMatchObject([{ text: '错字有两处', from: 'entry' }])
+      expect(after.map((c) => c.task.status)).toEqual(['running', 'cancelled'])
     })
 
     test('一次回完：漏了一句、派给名单外的，整批不做；都对了一起生效', async () => {
