@@ -155,7 +155,7 @@ test('一次运行从有人提问、停下来到轮到你看：始终算一件�
   await everywhere([], [])
 }, 90_000)
 
-test('同名的两个人问一样的话：各处都是两问，名字带上标识；领了过期的提醒也是', async () => {
+test('同名的两个人问一样的话：各处都是两问，名字带上标识', async () => {
   const names = ['aa', 'bb'] as const
   for (const id of names) writePrincipal(h.home, id, fileOf({ ...LIVE_PEOPLE[id], name: '同名' }))
   const run = await f.start(flow, '写一份方案戊')
@@ -204,4 +204,27 @@ test('按别的项目筛选时没有它，标题也不算', async () => {
   expect(html).not.toContain(run)
   expect((await f.page('/ui/board?workspace=ws%2Fdemo')).html).toContain(`data-run-id="${run}"`)
   await f.decide(run, 'stop')
+}, 60_000)
+
+test('领了到时间没交：提醒上的按钮去那次运行，在那里换了人，提醒和“等你”都没有了', async () => {
+  const aa = LIVE_PEOPLE.aa as object
+  writePrincipal(h.home, 'aa', fileOf({ ...aa, claim_minutes: 30 }))
+  const run = await f.start(flow, '写一份方案庚')
+  const old = await f.claim('aa')
+  await clock.advance(40 * 60_000)
+  await everywhere([run], [])
+  const { html, text } = await f.page('/ui/inbox')
+  expect(text).toContain('示例甲（aa）')
+  expect(text).toContain('你可以到那次运行里换人；少这一份也够往下做的，也可以不要它。')
+  expect(text).not.toMatch(/放回待领|接管|去任务页换手|去处理：/)
+  expect(html).toMatch(
+    new RegExp(
+      `<a[^>]*href="/ui/runs/${run}"[^>]*data-run-link|data-run-link[^>]*href="/ui/runs/${run}"`,
+    ),
+  )
+  await f.decide(run, 'swap', { step: 'draft', seat: 1 }, { to: 'ee', stopped_claim: old.claim })
+  expect((await f.page('/ui/inbox')).html).not.toContain(run)
+  await everywhere([], [])
+  await f.decide(run, 'stop')
+  writePrincipal(h.home, 'aa', fileOf(aa))
 }, 60_000)

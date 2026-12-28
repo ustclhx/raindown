@@ -22,6 +22,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ReactNode } from 'react'
 import { z } from 'zod'
 import type { ConnectService } from '../connect/types.ts'
+import { flowBasisOf } from '../flows/basis.ts'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
 import { respond, statusOf } from '../ledger/routes.ts'
@@ -34,6 +35,7 @@ import { mountConnectPages } from './connect-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import { errorPages } from './error-views.tsx'
 import { type FlowPagesDeps, mountFlowPages } from './flow-routes.tsx'
+import { runHref } from './flow-words.ts'
 import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
@@ -258,6 +260,14 @@ async function boardModel(
       : null
     const project =
       suggestion?.project ?? (item.workspace === null ? null : projects.of(item.workspace))
+    // 工作流的停因、轮到他看，和没交的几种提醒，只能到那次运行里处理；提问照旧在任务页或这里回答。
+    const onRun =
+      item.source === 'flow'
+        ? item.source_ref
+        : item.task_id && (item.source === 'pick' || item.reason === 'claim_expired')
+          ? flowBasisOf(deps.ledger.getTask(item.task_id))?.run_id
+          : undefined
+    const run = onRun ? { run: runHref(onRun) } : {}
     if (folded) {
       // 建议条目只写提议的角色（账本里的标识，不是外部文字）。
       const by =
@@ -270,6 +280,7 @@ async function boardModel(
         title: item.source === 'suggestion' ? EXTERNAL_SUGGESTION : '含外部内容',
         body: by ? byText(by, await roleNames()) : '',
         external: true,
+        ...run,
       })
       continue
     }
@@ -292,6 +303,7 @@ async function boardModel(
       }
     }
     const entry: UiItem = {
+      ...run,
       project,
       item,
       // 建议条目的标签已写"建议"，标题不再重复。

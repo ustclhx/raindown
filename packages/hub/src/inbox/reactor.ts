@@ -6,7 +6,7 @@ import {
   type BlockedReason,
   clipText,
   type EventOf,
-  flowPersonName,
+  flowPersonTag,
   IMPORTANT_ACT_TEXT,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
@@ -22,7 +22,6 @@ import {
   parseYaml,
   principalFile,
   principalId,
-  readPrincipalsNow,
   readRegularFile,
   type TaskStatus,
   type TaskView,
@@ -176,6 +175,16 @@ export function pickTitle(goal: string, what = '没人来领'): string {
   return clipText(`${what}：${head}`, INBOX_TITLE_MAX)
 }
 
+/** 工作流的任务只能在那次运行里处理：提醒里写谁（名字带标识）、去哪。 */
+interface FlowReminder {
+  name: string
+  run_id: string
+}
+/** 和运行页的说法一致：没交的几种，能点的都是这两样。 */
+const FLOW_WAYS = '你可以到那次运行里换人；少这一份也够往下做的，也可以不要它。'
+const flowLink = (flow: FlowReminder | undefined) =>
+  flow === undefined ? [] : [`去处理：/ui/runs/${flow.run_id}`]
+
 /**
  * 没人来领条目的正文（D15）：只写账本里的事实——指给了哪个角色、从什么时候开始等、等了多久，
  * 以及使用者可以怎么处理；不写通知发没发成。附任务页与角色页的地址。角色此刻是否还在、还有没有权限
@@ -187,6 +196,7 @@ export function pickBody(p: {
   queued_at: string
   overdue_at: string
   pickup_minutes: number
+  flow?: FlowReminder | undefined
 }): string {
   const waited = Math.max(
     p.pickup_minutes,
@@ -198,12 +208,15 @@ export function pickBody(p: {
     [
       // 第一行与其他条目一样写来源，推送和接口照常带着；网页上不显示这一行。
       '来源：没人来领',
-      `这张任务指给了角色 ${p.role}，从 ${localMinute(p.queued_at)} 进入待领时起等了 ${waited} 分钟${planned}，一直没人来领。`,
+      `这张任务指给了${p.flow ? ` ${p.flow.name}` : `角色 ${p.role}`}，从 ${localMinute(p.queued_at)} 进入待领时起等了 ${waited} 分钟${planned}，一直没人来领。`,
       // 等待期间角色可能已被删除或撤掉凭据，这里不读角色文件，所以只说"如果还在、还有权限"。
       '任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。',
-      '你可以在任务页转给别的角色、点“领取”自己接手，或者取消。',
+      p.flow ? FLOW_WAYS : '你可以在任务页转给别的角色、点“领取”自己接手，或者取消。',
       `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
-      '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
+      p.flow
+        ? '有人来领、换了人或者不要这一份之后，这条提醒会自动关闭。'
+        : '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
+      ...flowLink(p.flow),
     ].join('\n'),
     INBOX_BODY_MAX,
   )
@@ -225,15 +238,17 @@ export function awaitBody(p: {
   started: string
   since: string
   overdue_at: string
+  flow?: FlowReminder | undefined
 }): string {
   const waited = Math.floor((Date.parse(p.overdue_at) - Date.parse(p.since)) / 60_000)
   return clipText(
     [
       '来源：没来取',
-      `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}，角色 ${p.role} 等了 ${waited} 分钟还没来取。`,
+      `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}，${p.flow ? `${p.flow.name} ` : `角色 ${p.role} `}等了 ${waited} 分钟还没来取。`,
       '它要是已经在做，不用管，交了会自动关闭。',
-      '不想等的话，可以在任务页转给别的角色，或者自己接管。',
+      p.flow ? `不想等的话，${FLOW_WAYS}` : '不想等的话，可以在任务页转给别的角色，或者自己接管。',
       `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
+      ...flowLink(p.flow),
     ].join('\n'),
     INBOX_BODY_MAX,
   )
@@ -297,18 +312,27 @@ export function expiredBody(p: {
   name: string | null
   claimed_at: string | null
   due_at: string
+  flow?: FlowReminder | undefined
 }): string {
   const roleId = parseRoleActor(p.claimant)
-  const who =
-    roleId === null ? p.claimant : p.name === null ? `角色 ${roleId} ` : `角色「${p.name}」`
+  const who = p.flow
+    ? `${p.flow.name} `
+    : roleId === null
+      ? p.claimant
+      : p.name === null
+        ? `角色 ${roleId} `
+        : `角色「${p.name}」`
   return clipText(
     [
       '来源：领取到期',
-      `${who}领了这个任务，到截止时间还没交结果。任务已经停下来等你安排，不会自动交给别人。`,
+      `${who}领了这个任务，到截止时间还没交结果。${p.flow ? '它再交也不收了，要你安排。' : '任务已经停下来等你安排，不会自动交给别人。'}`,
       ...(p.claimed_at === null ? [] : [`领取时间：${localMinute(p.claimed_at)}`]),
       `截止时间：${localMinute(p.due_at)}`,
-      '你可以自己接管接着做，转给别的角色，或者放回待领让能领的角色重新领；不需要了也可以取消任务。',
+      p.flow
+        ? FLOW_WAYS
+        : '你可以自己接管接着做，转给别的角色，或者放回待领让能领的角色重新领；不需要了也可以取消任务。',
       '处理之后这条提醒会自动关闭。',
+      ...flowLink(p.flow),
     ].join('\n'),
     INBOX_BODY_MAX,
   )
@@ -417,11 +441,12 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     write(...closes, expiredDraft(task, e))
   }
 
-  /** 角色怎么称呼；工作流的任务按运行页的叫法，重名的带上标识（add-flows D12）。 */
-  const nameOf = (task: TaskView, id: string): string | null => {
-    const name = principalDisplayName(o.home, id)
-    if (name === null || o.home === undefined || flowBasisOf(task) === null) return name
-    return flowPersonName(readPrincipalsNow(o.home).principals, id)
+  /** 工作流的任务：提醒里写谁、去哪次运行；普通任务没有。 */
+  const flowOf = (task: TaskView, role: string): FlowReminder | undefined => {
+    const run_id = flowBasisOf(task)?.run_id
+    return run_id === undefined
+      ? undefined
+      : { run_id, name: flowPersonTag(principalDisplayName(o.home, role), role) }
   }
 
   function expiredDraft(task: TaskView, e: EventOf<'task.claim_expired'>): EventInput {
@@ -439,9 +464,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         title: blockedTitle(task, 'claim_expired'),
         body: expiredBody({
           claimant,
-          name: roleId === null ? null : nameOf(task, roleId),
+          name: roleId === null ? null : principalDisplayName(o.home, roleId),
           claimed_at: claim?.claimed_at ?? null,
           due_at: e.payload.due_at,
+          flow: flowOf(task, roleId ?? claimant),
         }),
         // 到期卡住不接受回答（账本拒绝），只能换手或取消：条目上没有回复动作。
         actions: [],
@@ -459,7 +485,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   function blockedDraft(task: TaskView, e: EventOf<'task.blocked'>): EventInput {
     const p = e.payload
     // 工作流里几个人可能同时问一样的话：写明是谁。
-    const asker = flowBasisOf(task) === null ? null : nameOf(task, parseRoleActor(e.actor) ?? '')
+    const asker = flowOf(task, parseRoleActor(e.actor) ?? e.actor)?.name
     return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
@@ -471,7 +497,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         title: blockedTitle(task, p.reason),
         body: clipText(
           p.approval === undefined
-            ? `${asker === null ? '' : `来自：${asker}\n`}${blockedText(p)}`
+            ? `${asker === undefined ? '' : `来自：${asker}\n`}${blockedText(p)}`
             : approvalBody({
                 actor: e.actor,
                 name: principalDisplayName(o.home, parseRoleActor(e.actor) ?? ''),
@@ -575,6 +601,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const waiting = e.payload.claim_id !== undefined
     if (!waiting && plan === null) return null
     const { role } = e.payload
+    const flow = flowOf(task, role)
     return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
@@ -585,13 +612,14 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         title: pickTitle(task.contract.goal, waiting ? awaitOverdueText(queued.type) : undefined),
         body:
           plan === null
-            ? awaitBody({ role, started: queued.type, since: queued.ts, overdue_at: e.ts })
+            ? awaitBody({ role, started: queued.type, since: queued.ts, overdue_at: e.ts, flow })
             : pickBody({
                 task_id: task.id,
                 role,
                 queued_at: queued.ts,
                 overdue_at: e.ts,
                 pickup_minutes: plan.pickup_minutes,
+                flow,
               }),
         // 换手、自己领、取消都在任务页做：条目上没有回复动作。
         actions: [],

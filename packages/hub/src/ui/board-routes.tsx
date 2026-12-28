@@ -150,7 +150,7 @@ export function createBoard(deps: BoardDeps) {
   /** 当前这一版是不是本人在平台上签收、退回的：退回后交了新版的不再提。 */
   const platformDecision = (task: TaskView): BoardCard['platform_decision'] => {
     if (task.status !== 'done' && task.status !== 'running') return null
-    const sub = ledger.taskSubmissions(task.id).at(-1)
+    const sub = ledger.latestDecision(task.id)
     const answer = sub?.decision?.platform_answer
     if (!answer || (sub?.state !== 'accepted' && sub?.state !== 'returned')) return null
     return { kind: sub.state, platform: answer.platform, at: answer.answered_at }
@@ -174,7 +174,11 @@ export function createBoard(deps: BoardDeps) {
       status: task.status,
       stage,
       // 没人来领、等它来取、没来取时补一句说明（add-bot-access D13、add-bot-connect D16）。
-      note: taskStageNote(task, stage, task.status === 'running' ? ledger.taskEvents(task.id) : []),
+      note: taskStageNote(
+        task,
+        stage,
+        task.status === 'running' ? ledger.taskStageEvents(task.id) : [],
+      ),
       column: boardColumn(task, stage),
       who,
       blocked_reason: blocked?.reason ?? null,
@@ -194,38 +198,59 @@ export function createBoard(deps: BoardDeps) {
     }
   }
 
+  // 看板不列试单（add-role-claims D6）：与项目筛选一样在截断之前。
+  const listed = (workspace: string | null) => ({
+    ...(workspace === null ? {} : { workspace }),
+    trial: 'exclude' as const,
+  })
+  const openTasks = (workspace: string | null): TaskView[] =>
+    ledger
+      .listTasks({ ...listed(workspace), open_only: true, limit: -1 })
+      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
+  // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
+  const doneTasks = (workspace: string | null): TaskView[] =>
+    ledger.recentFinishedTasks({ ...listed(workspace), limit: BOARD_DONE_LIMIT })
   /** 看板上的任务，完成的在后。 */
-  const tasksOn = (workspace: string | null): TaskView[] => {
-    // 看板不列试单（add-role-claims D6）：与项目筛选一样在截断之前。
-    const filter = { ...(workspace === null ? {} : { workspace }), trial: 'exclude' as const }
-    return [
-      ...ledger
-        .listTasks({ ...filter, open_only: true, limit: -1 })
-        .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0)),
-      // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
-      ...ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT }),
-    ]
-  }
+  const tasksOn = (workspace: string | null): TaskView[] => [
+    ...openTasks(workspace),
+    ...doneTasks(workspace),
+  ]
 
-  /** 只要数目的（导航、项目列表）用它：每张任务在哪一列、哪几次运行在等你，不读结果单，也不拼卡片。 */
+  /**
+   * 只要数目的（导航、项目列表）用它：每张任务在哪一列、哪几次运行在等你，不读结果单，也不拼卡片。
+   * `project` 是筛了这个项目以后的：完成的按它自己的上限取，和项目页、筛选后的看板一样，别的项目完成多少张不影响它。
+   */
   const count = async () => {
-    const tasks = tasksOn(null)
-    const runs = deps.flows?.waitingRuns(null) ?? []
-    const { cards, progress } = gather(
-      tasks.map((t) => ({
-        id: t.id,
-        workspace: t.workspace,
-        column: boardColumn(t, readTaskStage(ledger, t)),
-      })),
-      (await deps.progress?.view()) ?? NO_PROGRESS,
-      runs,
-    )
-    const waiting =
-      ledger.listSuggestions({ state: 'pending' }).length +
-      runs.length +
-      cards.filter((c) => c.column === 'waiting_you').length +
-      (progress?.entries ?? []).filter((e) => PROGRESS_COLUMN[e.state] === 'waiting_you').length
-    return { cards, runs, waiting }
+    const open = openTasks(null).map((t) => ({
+      id: t.id,
+      workspace: t.workspace,
+      column: boardColumn(t, readTaskStage(ledger, t)),
+    }))
+    const allRuns = deps.flows?.waitingRuns(null) ?? []
+    const view = (await deps.progress?.view()) ?? NO_PROGRESS
+    const tally = (workspace: string | null) => {
+      const inIt = (x: { workspace: string }) => workspace === null || x.workspace === workspace
+      const runs = allRuns.filter(inIt)
+      const { cards, progress } = gather(
+        [
+          ...open.filter(inIt),
+          ...doneTasks(workspace).map((t) => ({ id: t.id, column: 'done' as const })),
+        ],
+        view,
+        runs,
+      )
+      const inColumn = (column: BoardCard['column']) =>
+        cards.filter((c) => c.column === column).length
+      return { waiting: runs.length + inColumn('waiting_you'), doing: inColumn('doing'), progress }
+    }
+    const { waiting, progress } = tally(null)
+    return {
+      waiting:
+        ledger.listSuggestions({ state: 'pending' }).length +
+        waiting +
+        (progress?.entries ?? []).filter((e) => PROGRESS_COLUMN[e.state] === 'waiting_you').length,
+      project: (workspace: string) => tally(workspace),
+    }
   }
 
   /** 看板上的全部东西；`workspace` 为 null 时不筛项目。 */

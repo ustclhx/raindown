@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { ENDPOINTS, type EndpointDef } from '@raindown/core'
+import { ENDPOINTS, type EndpointDef, showTaskQuery } from '@raindown/core'
 import { z } from 'zod'
 import { CELL_REQUESTS } from './guard-cells.ts'
 import {
@@ -108,6 +108,16 @@ describe('收件箱事件只给本人（真实中枢）', () => {
     cleanRoots(roots)
   })
 
+  const open = (path: string, caller: CallerName) => {
+    const token = h.tokens[caller]
+    return fetch(`${h.hub.url}${path}`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(caller === 'downgraded' ? { 'X-Raindown-Actor': 'claude' } : {}),
+      },
+    })
+  }
+
   async function read(
     path: string,
     caller: CallerName,
@@ -115,13 +125,7 @@ describe('收件箱事件只给本人（真实中枢）', () => {
     ofTask = last.ofTask,
   ): Promise<string> {
     if (def.stream !== 'sse') return (await h.call(path, caller)).text
-    const token = h.tokens[caller]
-    const res = await fetch(`${h.hub.url}${path}`, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(caller === 'downgraded' ? { 'X-Raindown-Actor': 'claude' } : {}),
-      },
-    })
+    const res = await open(path, caller)
     if (res.status !== 200) return await res.text()
     const reader = sseReader(res)
     const until = path.includes('task_id=') ? ofTask : last.ofAll
@@ -182,4 +186,47 @@ describe('收件箱事件只给本人（真实中枢）', () => {
       }
     }, 30_000)
   }
+
+  test('先连上事件流再交：实时推来的长文，本人是全文，别的身份只有多少字', async () => {
+    const after = await h.seq()
+    const live = await Promise.all(
+      CALLERS.map(async (caller) => ({
+        caller,
+        res: await open(`/v1/events?after=${after}`, caller),
+      })),
+    )
+    const { id } = await h.submittedDoc()
+    const got: Record<string, string> = {}
+    for (const { caller, res } of live) {
+      if (res.status !== 200) {
+        got[caller] = hasGuardDoc(await res.text()) ? '全文' : '连不上'
+        continue
+      }
+      const reader = sseReader(res)
+      let text = ''
+      while (!(text.includes(id) && text.includes('event: task.submitted')))
+        text += `${await reader.next()}\n\n`
+      await reader.cancel()
+      got[caller] = hasGuardDoc(text) ? '全文' : text.includes(GUARD_DOC_WORDS) ? '多少字' : '没有'
+    }
+    expect(got).toEqual({
+      user: '全文',
+      downgraded: '多少字',
+      bound: '多少字',
+      role: '连不上',
+      key: '连不上',
+      none: '连不上',
+    })
+  }, 30_000)
+
+  /** 分段从查询的模式里取：以后新加的一段也在这里核。 */
+  test('任务详情的每一种分段：长文都只有本人读得到', async () => {
+    const full: string[] = []
+    for (const section of showTaskQuery.shape.section.unwrap().options)
+      for (const caller of CALLERS) {
+        const { text } = await h.call(`/v1/tasks/${doc.task}?section=${section}`, caller)
+        if (hasGuardDoc(text)) full.push(`${section} ${caller}`)
+      }
+    expect(full).toEqual(['events user'])
+  }, 30_000)
 })

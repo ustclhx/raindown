@@ -15,6 +15,7 @@ import {
   fail,
   flowDecision,
   flowPersonName,
+  flowPersonTag,
   flowSeats,
   flowTemplates,
   hasActCapability,
@@ -541,10 +542,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   // ---------- 收件箱 ----------
 
   /** 停下了的、轮到使用者看的，各自由哪条事件引起；结束了是 null。收件箱和“等你”都从这里来。不读结果单。 */
-  function mattersOf(run_id: string) {
+  function mattersOf(run_id: string, people = peopleNow()) {
     const row = ledger.flowRun(run_id)
-    const facts = row === null ? null : factsOf(run_id)
-    const r = row?.state === 'running' ? reader(run_id) : null
+    const facts = row === null ? null : factsOf(run_id, people)
+    const r = row?.state === 'running' ? reader(run_id, people) : null
     if (row === null || facts === null || r === null) return null
     // 话里可能引了带外部标记的内容，整条跟着带标记。
     const marked = facts.external[0]
@@ -582,7 +583,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   }
 
   function inbox(run_id: string): FlowInboxItem[] {
-    const m = mattersOf(run_id)
+    const people = peopleNow()
+    const roles = people.roles.map((p) => ({ ...p, name: flowPersonTag(p.name, p.id) }))
+    const m = mattersOf(run_id, { ...people, roles })
     if (m === null) return []
     const item = (id: string, source_seq: number, what: string, message: string) => ({
       item_id: `flow.${id}`,

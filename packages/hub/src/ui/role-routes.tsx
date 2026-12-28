@@ -142,7 +142,7 @@ export interface RolePagesDeps {
     | 'roleExperienceRows'
     | 'taskSubmissions'
     | 'roleHeldTasks'
-    | 'taskEvents'
+    | 'taskStageEvents'
     | 'taskObservation'
   >
   home: string

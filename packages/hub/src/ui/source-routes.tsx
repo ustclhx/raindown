@@ -574,13 +574,10 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const sources = all ?? []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
     const board = await deps.board?.count()
-    const cards = board?.cards
     const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
       const suggestions = pending.filter((s) => s.workspace === ref).length
-      const inColumn = (column: 'waiting_you' | 'doing') =>
-        cards?.filter((t) => t.workspace === ref && t.column === column).length ?? null
-      const waiting = inColumn('waiting_you')
+      const tasks = board?.project(ref)
       return {
         ref,
         name: names.of(ref),
@@ -588,11 +585,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,
         suggestions,
-        waiting:
-          waiting === null
-            ? null
-            : waiting + suggestions + (board?.runs.filter((r) => r.workspace === ref).length ?? 0),
-        doing: inColumn('doing'),
+        waiting: tasks === undefined ? null : tasks.waiting + suggestions,
+        doing: tasks?.doing ?? null,
       }
     })
     return gate.page(

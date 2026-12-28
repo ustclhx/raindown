@@ -61,3 +61,38 @@ test('数“等你”时一次也不读结果单，也不拼运行页；看板�
   await h.decide(run, { op: 'seen', step: 'read' })
   expect(await counted()).toBe(0)
 }, 60_000)
+
+test('退回以后、再交之前：数数和拼卡片时，账本给出来的东西里都没有稿子正文', async () => {
+  const h = await fresh()
+  const run = await h.start(WS, threeDrafts())
+  const text = { fields: { plan: '# 稿子\n\n只在正文里的一句' }, summary: '只在结论里的一句' }
+  for (const n of [1, 2, 3]) await h.submit(run, 'draft', n, text)
+  await h.submit(run, 'merge', 1, text)
+  await h.submit(run, 'review', 1, { verdict: 'fix' })
+  await h.claim(run, 'merge')
+  const board = createBoard({
+    ledger: h.store,
+    home: h.home,
+    registeredSecrets: NO_REGISTERED_SECRETS,
+    flows: h.service,
+    now: h.clock.now,
+  })
+  const merge = h.taskOf(run, 'merge')
+  // 账本的每个方法都看，不只盯几个：换一个方法来读也会被发现。
+  const names = Object.entries(h.store).flatMap(([k, v]) => (typeof v === 'function' ? [k] : []))
+  const spies = names.map((name) => [name, spyOn(h.store, name as 'taskEvents')] as const)
+  const gave = () =>
+    spies.flatMap(([name, s]) =>
+      /只在(正文|结论)里的一句/.test(JSON.stringify(s.mock.results.map((r) => r.value)) ?? '')
+        ? [name]
+        : [],
+    )
+  expect(await board.waiting()).toBe(0)
+  expect(gave()).toEqual([])
+  await board.read(null)
+  expect(gave()).toEqual([])
+  // 反向：真读了正文，这里看得出来。
+  h.store.taskEvents(merge)
+  expect(gave()).toEqual(['taskEvents'])
+  for (const [, s] of spies) s.mockRestore()
+}, 60_000)

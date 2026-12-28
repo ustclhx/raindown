@@ -50,6 +50,7 @@ const TASK_READS = [
   'knowledgeSignalEvents',
   'latestBotsReport',
   'latestDailyReport',
+  'latestDecision',
   'latestEvent',
   'latestKnowledgeReport',
   'latestTaskEvent',
@@ -83,6 +84,7 @@ const TASK_READS = [
   'taskReplies',
   'taskRev',
   'taskRound',
+  'taskStageEvents',
   'taskSubmissions',
   'trialRun',
   'withTaskSnapshot',
@@ -343,7 +345,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/task-stage.ts': [
     '只算阶段，任务由调用方判过',
-    { taskEvents: 1, taskObservation: 1, taskSubmissions: 1 },
+    { latestDecision: 1, taskObservation: 1, taskStageEvents: 1 },
   ],
   'hub/src/ledger/tasks.ts': [
     '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；其余只给使用者',
@@ -418,20 +420,20 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ui/app.tsx': [
     OWNER,
-    { getInboxItem: 1, getSuggestion: 3, listInboxItems: 1, taskEvents: 2 },
+    { getInboxItem: 1, getSuggestion: 3, getTask: 1, listInboxItems: 1, taskEvents: 2 },
   ],
   'hub/src/ui/board-routes.tsx': [
     OWNER,
     {
       getTask: 2,
+      latestDecision: 1,
       listInboxItems: 1,
       listSuggestions: 2,
       listTasks: 1,
       recentFinishedTasks: 1,
       taskClaims: 1,
-      taskEvents: 1,
       taskObservation: 1,
-      taskSubmissions: 1,
+      taskStageEvents: 1,
     },
   ],
   'hub/src/ui/knowledge-routes.tsx': [OWNER, { autoAppliedSuggestions: 1, listSuggestions: 1 }],
