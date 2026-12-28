@@ -1078,7 +1078,8 @@ for (const [name, make] of Object.entries(subjects)) {
       await s.say('demo-bot', '算了', chat_id, ENTRY_WS)
       const stop = await s.next('demo-bot')
       must(await s.bot.startTask(task))
-      must(await s.bot.submit(task, { summary: '核对好了' }))
+      const seen_note = s.view(chat_id).cards[0]?.notes.at(-1)?.note_id as string
+      must(await s.bot.submit(task, { summary: '核对好了', seen_note }))
       expect(codeOf(await s.route(stop, [{ op: 'stop', msgs: [3], task }]))).toBe('route_rejected')
       expect(s.view(chat_id).cards[0]?.task.status).toBe('done')
     })
@@ -1401,7 +1402,7 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(s.card()?.approvals).toMatchObject([{ state: 'void', why: 'note' }])
     })
 
-    test('补话：同一次提交只记一条；没看过的写满就不收；交了以后不收，写明该怎么办', async () => {
+    test('补话：同一次提交只记一条；没确认过的写满就不收，领过也不行；交了以后不收，写明该怎么办', async () => {
       const s = await withTask()
       const add = (text: string, key: string) => s.notes.add(s.task, { text, key })
       expect(must(await add('一句', 'a'))).toEqual(must(await add('一句', 'a')))
@@ -1413,11 +1414,11 @@ for (const [name, make] of Object.entries(subjects)) {
       const full = await add('第 11 句', 'k11')
       expect(codeOf(full)).toBe('note_refused')
       expect(roomLeft.parse(detailsOf(full))).toEqual({ chars_left: 0 })
-      // 看过之后可以接着补；交了就不行了。
+      // 只领过不算看过；带回编号交了，就不能再补。
       must(await s.bot.startTask(s.task))
-      expect(codeOf(await add('第 11 句', 'k11'))).toBe('ok')
-      must(await s.bot.startTask(s.task))
-      must(await s.bot.submit(s.task, { summary: '好了' }))
+      expect(codeOf(await add('第 11 句', 'k11'))).toBe('note_refused')
+      const seen_note = s.card()?.notes.at(-1)?.note_id as string
+      must(await s.bot.submit(s.task, { summary: '好了', seen_note }))
       expect(codeOf(await add('还有', 'z'))).toBe('note_refused')
       expect(s.card()?.note_refusal).not.toBeNull()
     })
@@ -1433,7 +1434,7 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(bytes).toBeGreaterThan(0)
     })
 
-    test('没看过补话就交：不收，给全文和编号；带旧编号再退，带最新的才收', async () => {
+    test('没看过补话就交：不收，给全文和编号；带旧编号再退、只给后面那句，带最新的才收', async () => {
       const s = await withTask()
       const add = async (text: string) =>
         must(await s.notes.add(s.task, { text, key: text })).note_id
@@ -1448,7 +1449,7 @@ for (const [name, make] of Object.entries(subjects)) {
       const old = await submit(first)
       expect(codeOf(old)).toBe('notes_unread')
       expect(notesUnread.parse(detailsOf(old))).toEqual({
-        notes: ['只看台湾', '按周分'],
+        notes: ['按周分'],
         seen_note: second,
       })
       expect(s.card()?.task.status).toBe('running')
@@ -1456,7 +1457,7 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(s.card()?.task.status).toBe('done')
     })
 
-    test('转给别人以后，补过的话对新的人都算没看过；重新领取就算看过', async () => {
+    test('页面上只写取走没有：来领过就写给它了；转给别人以后重新算', async () => {
       const s = await withTask()
       must(await s.notes.add(s.task, { text: '只看台湾', key: 'n' }))
       must(await s.bot.startTask(s.task))
@@ -1464,7 +1465,8 @@ for (const [name, make] of Object.entries(subjects)) {
       must(await s.owner.handOff(s.task, 'cc'))
       expect(s.card()?.notes).toMatchObject([{ seen: false }])
       must(await s.bot.startTask(s.task))
-      must(await s.bot.submit(s.task, { summary: '好了' }))
+      const seen_note = s.card()?.notes.at(-1)?.note_id as string
+      must(await s.bot.submit(s.task, { summary: '好了', seen_note }))
     })
   })
 }

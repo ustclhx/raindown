@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { APPROVAL_DETAIL_MAX, APPROVAL_TARGET_MAX } from '@raindown/core'
-import { talkBrief } from '../src/delivery/notes.ts'
+import { submitProblem } from '../src/ledger/approvals.ts'
+import { talkRoom, talkTask } from '../src/ledger/brief-room.ts'
 import { REGISTERED, type ResponseJson } from './delivery-fixtures.ts'
 import { startTarget } from './probe-target.ts'
 import { AA, AA2, BB, PAY, PUBLISH, probed, type TalkEnv, talkEnv } from './talk-fixtures.ts'
 
 /**
  * 点头和补话守不守得住（add-conversation design D11–D13）：看着原因才签得了、断开以后旧的同意用不了、补话
- * 真的给出去才算看过、断开不碰别的提醒、写进去的就是他说的。
+ * 带回编号才算看过、断开不碰别的提醒、写进去的就是他说的。
  */
 
 let t: TalkEnv
@@ -165,71 +166,146 @@ describe('撤了凭据，旧的同意就用不了：关点头那条没写进账�
   })
 })
 
-describe('补话真的给出去，才算看过', () => {
+describe('补话只有带回编号才算看过', () => {
   beforeEach(() => start())
-  /** 目标很长、问了一件短的，再按还剩的字节补满一句。 */
-  async function full() {
-    const r = await t.running({ goal: '𠮷'.repeat(900) })
-    const { approval_id } = (await t.ask(r.id, r.claim, PAY)).body.data
-    const no = await t.notes.add(r.id, { text: '𠮷'.repeat(1900), key: t.fresh() })
+  const add = async (id: string, text: string) =>
+    t.e.must(await t.notes.add(id, { text, key: t.fresh() })).note_id
+  /** 照还剩的字节补满一句。 */
+  async function fill(id: string) {
+    const no = await t.notes.add(id, { text: '𠮷'.repeat(1900), key: t.fresh() })
     const left = no.ok ? 0 : (no.error.details as { bytes_left: number }).bytes_left
     const text = `${'𠮷'.repeat(Math.floor(left / 4))}${'a'.repeat(left % 4)}`
-    t.e.must(await t.notes.add(r.id, { text, key: t.fresh() }))
-    return { ...r, approval_id, text }
+    await add(id, text)
+    return text
+  }
+  const unread = (r: { body: ResponseJson }) => {
+    expect(code(r)).toBe('notes_unread')
+    return r.body.error.details as { notes: string[]; seen_note: string }
   }
 
   test('等点头时刚好补满一句：不同意、同意、换人以后再领，正文都在', async () => {
     for (const how of ['declined', 'agreed', 'reassign'] as const) {
-      const r = await full()
+      const r = await t.running({ goal: '𠮷'.repeat(900) })
+      const { approval_id } = (await t.ask(r.id, r.claim, PAY)).body.data
+      const text = await fill(r.id)
+      expect(t.talk(r.id).notes[0]?.seen).toBe(false)
       if (how === 'reassign') await t.handoff(r.id, 'reassign', 'bb')
-      else await t.decide(r.id, r.approval_id, how)
+      else await t.decide(r.id, approval_id, how)
       const next = await t.claim(r.id, how === 'reassign' ? BB : AA)
-      expect([how, next.brief.notes]).toEqual([how, { unread: [r.text] }])
+      expect([how, next.brief.notes.unread]).toEqual([how, [text]])
       expect(t.talk(r.id).notes[0]?.seen).toBe(true)
       expect(Buffer.byteLength(JSON.stringify(next.brief))).toBeLessThanOrEqual(8192)
     }
   })
 
-  test('好几句只放得下最近的：没给的仍是没看过，交的时候按次序给完才收', async () => {
-    const r = await t.running()
-    for (const c of 'abcde') {
-      await t.note(r.id, c.repeat(900))
-      await t.claim(r.id)
+  test('刚好补满，领取写下以后、说明排好之前又来一句：先补的那句仍给全，新的交的时候给', async () => {
+    const r = await t.running({ goal: '𠮷'.repeat(900) })
+    // 先留出后面那句的地方，合起来刚好满。
+    const late = '新的'
+    const text = await fillLess(r.id, late)
+    let added: Promise<string> | undefined
+    t.during.run = () => {
+      added = add(r.id, late)
     }
-    await t.handoff(r.id, 'reassign', 'bb')
-    const { brief, claim } = await t.claim(r.id, BB)
-    expect(brief.notes).toEqual({ unread: ['d'.repeat(900), 'e'.repeat(900)], more: 3 })
-    expect(t.talk(r.id).notes.map((n) => n.seen)).toEqual([false, false, false, true, true])
-    const given: string[] = []
-    let seen_note: string | undefined
-    for (;;) {
-      const no = await t.submit(r.id, claim, seen_note ? { seen_note } : {}, BB)
-      if (no.body.ok) break
-      expect(code(no)).toBe('notes_unread')
-      given.push(...no.body.error.details.notes)
-      seen_note = no.body.error.details.seen_note
-    }
-    expect(given).toEqual(['a'.repeat(900), 'b'.repeat(900), 'c'.repeat(900)])
-    expect(t.status(r.id)).toBe('done')
-    expect(t.talk(r.id).notes.every((n) => n.seen)).toBe(true)
+    const next = await t.claim(r.id)
+    await added
+    expect(next.brief.notes).toMatchObject({ unread: [text], more: 1 })
+    expect(Buffer.byteLength(JSON.stringify(next.brief))).toBeLessThanOrEqual(8192)
+    const { seen_note } = next.brief.notes
+    const no = unread(await silent(() => t.submit(r.id, next.claim, { seen_note })))
+    expect(no.notes).toEqual([late])
+    expect((await t.submit(r.id, next.claim, { seen_note: no.seen_note })).status).toBe(200)
     t.rebuilt()
   })
-})
+  /** 补到再来一句 `late` 就刚好满。 */
+  async function fillLess(id: string, late: string) {
+    const events = t.e.store.taskEvents(id)
+    let [low, high] = [0, 1900]
+    const text = (n: number) => `先补的${'𠮷'.repeat(n)}`
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (talkRoom(talkTask(events), [], [text(mid), late]) >= 0) low = mid
+      else high = mid - 1
+    }
+    await add(id, text(low))
+    return text(low)
+  }
 
-test('刚领走、说明还没排好时又补一句：先给算作给过的那几句，新的一句交的时候给', async () => {
-  await start()
-  const r = await t.running({ goal: '𠮷'.repeat(900) })
-  const old = 'a'.repeat(1900)
-  t.e.must(await t.notes.add(r.id, { text: old, key: t.fresh() }))
-  await t.claim(r.id)
-  t.e.must(await t.notes.add(r.id, { text: 'b'.repeat(1900), key: t.fresh() }))
-  // 这时排出来的说明，和领取时排的一样有前一句。
-  const claim = t.e.store.activeClaim(r.id)
-  if (claim === null) throw new Error('没有领取')
-  const brief = talkBrief(claim, t.e.store.taskEvents(r.id), 8000)
-  expect(brief?.notes).toEqual({ unread: [old], more: 1 })
-  const no = await t.submit(r.id, claim.claim_id)
-  expect(no.body.error.details.notes).toEqual(['b'.repeat(1900)])
+  test('同一个角色两份凭据同一刻领、领取的回复丢了：下一次领取照样给全文，没带编号不收', async () => {
+    const r = await t.running()
+    const text = `${'甲'.repeat(1100)}只做下午场`
+    await add(r.id, text)
+    const path = `/v1/tasks/${r.id}/claim`
+    const both = await Promise.all([AA, AA2].map((c) => t.e.roleCall(c, 'POST', path, {})))
+    const got = both.filter((x) => x.body.ok)
+    expect(got.length).toBeGreaterThan(0)
+    for (const x of got) expect(x.body.data.brief.notes.unread).toEqual([text])
+    // 这次的回复当作没收到。
+    await t.claim(r.id, AA2)
+    const next = await t.claim(r.id)
+    expect(next.brief.notes.unread).toEqual([text])
+    for (let i = 0; i < 2; i++)
+      expect(unread(await silent(() => t.submit(r.id, next.claim))).notes).toEqual([text])
+    const { seen_note } = next.brief.notes
+    expect((await t.submit(r.id, next.claim, { seen_note })).status).toBe(200)
+  })
+
+  test('好几句一次给不完：换了人从最早的给起，写明还有几条，带回一批给下一批，给完才收', async () => {
+    const r = await t.running({ owner_sign_off: true })
+    let { claim } = r
+    for (const c of 'abcde') {
+      const seen_note = await add(r.id, c.repeat(900))
+      const sent = await t.submit(r.id, claim, { seen_note })
+      const { submission_id } = sent.body.data.submission
+      await t.e.post(`/v1/tasks/${r.id}/return`, { submission_id, reason: '再改改' })
+      ;({ claim } = await t.claim(r.id))
+    }
+    await t.handoff(r.id, 'reassign', 'bb')
+    expect(t.talk(r.id).notes.some((n) => n.seen)).toBe(false)
+    const next = await t.claim(r.id, BB)
+    expect(next.brief.notes).toMatchObject({ unread: ['a'.repeat(900), 'b'.repeat(900)], more: 3 })
+    expect(t.talk(r.id).notes.every((n) => n.seen)).toBe(true)
+    const given: string[] = []
+    let { seen_note } = next.brief.notes
+    for (;;) {
+      const no = await t.submit(r.id, next.claim, { seen_note }, BB)
+      if (no.body.ok) break
+      const more = unread(no)
+      given.push(...more.notes)
+      seen_note = more.seen_note
+    }
+    expect(given).toEqual(['c'.repeat(900), 'd'.repeat(900), 'e'.repeat(900)])
+    expect(t.status(r.id)).toBe('verifying')
+    t.rebuilt()
+  })
+
+  test('编造的、别的任务的编号：给正文，不收；翻历史看得到话，拿不到编号', async () => {
+    const other = await t.running()
+    const theirs = await add(other.id, '别的任务')
+    const r = await t.running()
+    const mine = await add(r.id, '只看台湾')
+    for (const seen_note of [theirs, `n-${'0'.repeat(16)}`])
+      expect(unread(await silent(() => t.submit(r.id, r.claim, { seen_note })))).toEqual({
+        notes: ['只看台湾'],
+        seen_note: mine,
+      })
+    const history = await t.e.roleCall(AA, 'GET', `/v1/tasks/${r.id}?section=history`)
+    expect(history.text).toContain('只看台湾')
+    expect(history.text).not.toContain(mine)
+  })
+
+  test('没经过接口、直接写账本的，没确认完也不收', async () => {
+    const r = await t.running({ owner_sign_off: true })
+    const first = await add(r.id, '只看台湾')
+    const sent = await t.submit(r.id, r.claim, { seen_note: first })
+    expect(sent.status).toBe(200)
+    const e = t.e.store.latestTaskEvent(r.id, 'task.submitted')
+    if (e?.type !== 'task.submitted') throw new Error('没有交上来')
+    const before = t.e.store.taskEvents(r.id).filter((x) => x.seq < e.seq)
+    const { seen_note: _seen, ...rest } = e.payload
+    expect(submitProblem(before, { actor: e.actor, payload: rest })).toContain('还没确认')
+    expect(submitProblem(before, { actor: e.actor, payload: e.payload })).toBeNull()
+  })
 })
 
 describe('撤凭据只关点头那一条提醒', () => {

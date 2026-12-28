@@ -174,8 +174,9 @@ const roleEventPayloads = {
     .partial({ claim_id: true }),
   // 只留种类：状态键、规则、条件和观察事件的序号都不给角色。
   'task.observed': eventPayloads['task.observed'].pick({ kind: true }),
-  // 不含依据哪个对话里的哪几句：角色不一定看得到那个对话。
-  'task.noted': eventPayloads['task.noted'].pick({ note_id: true, text: true }),
+  // 不含依据哪个对话里的哪几句：角色不一定看得到那个对话。也不含编号：带回编号才算看过，它只和要确认的
+  // 那一批正文一起给（领取的说明、交结果被退时），别处拿到就能跳过没给的。
+  'task.noted': eventPayloads['task.noted'].pick({ text: true }),
   'task.approval_closed': eventPayloads['task.approval_closed'].pick({ approval_ids: true }),
 } satisfies Record<RoleVisibleEventType, z.ZodType>
 
@@ -486,7 +487,7 @@ function payloadFor(
     case 'task.observed':
       return { kind: event.payload.kind }
     case 'task.noted':
-      return { note_id: event.payload.note_id, text: event.payload.text }
+      return { text: event.payload.text }
     case 'task.approval_closed':
       return { approval_ids: [...event.payload.approval_ids] }
     default:

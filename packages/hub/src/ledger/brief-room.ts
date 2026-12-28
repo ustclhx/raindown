@@ -1,6 +1,8 @@
 import {
   type AskedApproval,
+  BRIEF_NOTES_HOW,
   BRIEF_READ_FIRST_BYTES,
+  type BriefApproval,
   type BriefExtra,
   type BriefNotes,
   briefExtraLeft,
@@ -15,7 +17,7 @@ import type { Approval } from '../delivery/approval.ts'
 
 /**
  * 点头和补话在任务说明里放不放得下（add-conversation D11、D13）。都是纯函数，只看任务自己的事件：
- * 收不收、领取时给出去哪几句、哪几句算看过，用的是这里的同一份。
+ * 收不收、领取时给出去哪几句，用的是这里的同一份。
  */
 
 /** 说明里那一段的样子（`layoutBriefApproval` 的输入）。 */
@@ -30,15 +32,23 @@ export const askedApprovals = (approvals: readonly Approval[]): AskedApproval[] 
     detail,
   }))
 
-/** 说明里 `notes` 那一段；一条都没有为空。 */
-export const notesSection = (n: { unread: readonly string[]; more?: number; read: number }) => {
+/** 说明里 `notes` 那一段；一条都没有为空。`given` 是这一批，没给的写 `more`。 */
+export const notesSection = (n: {
+  given: { texts: readonly string[]; seen_note: string } | null
+  more: number
+  read: number
+}) => {
   const section: BriefNotes = {
-    ...(n.unread.length > 0 ? { unread: [...n.unread] } : {}),
-    ...(n.more ? { more: n.more } : {}),
+    ...(n.given === null
+      ? {}
+      : { unread: [...n.given.texts], seen_note: n.given.seen_note, how: BRIEF_NOTES_HOW }),
+    ...(n.more > 0 ? { more: n.more } : {}),
     ...(n.read > 0 ? { read: n.read } : {}),
   }
   return Object.keys(section).length === 0 ? {} : { notes: section }
 }
+/** 试排时条数和编号按最长的留：以后换了人、没给的有几条、确认过几条，都不会把收下的话挤出去。 */
+const TRIAL = { seen_note: `n-${'0'.repeat(16)}`, count: 999_999_999 }
 
 /** 试排要看的任务。 */
 export interface RoomTask {
@@ -63,20 +73,26 @@ export function talkTask(events: readonly LedgerEvent[]): RoomTask {
 }
 
 /**
- * 点头那一段最少要占的，连同没看过的补话，放进这张任务的说明还剩多少字节；小于 0 就是放不下。
+ * 点头那一段最少要占的，连同没确认过的补话，放进这张任务的说明还剩多少字节；小于 0 就是放不下。
  * 现在的样子，和在用的几件全关掉、给再问一件最长的留着地方的样子，按剩得少的算：关掉一件短的，不会把
- * 已经收下的话挤出去。只读任务不能申请点头，不留。
+ * 已经收下的话挤出去，补满以后也总还问得了一件。只读任务不能申请点头，不留。
  */
 export function talkRoom(
   task: RoomTask,
   approvals: readonly Approval[],
-  notes: { unread: readonly string[]; more?: number; read: number },
+  unread: readonly string[],
 ): number {
   const { goal, context } = task
-  const left = (asked: AskedApproval[]) => {
+  const left = (approval: BriefApproval) => {
     const extra: BriefExtra = {
-      ...(task.readonly ? {} : { approval: leastBriefApproval(asked) }),
-      ...notesSection(notes),
+      ...(task.readonly ? {} : { approval }),
+      ...(unread.length === 0
+        ? {}
+        : notesSection({
+            given: { texts: unread, seen_note: TRIAL.seen_note },
+            more: TRIAL.count,
+            read: TRIAL.count,
+          })),
     }
     return briefExtraLeft(
       {
@@ -88,28 +104,24 @@ export function talkRoom(
       extra,
     )
   }
-  const now = askedApprovals(approvals)
-  const closed = now.map((a): AskedApproval => ({ ...a, state: 'declined' }))
+  const now = leastBriefApproval(askedApprovals(approvals))
+  // 以前问过几件只占 `more` 一个数。
+  const closed = { ...leastBriefApproval([]), more: TRIAL.count }
   return Math.min(left(now), left(closed)) - BRIEF_READ_FIRST_BYTES
 }
 
-/** 最近的几条，不超过条数和字数，也放得进说明；`first` 是要先放的几条，它们自己都放不下时不先放。 */
-export function latestNotes<T extends { payload: { text: string } }>(
-  notes: readonly T[],
-  fits: (texts: string[]) => boolean,
-  first: readonly T[] = [],
-): T[] {
-  const ok = (some: readonly T[]) => {
-    const texts = some.map((n) => n.payload.text)
-    const chars = texts.reduce((n, t) => n + codePoints(t), 0)
-    return texts.length <= NOTES_UNREAD_MAX && chars <= NOTES_UNREAD_CHARS_MAX && fits(texts)
+/** 一次给得出去的一批：从最早的起，不超过条数和字数，也过得了 `fits`。 */
+export function firstNotes(
+  notes: readonly EventOf<'task.noted'>[],
+  fits: (texts: string[]) => boolean = () => true,
+): EventOf<'task.noted'>[] {
+  const texts: string[] = []
+  let chars = 0
+  for (const { payload } of notes) {
+    chars += codePoints(payload.text)
+    if (texts.length === NOTES_UNREAD_MAX || chars > NOTES_UNREAD_CHARS_MAX) break
+    if (!fits([...texts, payload.text])) break
+    texts.push(payload.text)
   }
-  let kept: readonly T[] = ok(first) ? first : []
-  for (const n of notes.toReversed()) {
-    if (kept.includes(n)) continue
-    const next = notes.filter((x) => x === n || kept.includes(x))
-    if (!ok(next)) break
-    kept = next
-  }
-  return [...kept]
+  return notes.slice(0, texts.length)
 }

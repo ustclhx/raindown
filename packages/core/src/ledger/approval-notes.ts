@@ -176,7 +176,10 @@ export const noteId = z
   .regex(NOTE_ID_RE, '补话编号应为 n- 加 16 位小写十六进制')
   .meta({ description: '补话编号：由重发号算出，同一次提交重复送达是同一条' })
 
-/** 一张任务里没看过的补话：最多几条、合计多少字；一条最多也是这么多字。 */
+/**
+ * 一张任务里没确认过的补话：最多几条、合计多少字；一条最多也是这么多字。确认只有一种：交结果时带回了
+ * 和正文一起给它的 `seen_note`。领过、翻过历史都不算。
+ */
 export const NOTES_UNREAD_MAX = 10
 export const NOTES_UNREAD_CHARS_MAX = 2000
 export const noteText = words(NOTES_UNREAD_CHARS_MAX, '补的话')
@@ -186,24 +189,43 @@ export const noteCharsLeft = (unread: readonly string[]): number =>
     ? 0
     : Math.max(0, NOTES_UNREAD_CHARS_MAX - unread.reduce((n, t) => n + codePoints(t), 0))
 
-/** 交结果时有没看过的补话：409 `notes_unread` 的 details，和认出重发时附上的那一段。 */
+/** 交结果时还有没确认过的补话：409 `notes_unread` 的 details，和认出重发时附上的那一段。 */
 export const notesUnread = z.strictObject({
   notes: z.array(noteText).min(1).max(NOTES_UNREAD_MAX),
   seen_note: noteId.meta({ description: '最后一条的编号：看完再交时原样带上' }),
 })
 export type NotesUnread = z.infer<typeof notesUnread>
 
-/** 任务说明里的 `notes` 一段：没看过的给全文，看过的只说有几条；没有补过话就没有这一段。 */
+/** 说明里给了补话就跟着写的那一句。 */
+export const BRIEF_NOTES_HOW = '看完照着做，交结果时带上这里的 seen_note；没带会退回'
+
+/**
+ * 任务说明里的 `notes` 一段：没确认过的从旧到新给全文，连同这一批最后一条的编号；确认过的只写条数。
+ * 没有补过话就没有这一段。
+ */
 export const briefNotes = z
   .strictObject({
     unread: z.array(noteText).min(1).max(NOTES_UNREAD_MAX).optional(),
-    more: z.number().int().min(1).optional().meta({ description: '没放下的还有几条，去历史里翻' }),
+    seen_note: noteId.optional().meta({ description: '这一批最后一条的编号：交结果时原样带上' }),
+    how: z.literal(BRIEF_NOTES_HOW).optional(),
+    more: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .meta({ description: '这里没给的还有几条，交结果时再给' }),
     read: z
       .number()
       .int()
       .min(1)
       .optional()
-      .meta({ description: '以前给过几条；换了会话先看一眼' }),
+      .meta({ description: '确认看过的几条；换了会话先去历史里看一眼' }),
   })
   .refine((n) => Object.values(n).some((v) => v !== undefined), '没有补过话就不给这一段')
+  .refine(
+    ({ unread, seen_note, how }) =>
+      (unread === undefined) === (seen_note === undefined) &&
+      (unread === undefined) === (how === undefined),
+    '给了补话就要写编号和怎么带回来',
+  )
 export type BriefNotes = z.infer<typeof briefNotes>

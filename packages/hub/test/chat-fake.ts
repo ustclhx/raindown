@@ -214,7 +214,8 @@ interface FakeTask {
   /** 使用者答了、它还没重新领取：这时只能报失败。 */
   answered: boolean
   concerns: ActsConcern[]
-  notes: (ChatCard['notes'][number] & { key: string })[]
+  /** `confirmed`：它交结果时带回过编号。`seen` 只用来显示。 */
+  notes: (ChatCard['notes'][number] & { key: string; confirmed: boolean })[]
   submission: ChatCard['submission']
   block_seq: number | null
   /** 最近一次领取，结束了的也算；`stop`：换手前要先确认它停下。 */
@@ -637,10 +638,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   const noteRefusal = (t: Pick<FakeTask, 'notes'> & { view: Pick<TaskView, 'status'> }) => {
     if (isTerminalStatus(t.view.status)) return '已经结束了。要接着做请另派一张'
     if (t.view.status === 'verifying') return '已经交了。要改请退回并写一句，或另派一张'
-    return noteCharsLeft(unreadOf(t.notes)) === 0 ? '它还没看到前面补的话，等它取走再补' : null
+    return noteCharsLeft(unreadOf(t.notes)) === 0
+      ? '补的话太多了，等它交上来再补，或停掉另派一张'
+      : null
   }
-  const unreadOf = (notes: FakeTask['notes']) => notes.filter((n) => !n.seen).map((n) => n.text)
-  /** 点头那一段最少要占的（总留着问得了一件的地方），连同没看过的补话，放进这张任务的说明还剩多少字节。 */
+  const unreadOf = (notes: FakeTask['notes']) =>
+    notes.filter((n) => !n.confirmed).map((n) => n.text)
+  /** 点头那一段最少要占的（总留着问得了一件的地方），连同没确认过的补话，放进这张任务的说明还剩多少字节。 */
   const briefLeft = (t: FakeTask, asked: readonly Approval[], unread: string[]): number => {
     const approval = leastBriefApproval(
       asked.map((a) => ({
@@ -653,7 +657,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         ...(a.note === null ? {} : { note: a.note }),
       })),
     )
-    const read = t.notes.filter((n) => n.seen).length
+    const read = t.notes.filter((n) => n.confirmed).length
     const { goal, context } = t.created.contract
     const left = briefExtraLeft(
       {
@@ -683,7 +687,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const over = codePoints(text) > chars
     const kept = over ? Array.from(text).slice(0, chars).join('') : text
     if (chars === 0)
-      return no('note_refused', '它还没看到前面补的话，等它取走再补', { chars_left: 0 })
+      return no('note_refused', '补的话太多了，等它交上来再补，或停掉另派一张', { chars_left: 0 })
     if (left(kept) < 0)
       return no('note_refused', '太长了，任务说明里放不下，请写短一点', {
         bytes_left: Math.max(0, left('')),
@@ -695,7 +699,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   /** 补话之后，同意了还没用的不再算数（D11）。 */
   const addNote = (t: FakeTask, text: string, key: string, from: 'owner' | 'entry') => {
     const note_id = id('n')
-    t.notes.push({ note_id, text, at: iso(now), from, seen: false, key })
+    t.notes.push({ note_id, text, at: iso(now), from, seen: false, confirmed: false, key })
     for (const a of t.approvals)
       if (a.state === 'agreed') Object.assign(a, { state: 'void', why: 'note' })
     touch(t, {})
@@ -836,7 +840,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const text = wholeText(chat, own(a))
       const fits = noteFits(t, now1.notes, text)
       if (fits.ok)
-        now1.notes.push({ note_id: '', text, at: '', from: 'entry', seen: false, key: '' })
+        now1.notes.push({
+          note_id: '',
+          text,
+          at: '',
+          from: 'entry',
+          seen: false,
+          confirmed: false,
+          key: '',
+        })
       return fits
     }
     actions.forEach((a, i) => {
@@ -1561,7 +1573,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     submission: t.submission,
     approvals: t.approvals.map(({ key: _key, by: _by, asked_in: _rev, ...a }) => ({ ...a })),
     concerns: structuredClone(t.concerns),
-    notes: t.notes.map(({ key: _key, ...n }) => ({ ...n })),
+    notes: t.notes.map(({ key: _key, confirmed: _confirmed, ...n }) => ({ ...n })),
     note_refusal: noteRefusal(t),
   })
 
@@ -1719,7 +1731,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       })
       return ok(asked.approval_id)
     },
-    /** 交结果：先核做了哪几件，再看有没有没看过的补话。 */
+    /** 交结果：先核做了哪几件，再看有没有没确认过的补话。 */
     async submit(
       task_id: string,
       i: { summary: string; did?: Did[]; seen_note?: string },
@@ -1735,14 +1747,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (!did.success) return bad(did.error.issues.map((x) => x.message).join('；'))
       const verdict = verdictOf(t, did.data)
       if (verdict.kind === 'invalid') return bad(verdict.message)
-      const unread = t.notes.filter((n) => !n.seen)
+      const all = t.notes.filter((n) => !n.confirmed)
+      const unread = all.slice(all.findIndex((n) => n.note_id === i.seen_note) + 1)
       const last = unread.at(-1)
-      if (last && i.seen_note !== last.note_id)
-        return no('notes_unread', '使用者又补了话，看完再交，带上 seen_note', {
+      if (last)
+        return no('notes_unread', '使用者补的话还没确认看过，看完再交，带上 seen_note', {
           notes: unread.map((n) => n.text),
           seen_note: last.note_id,
         } satisfies NotesUnread)
-      for (const n of unread) n.seen = true
+      for (const n of all) Object.assign(n, { seen: true, confirmed: true })
       for (const d of did.data ?? []) {
         const a = 'approval_id' in d && t.approvals.find((x) => x.approval_id === d.approval_id)
         if (a && a.state === 'agreed') a.state = 'used'
@@ -1884,7 +1897,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     },
     /**
      * 换手，次序和真服务一样：页面旧了 → 能不能转给它 → 停手确认。转给别人、使用者接管都写一次新的领取，
-     * 放回去的重新等人领；原来的指派都不变。对新的人，补过的话全部算没看过。
+     * 放回去的重新等人领；原来的指派都不变。对新的人，补过的话全部重新给。
      */
     async handoff(task_id: string, i: HandoffTaskRequest): Promise<Result<null>> {
       const t = held(task_id)
@@ -1910,7 +1923,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       t.answered = false
       t.submission = null
       t.concerns = []
-      for (const n of t.notes) n.seen = false
+      for (const n of t.notes) Object.assign(n, { seen: false, confirmed: false })
       if (i.mode === 'release') {
         if (t.latest) t.latest.stop = false
         touch(t, { status: 'queued', claim: null, blocked: null })
@@ -2119,18 +2132,26 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       }
       const thing = publish(`构建号 ${130 + i}`)
       let did: Did[] = []
+      let seen_note: string | undefined
       if (why === 'unasked') did = [thing]
       if (why === 'declined') did = [await ask(thing, 'declined')]
       if (why === 'void') {
         did = [await ask(thing, 'agreed')]
-        must(await notes.add(task_id, { text: '标题再改短一点', key: `seed-void-${i}` }))
+        const said = { text: '标题再改短一点', key: `seed-void-${i}` }
+        ;({ note_id: seen_note } = must(await notes.add(task_id, said)))
       }
       if (why === 'unreported') {
         await ask(thing, 'agreed')
         did = [await ask(publish('只发预览'), 'agreed')]
       }
       must(await bot.startTask(task_id))
-      must(await bot.submit(task_id, { summary: '发布好了', did }))
+      must(
+        await bot.submit(task_id, {
+          summary: '发布好了',
+          did,
+          ...(seen_note ? { seen_note } : {}),
+        }),
+      )
     }
 
     const [handed = ''] = await dispatch(C.submitted, [

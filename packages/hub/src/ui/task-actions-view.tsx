@@ -401,7 +401,7 @@ export const Undelivered: FC<{ text: string }> = ({ text }) => (
   </CopyBlock>
 )
 
-/** 补过的话。`who` 是现在谁在做；你自己在做的是 null，不写看没看到。 */
+/** 补过的话。`who` 是现在谁在做；你自己在做的是 null，不写取没取走。 */
 export const NoteList: FC<{ notes: ChatCard['notes']; who: string | null; entry: string }> = ({
   notes,
   who,
@@ -413,7 +413,7 @@ export const NoteList: FC<{ notes: ChatCard['notes']; who: string | null; entry:
         <li key={n.note_id} className="wrap-anywhere">
           {n.from === 'owner' ? '你补的' : `${entry} 替你补的`}：{n.text}
           <span className="text-muted-foreground">
-            {n.seen || who === null ? '' : `（${who} 还没看到）`}
+            {who === null ? '' : n.seen ? `（给 ${who} 了）` : `（${who} 还没取走）`}
           </span>
         </li>
       ))}

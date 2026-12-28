@@ -635,7 +635,8 @@ describe('角色看到的事件经过净化（D6）', () => {
         'user',
         { approval: { approval_id: aid, decision: 'agreed', note: '只充这一次' } },
       ],
-      ['task.noted', 'user', { note_id: `n-${'1'.repeat(16)}`, text: '标题短一点' }],
+      // 编号不给：它只和要确认的正文一起给。
+      ['task.noted', 'user', { text: '标题短一点' }],
       ['task.approval_closed', 'hub', { approval_ids: [aid] }],
     ]
     const views = l.events.map((e) => roleEventView(e))

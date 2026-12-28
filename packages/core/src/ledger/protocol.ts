@@ -400,7 +400,7 @@ export const PROTOCOL_ERRORS = {
   approval_closed: { status: 409, kind: 'failure' },
   /** 使用者补了话它还没看；details 是 `notesUnread`，领取编号仍有效（D13）。 */
   notes_unread: { status: 409, kind: 'failure' },
-  /** 现在不能给这张任务补话：没看过的已经放满、放不进任务说明（details 是 `roomLeft`），或已经交了、结束了（D13）。 */
+  /** 现在不能给这张任务补话：没确认过的已经放满、放不进任务说明（details 是 `roomLeft`），或已经交了、结束了（D13）。 */
   note_refused: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS

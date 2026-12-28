@@ -314,7 +314,7 @@ describe('补话', () => {
     expect(states(store)).toEqual([[A(1), 'waiting']])
     ok(store, 6, [['user', decided(T, 1)]])
     ok(store, 7, [reclaimed(1, 2)])
-    ok(store, 8, [['role:aa', handedIn(T, 2, 1)], checked(1)])
+    ok(store, 8, [['role:aa', handedIn(T, 2, 1, { seen_note: N(3) })], checked(1)])
     expect(refused(store, 9, [['user', noted(T, 4)]])).toStartWith('invalid_transition')
     ok(store, 10, [['user', cancelled(T)]])
     expect(refused(store, 11, [['user', noted(T, 4)]])).toStartWith('invalid_transition')
@@ -330,14 +330,17 @@ describe('补话', () => {
     expect(refused(store, 2, [['user', noted(T, 1)]])).toContain('已经写过')
   })
 
-  test('没看过的最多十条、两千字；取走以后又能补', async () => {
+  test('没确认过的最多十条、两千字；取走不算，带回编号交过才又能补', async () => {
     const store = await running()
     for (let n = 1; n <= 10; n++) ok(store, n, [['user', noted(T, n)]])
-    expect(refused(store, 11, [['user', noted(T, 11)]])).toContain('等它取走')
+    expect(refused(store, 11, [['user', noted(T, 11)]])).toContain('等它交上来')
     ok(store, 12, [reclaimed(1, 2)])
-    ok(store, 13, [['user', noted(T, 11, '字'.repeat(1500))]])
-    expect(refused(store, 14, [['user', noted(T, 12, '字'.repeat(501))]])).toContain('等它取走')
-    ok(store, 14, [['user', noted(T, 12, '字'.repeat(500))]])
+    expect(refused(store, 13, [['user', noted(T, 11)]])).toContain('等它交上来')
+    ok(store, 13, [['role:aa', handedIn(T, 2, 1, { seen_note: N(10) })], checked(1)])
+    ok(store, 14, [['user', returnDraft(T, 1)]])
+    ok(store, 15, [['user', noted(T, 11, '字'.repeat(1500))]])
+    expect(refused(store, 16, [['user', noted(T, 12, '字'.repeat(501))]])).toContain('等它交上来')
+    ok(store, 16, [['user', noted(T, 12, '字'.repeat(500))]])
     rebuilt(store)
   })
 
@@ -348,30 +351,34 @@ describe('补话', () => {
     const submit = (seen_note?: string, n = 1) =>
       [['role:aa', handedIn(T, 1, n, seen_note ? { seen_note } : {})], checked(n)] as const
     for (const seen of [undefined, N(1), N(9)])
-      expect(refused(store, 3, submit(seen))).toContain('有补话还没看')
+      expect(refused(store, 3, submit(seen))).toContain('有补话还没确认')
     ok(store, 3, submit(N(2)))
     ok(store, 4, [['user', returnDraft(T, 1)]])
     expect(unreadNotes(store.taskEvents(T), 'role:aa')).toEqual([])
     expect(refused(store, 5, submit(N(9), 2))).toContain('没有这一条')
     ok(store, 5, [['user', noted(T, 3)]])
-    expect(refused(store, 6, submit(undefined, 2))).toContain('有补话还没看')
+    expect(refused(store, 6, submit(undefined, 2))).toContain('有补话还没确认')
     rebuilt(store)
   })
 
-  test('换了人：以前的对新的人都算没看过，要重新领才算给过', async () => {
+  test('换了人：以前的对新的人都算没看过；领过也不算，带回编号才算', async () => {
     const store = await running()
     ok(store, 1, [['user', noted(T, 1)]])
     ok(store, 2, [reclaimed(1, 2)])
     const unread = (who: string) =>
       unreadNotes(store.taskEvents(T), who).map((n) => n.payload.note_id)
-    expect(unread('role:aa')).toEqual([])
+    expect(unread('role:aa')).toEqual([N(1)])
     ok(store, 3, [['user', reassignDraft(T, 3, 600, { role: 'bb', from: { n: 2, role: 'aa' } })]])
     expect(unread('role:bb')).toEqual([N(1)])
     expect(refused(store, 4, [['role:bb', handedIn(T, 3, 1, {}, 'bb')], checked(1)])).toContain(
-      '有补话还没看',
+      '有补话还没确认',
     )
     ok(store, 4, [reclaimed(3, 4, 'bb')])
-    ok(store, 5, [['role:bb', handedIn(T, 4, 1, {}, 'bb')], checked(1)])
+    expect(refused(store, 5, [['role:bb', handedIn(T, 4, 1, {}, 'bb')], checked(1)])).toContain(
+      '有补话还没确认',
+    )
+    ok(store, 5, [['role:bb', handedIn(T, 4, 1, { seen_note: N(1) }, 'bb')], checked(1)])
+    rebuilt(store)
   })
 })
 

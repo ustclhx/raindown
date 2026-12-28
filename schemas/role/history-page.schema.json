@@ -2325,11 +2325,6 @@
                       "payload": {
                         "type": "object",
                         "properties": {
-                          "note_id": {
-                            "type": "string",
-                            "pattern": "^n-[0-9a-f]{16}$",
-                            "description": "补话编号：由重发号算出，同一次提交重复送达是同一条"
-                          },
                           "text": {
                             "type": "string",
                             "minLength": 1,
@@ -2338,7 +2333,6 @@
                           }
                         },
                         "required": [
-                          "note_id",
                           "text"
                         ],
                         "additionalProperties": false

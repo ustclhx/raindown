@@ -45,6 +45,13 @@ const FIX =
   '新加能让任务完成的入口时：先确认 submissionSettlement(...).web_only 的结果在这里完成不了（使用者没看过原因），' +
   '再到 hub/test/task-done-entries.test.ts 的 REGISTERED 里写明靠什么挡住'
 
+/** 属性名的值，加了引号、写在方括号里的也认得；算出来的认不出，为 null。 */
+const nameOf = (n: ts.PropertyName | undefined): string | null => {
+  if (n === undefined) return null
+  const inner = ts.isComputedPropertyName(n) ? n.expression : n
+  return ts.isIdentifier(n) || ts.isStringLiteralLike(inner) ? (inner as ts.Identifier).text : null
+}
+
 /** 一个文件里写完成事件、碰签收方法的次数；`case`、比较、列举不算。 */
 function entries(name: string, text: string): Record<string, number> {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
@@ -62,7 +69,7 @@ function entries(name: string, text: string): Record<string, number> {
       ts.isSatisfiesExpression(p)
     )
       return written(p)
-    if (ts.isPropertyAssignment(p)) return p.initializer === n && p.name.getText(source) === 'type'
+    if (ts.isPropertyAssignment(p)) return p.initializer === n && nameOf(p.name) === 'type'
     return ts.isVariableDeclaration(p)
   }
   /** 只含 `type`、没有载荷的是筛选条件和提示，不是写入。 */
@@ -71,7 +78,7 @@ function entries(name: string, text: string): Record<string, number> {
     while (!ts.isObjectLiteralExpression(at) && at.parent) at = at.parent
     return (
       !ts.isObjectLiteralExpression(at) ||
-      at.properties.some((p) => ts.isSpreadAssignment(p) || p.name?.getText(source) === 'payload')
+      at.properties.some((p) => ts.isSpreadAssignment(p) || nameOf(p.name) === 'payload')
     )
   }
   const walk = (n: ts.Node) => {
@@ -84,7 +91,7 @@ function entries(name: string, text: string): Record<string, number> {
       !ts.isLiteralTypeNode(n.parent)
     )
       hit(n.text)
-    if (ts.isPropertyAssignment(n) && n.name.getText(source) === 'on_page') hit('on_page')
+    if (ts.isObjectLiteralElementLike(n) && nameOf(n.name) === 'on_page') hit('on_page')
     ts.forEachChild(n, walk)
   }
   walk(source)
@@ -102,6 +109,18 @@ test('认得出直接写、二选一、先存变量、转交方法；不把筛�
        find({ type: 'task.accepted' })`,
     ),
   ).toEqual({ 'task.accepted': 1, 'task.auto_accepted': 1, acceptTask: 2 })
+})
+
+test('属性名带引号、写在方括号里、简写的一样认得出', () => {
+  expect(
+    entries(
+      'x.ts',
+      `ledger.append({ 'type': 'task.accepted', task_id, workspace, payload }, opts)
+       send({ ["type"]: 'task.auto_closed', "payload": {} })
+       d.acceptTask(id, body, { 'on_page': true }); d.acceptTask(id, body, { on_page })
+       find({ 'type': 'task.accepted' })`,
+    ),
+  ).toEqual({ 'task.accepted': 1, 'task.auto_closed': 1, acceptTask: 2, on_page: 2 })
 })
 
 test('去向写死是完成的事件都在名单里', () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  BRIEF_NOTES_HOW,
   BRIEF_READ_FIRST_BYTES,
   briefExtraLeft,
   codePoints,
@@ -10,7 +11,7 @@ import {
 import { noteFits } from '../src/delivery/notes.ts'
 import { talkRoom, talkTask } from '../src/ledger/brief-room.ts'
 import type { ResponseJson } from './delivery-fixtures.ts'
-import { AA2, BB, PAY, PUBLISH, type TalkEnv, talkEnv } from './talk-fixtures.ts'
+import { AA2, PAY, PUBLISH, type TalkEnv, talkEnv } from './talk-fixtures.ts'
 
 /** 给在做的任务补一句（add-conversation 5.2b、5.3，design D13；delivery-tasks 规格）。 */
 
@@ -101,35 +102,32 @@ describe('交之前要看过', () => {
   })
 })
 
-describe('领取时给没看过的', () => {
-  test('看过一批再补一批：说明里是后一批的全文，前一批写条数，历史里翻得到', async () => {
-    const r = await t.running()
+describe('领取时给没确认过的', () => {
+  test('带回编号之前每次领取都给全文；交过、退回以后只给新补的，以前的写条数，历史里翻得到', async () => {
+    const r = await t.running({ owner_sign_off: true })
     const batch = '甲'.repeat(1000)
-    await added(r.id, batch)
-    const next = await t.claim(r.id)
-    expect(next.brief.notes).toEqual({ unread: [batch] })
-    await added(r.id, '乙'.repeat(500))
+    const first = await added(r.id, batch)
+    const given = { unread: [batch], seen_note: first, how: BRIEF_NOTES_HOW }
+    expect((await t.claim(r.id)).brief.notes).toEqual(given)
+    const again = await t.claim(r.id, AA2)
+    expect(again.brief.notes).toEqual(given)
+    // 领过几次都不算看过。
+    expect(code(await silent(() => t.submit(r.id, again.claim, {}, AA2)))).toBe('notes_unread')
+    const sent = await t.submit(r.id, again.claim, { seen_note: first }, AA2)
+    const { submission_id } = sent.body.data.submission
+    await t.e.post(`/v1/tasks/${r.id}/return`, { submission_id, reason: '标题不对' })
+    const second = await added(r.id, '乙'.repeat(1000))
     const last = await t.claim(r.id, AA2)
-    expect(last.brief.notes).toEqual({ unread: ['乙'.repeat(500)], read: 1 })
+    expect(last.brief.notes).toEqual({
+      unread: ['乙'.repeat(1000)],
+      seen_note: second,
+      how: BRIEF_NOTES_HOW,
+      read: 1,
+    })
     const history = await t.e.roleCall(AA2, 'GET', `/v1/tasks/${r.id}?section=history`)
     expect(history.text).toContain('甲'.repeat(200))
-    // 都看过了：不用带编号就能交。
-    expect((await t.submit(r.id, last.claim, {}, AA2)).status).toBe(200)
-  })
-
-  test('转给别人后全部算没看过；攒得超过 2000 字时先给最近的，写明还有几条', async () => {
-    const r = await t.running()
-    let { claim } = r
-    for (const c of 'abcd') {
-      await added(r.id, c.repeat(900))
-      ;({ claim } = await t.claim(r.id))
-    }
-    expect(claim).not.toBe(r.claim)
-    expect(t.talk(r.id).notes.every((n) => n.seen)).toBe(true)
-    await t.handoff(r.id, 'reassign', 'bb')
-    const { brief } = await t.claim(r.id, BB)
-    expect(brief.notes).toEqual({ unread: ['c'.repeat(900), 'd'.repeat(900)], more: 2 })
-    expect(Buffer.byteLength(JSON.stringify(brief))).toBeLessThanOrEqual(8192)
+    expect((await t.submit(r.id, last.claim, { seen_note: second }, AA2)).status).toBe(200)
+    t.rebuilt()
   })
 })
 
@@ -137,7 +135,7 @@ describe('收不收', () => {
   test('待领、在做、等回答、等点头都收；同一次提交重复送达只记一条', async () => {
     const queued = await t.e.create({ assignee: 'aa' })
     await added(queued.id, '先看这里')
-    expect((await t.claim(queued.id)).brief.notes).toEqual({ unread: ['先看这里'] })
+    expect((await t.claim(queued.id)).brief.notes).toMatchObject({ unread: ['先看这里'] })
     const asked = await t.running()
     await t.report(asked.id, {
       claim_id: asked.claim,
@@ -212,12 +210,13 @@ describe('收不收', () => {
       ).not.toBe(303)
   })
 
-  test('最多 10 条、合计 2000 字：正好收，多一个不收并写还能写多少；取走之后可以再补', async () => {
+  test('最多 10 条、合计 2000 字：正好收，多一个不收并写还能写多少；取走也不能再补', async () => {
     const r = await t.running()
     for (let i = 0; i < NOTES_UNREAD_MAX; i++) await added(r.id, `第 ${i} 条`)
-    expect((await refusal(r.id)).details).toEqual({ chars_left: 0 })
     await t.claim(r.id)
-    await added(r.id, '取走以后再补')
+    const full = await refusal(r.id)
+    expect(full.message).toBe('补的话太多了，等它交上来再补，或停掉另派一张')
+    expect(full.details).toEqual({ chars_left: 0 })
     const s = await t.running()
     await added(s.id, 'a'.repeat(NOTES_UNREAD_CHARS_MAX - 10))
     expect((await refusal(s.id, 'b'.repeat(11))).details).toEqual({ chars_left: 10 })
@@ -271,17 +270,18 @@ describe('放不放得进任务说明', () => {
     expect((await t.ask(r.id, claim, PAY)).body.error.message).toContain('已经有 5 件')
   })
 
-  test('试排就是 briefExtraLeft 减去那句话的预留，不另算；只读的不留点头', async () => {
+  test('试排就是 briefExtraLeft 减去那句话的预留，以前的点头按最多几件留；只读的不留', async () => {
     const r = await t.running()
     const task = talkTask(t.e.store.taskEvents(r.id))
     const contract = { goal: task.goal, ...(task.context ? { context: task.context } : {}) }
     const base = { id: task.id, workspace: task.workspace, contract }
-    const none = { unread: [], read: 0 }
-    expect(talkRoom({ ...task, readonly: false }, [], none)).toBe(
-      briefExtraLeft({ ...base, readonly: false }, { approval: leastBriefApproval([]) }) -
-        BRIEF_READ_FIRST_BYTES,
+    expect(talkRoom({ ...task, readonly: false }, [], [])).toBe(
+      briefExtraLeft(
+        { ...base, readonly: false },
+        { approval: { ...leastBriefApproval([]), more: 999_999_999 } },
+      ) - BRIEF_READ_FIRST_BYTES,
     )
-    expect(talkRoom({ ...task, readonly: true }, [], none)).toBe(
+    expect(talkRoom({ ...task, readonly: true }, [], [])).toBe(
       briefExtraLeft({ ...base, readonly: true }, {}) - BRIEF_READ_FIRST_BYTES,
     )
     expect(codePoints('𠮷')).toBe(1)

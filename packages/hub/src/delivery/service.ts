@@ -1090,7 +1090,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     }
     const asked = approvalsOf(events)
     const open = asked.filter((a) => a.state === 'waiting' || a.state === 'agreed').length
-    const notes = notesFor(task, events)
     const limit = approvalLimit(
       open,
       talkRoom(
@@ -1099,7 +1098,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...asked,
           { ...approval, asked_at: '', asked_seq: 0, note: null, state: 'waiting' as const },
         ],
-        { unread: notes.unread.map((n) => n.payload.text), read: notes.read },
+        notesFor(task, events).map((n) => n.payload.text),
       ),
     )
     if (limit !== null) return fail('failure', 'approval_limit', limit)
@@ -1811,7 +1810,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         talkRoom(
           { id, workspace: contract.workspace, goal, context: contract.context ?? [], readonly },
           [],
-          { unread: [], read: 0 },
+          [],
         )
       if (room(contract.goal) < 0) {
         return fail('failure', 'task_too_long', '这张任务写得太长，bot 领取时放不下，请写短一点', {
@@ -2312,7 +2311,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           if (hit.digest !== digest) {
             return keyConflict({ submission_id: hit.submission_id })
           }
-          // 退回以后又补了话，原样再交会认成上一次：把没看过的附上，带着编号再交才是新的一次（D13）。
+          // 退回以后又补了话，原样再交会认成上一次：把没确认的附上，带着编号再交才是新的一次（D13）。
           const unseen =
             report.idempotency_key === undefined && actor !== USER_ACTOR
               ? unseenNotes(events, actor)
@@ -2344,7 +2343,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return fail(
           'failure',
           'notes_unread',
-          '使用者又补了话，没有收下。看完再交，带上 seen_note',
+          '使用者补的话还没确认看过，没有收下。看完这几句，再交时带上 seen_note',
           unseen,
         )
       }

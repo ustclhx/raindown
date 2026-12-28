@@ -5,10 +5,10 @@ import { BB, PAY, talkEnv } from './talk-fixtures.ts'
 
 /**
  * 点头和补话的随机次序（add-conversation D11–D13）：一个角色两份凭据，随机申请、同意、不同意、补话、撤凭据、
- * 关点头写不进去、重启、换人、退回、交、各个入口签收。测试自己记着哪几件此刻还算、哪几句真的给出去过（只看
- * 返回里的正文），不问账本。两条不变式：
+ * 关点头写不进去、重启、换人、退回、交、各个入口签收；回复随机丢掉，两份凭据同一刻领，排说明时又来新话。
+ * 测试自己记着哪几件此刻还算；假 bot 记着它真的收到的回复，只从里面拿编号，不问账本。两条不变式：
  * 1. 完成了的，做过的每一件都有一次还算数的同意，或者使用者在任务页上看着原因签过；
- * 2. 每一句补话，在完成之前都真的给过交结果的那个人。
+ * 2. 每一句补话，都在某一次真的发到交结果的那个人手里的回复里出现过，而且它带回了那一批的编号。
  * 失败时写明种子，按它重放。
  */
 
@@ -29,6 +29,11 @@ function mulberry32(seed: number) {
 class Broken extends Error {}
 type Env = Awaited<ReturnType<typeof talkEnv>>
 type Count = Map<string, number>
+interface Batch {
+  texts: string[]
+  seen_note: string
+  cred: number
+}
 
 async function runSeed(t: Env, seed: number, creds: [number, number], count: Count) {
   const rnd = mulberry32(seed)
@@ -51,8 +56,9 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
   let waiting: string | null = null
   const dead = new Set<string>()
   const notes: string[] = []
-  const given = { aa: new Set<string>(), bb: new Set<string>() }
-  let seen_note: string | undefined
+  /** 收到过的每一批，和带回过的编号。 */
+  const got = { aa: [] as Batch[], bb: [] as Batch[] }
+  const brought = { aa: new Set<string>(), bb: new Set<string>() }
   /** 等使用者看的那份：做过的每一件是不是都有还算数的同意。 */
   let clean = true
   let by: 'aa' | 'bb' = 'aa'
@@ -63,17 +69,39 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
     valid.clear()
     waiting = null
   }
-  const give = (texts: string[] = []) => {
-    for (const x of texts) given[holder].add(x)
+  const give = (from: number, texts?: string[], seen_note?: string) => {
+    if (texts && seen_note) got[holder].push({ texts, seen_note, cred: from })
+  }
+  const lost = () => {
+    const yes = chance(0.15)
+    if (yes) hit('回复丢了')
+    return yes
+  }
+  /** 这次带哪个编号：多半是这份会话最近收到的，也会忘了带、带旧的、自己编一个。 */
+  const bring = (): string | undefined => {
+    const mine = got[holder].filter((b) => b.cred === cred)
+    const roll = rnd()
+    if (roll < 0.12) return undefined
+    if (roll < 0.2) {
+      hit('编造编号')
+      return `n-${String(Math.floor(rnd() * 1e9)).padStart(16, '0')}`
+    }
+    return (roll < 0.3 && mine.length > 0 ? pick(mine) : mine.at(-1))?.seen_note
+  }
+  const noted = (text: string) => {
+    notes.push(text)
+    for (const x of valid) dead.add(x)
+    valid.clear()
   }
   const finished = (how: string, looked: boolean) => {
     if (t.status(id) !== 'done') return false
     hit(how)
     if (!clean && !looked)
       throw new Broken(`种子 ${seed}：没有还算数的同意，也没人看过，就完成了（${how}）`)
-    const missing = notes.filter((n) => !given[by].has(n))
+    const read = got[by].filter((b) => brought[by].has(b.seen_note)).flatMap((b) => b.texts)
+    const missing = notes.filter((n) => !read.includes(n))
     if (missing.length > 0)
-      throw new Broken(`种子 ${seed}：有 ${missing.length} 句补话没给出去就完成了（${how}）`)
+      throw new Broken(`种子 ${seed}：有 ${missing.length} 句补话没给到、没确认就完成了（${how}）`)
     return true
   }
   const sheet = () => t.e.store.pendingSubmission(id)?.submission_id
@@ -83,11 +111,31 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
       const usable = holder === 'bb' ? [BB] : [...live]
       if (usable.length === 0) return
       cred = pick(usable)
-      const r = await t.e.roleCall(cred, 'POST', `/v1/tasks/${id}/claim`, {})
-      if (!r.body.ok) return
-      claim = r.body.data.claim.claim_id
-      seen_note = undefined
-      give(r.body.data.brief.notes?.unread)
+      const both = usable.length > 1 && chance(0.25)
+      const late: { text: string; added?: ReturnType<Env['notes']['add']> } = {
+        text: `${notes.length} 排说明时补的`,
+      }
+      if (chance(0.25))
+        t.during.run = () => {
+          late.added = t.notes.add(id, { text: late.text, key: t.fresh() })
+        }
+      const from = both ? usable : [cred]
+      const replies = await Promise.all(
+        from.map((c) => t.e.roleCall(c, 'POST', `/v1/tasks/${id}/claim`, {})),
+      )
+      t.during.run = null
+      if ((await late.added)?.ok) {
+        noted(late.text)
+        hit('排说明时来新话')
+      }
+      if (both && replies.some((r) => r.body.ok)) hit('同一刻领')
+      for (const [i, r] of replies.entries()) {
+        if (!r.body.ok || lost()) continue
+        const brief = r.body.data.brief.notes
+        cred = from[i] as number
+        claim = r.body.data.claim.claim_id
+        give(cred, brief?.unread, brief?.seen_note)
+      }
     },
     async ask() {
       if (claim === null) return
@@ -118,9 +166,7 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
         if (r.ok) hit('刚好补满')
       }
       if (!r.ok) return
-      notes.push(kept)
-      for (const x of valid) dead.add(x)
-      valid.clear()
+      noted(kept)
     },
     async revoke() {
       if (live.size === 0) return
@@ -150,7 +196,6 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
       holder = to
       claim = t.e.store.activeClaim(id)?.claim_id ?? null
       cred = to === 'bb' ? BB : pick([...live, creds[0]])
-      seen_note = undefined
       drop()
       hit('换人')
     },
@@ -161,6 +206,8 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
         .map((approval_id) => ({ approval_id }))
       if (chance(0.1)) items.push(PAY)
       const did = asked.length === 0 && items.length === 0 ? undefined : items
+      const seen_note = bring()
+      if (seen_note) brought[holder].add(seen_note)
       const r = await t.submit(
         id,
         claim,
@@ -170,9 +217,8 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
       if (!r.body.ok) {
         const { code, details } = r.body.error
         if (code === 'notes_unread') {
-          give(details.notes)
-          seen_note = details.seen_note
-          hit('补话没看过')
+          if (!lost()) give(cred, details.notes, details.seen_note)
+          hit('补话没确认')
         }
         return
       }
@@ -230,7 +276,7 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
   if (t.status(id) !== 'done') await t.e.post(`/v1/tasks/${id}/cancel`, {})
 }
 
-async function run(seeds: number, broken?: 'close' | 'notes') {
+async function run(seeds: number, broken?: 'close' | 'missing' | 'made_up') {
   const count: Count = new Map()
   let found: string | null = null
   for (let from = 0; from < seeds && found === null; from += PER_ENV) {
@@ -261,7 +307,11 @@ test('怎么排列都守得住两条，而且各种情形都真的走到过', as
     '换人',
     '交的都算',
     '交的有不算的',
-    '补话没看过',
+    '补话没确认',
+    '回复丢了',
+    '同一刻领',
+    '排说明时来新话',
+    '编造编号',
     '刚好补满',
   ])
     expect([what, (count.get(what) ?? 0) > 0]).toEqual([what, true])
@@ -271,6 +321,10 @@ test('漏关的不补：发现得了', async () => {
   expect((await run(SEEDS, 'close')).found).toMatch(/没有还算数的同意|还点得了/)
 }, 60_000)
 
-test('补话没给出去却算看过：发现得了', async () => {
-  expect((await run(SEEDS, 'notes')).found).toContain('补话没给出去')
+test('没带补话编号也收、带了没给过的编号也收：都发现得了', async () => {
+  for (const broken of ['missing', 'made_up'] as const)
+    expect([broken, (await run(SEEDS, broken)).found]).toEqual([
+      broken,
+      expect.stringContaining('没给到、没确认就完成了'),
+    ])
 }, 60_000)

@@ -1,13 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type BriefNotes,
-  type Did,
-  fail,
-  type ImportantThing,
-  loadPrincipal,
-  ok,
-} from '@raindown/core'
+import { type Did, fail, type ImportantThing, loadPrincipal, ok } from '@raindown/core'
 import {
   type ApprovalUpkeep,
   createApprovalService,
@@ -16,6 +9,7 @@ import {
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { createNoteService, talkHooks, talkOf } from '../src/delivery/notes.ts'
 import { createPrincipalService } from '../src/index.ts'
+import { unreadNotes } from '../src/ledger/approvals.ts'
 import { deliveryEnv, type Env, type RoleFixture, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { credId } from './roles-fixtures.ts'
@@ -65,21 +59,22 @@ export async function talkEnv(
     plain?: true
     /** `aa` 的凭据编号，默认 11、12。 */
     creds?: number[]
-    /** 故意弄坏一处，看随机测试发现不发现：漏关的不补；补话没给出去。 */
-    broken?: 'close' | 'notes'
+    /** 故意弄坏一处，看随机测试发现不发现：漏关的不补；没带补话编号也收；带了没给过的编号也收。 */
+    broken?: 'close' | 'missing' | 'made_up'
   } = {},
 ) {
   let e: Env
   let upkeep: ApprovalUpkeep | undefined
+  /** 任务说明正要排的时候发生的事，只来一次：领取已经写下，回复还没给出去。 */
+  const during: { run: (() => void) | null } = { run: null }
   const hooks: DeliveryHooks = {
     beforeTasks: () => null,
     refuse: () => null,
     briefExtra: (...a) => {
-      const extra = talkHooks(e.store, (id) => upkeep?.missed(id) ?? []).briefExtra(...a)
-      const said = extra?.notes as BriefNotes | undefined
-      if (o.broken !== 'notes' || !said?.unread) return extra
-      const { unread, ...notes } = said
-      return { ...extra, notes: { ...notes, more: (notes.more ?? 0) + unread.length } }
+      const { run } = during
+      during.run = null
+      run?.()
+      return talkHooks(e.store, (id) => upkeep?.missed(id) ?? []).briefExtra(...a)
     },
     prepareSettle: async () => null,
   }
@@ -139,7 +134,16 @@ export async function talkEnv(
   }
   /** 上报；返回原样的响应。 */
   const report = (id: string, body: Record<string, unknown>, cred = AA) =>
-    e.roleCall(cred, 'POST', `/v1/tasks/${id}/report`, body)
+    e.roleCall(cred, 'POST', `/v1/tasks/${id}/report`, accepts(id, body, cred))
+  /** 弄坏的中枢把不该收的编号当成最后一条收下。 */
+  function accepts(id: string, body: Record<string, unknown>, cred: number) {
+    if (body.status !== 'ready' || (o.broken !== 'missing' && o.broken !== 'made_up')) return body
+    const events = e.store.taskEvents(id)
+    const real = events.some((x) => x.type === 'task.noted' && x.payload.note_id === body.seen_note)
+    const wrong = o.broken === 'missing' ? body.seen_note === undefined : body.seen_note && !real
+    const last = unreadNotes(events, cred === BB ? 'role:bb' : 'role:aa').at(-1)
+    return wrong && last ? { ...body, seen_note: last.payload.note_id } : body
+  }
   const ask = (id: string, claim_id: string, thing = PUBLISH, key = fresh(), cred = AA) =>
     report(
       id,
@@ -265,6 +269,7 @@ export async function talkEnv(
     handoff,
     revoke,
     closingFails,
+    during,
     restart,
     /** 30 秒一次的清扫。 */
     sweep: () => upkeep?.sweep(),
