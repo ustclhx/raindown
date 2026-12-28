@@ -9,8 +9,15 @@ import {
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { createNoteService, talkHooks, talkOf } from '../src/delivery/notes.ts'
 import { createPrincipalService } from '../src/index.ts'
-import { unreadNotes } from '../src/ledger/approvals.ts'
-import { deliveryEnv, type Env, type RoleFixture, WS } from './delivery-fixtures.ts'
+import { approvalsOf, unreadNotes } from '../src/ledger/approvals.ts'
+import { talkRoom, talkTask } from '../src/ledger/brief-room.ts'
+import {
+  deliveryEnv,
+  type Env,
+  type ResponseJson,
+  type RoleFixture,
+  WS,
+} from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { credId } from './roles-fixtures.ts'
 import { uiEnv } from './ui-fixtures.ts'
@@ -59,8 +66,11 @@ export async function talkEnv(
     plain?: true
     /** `aa` 的凭据编号，默认 11、12。 */
     creds?: number[]
-    /** 故意弄坏一处，看随机测试发现不发现：漏关的不补；没带补话编号也收；带了没给过的编号也收。 */
-    broken?: 'close' | 'missing' | 'made_up'
+    /**
+     * 故意弄坏一处，看随机测试发现不发现：漏关的不补；没带补话编号也收；带了没给过的编号也收；
+     * 申请点头时拿全部没确认的补话试排。
+     */
+    broken?: 'close' | 'missing' | 'made_up' | 'ask_all'
   } = {},
 ) {
   let e: Env
@@ -133,15 +143,27 @@ export async function talkEnv(
     return { claim: r.body.data.claim.claim_id as string, brief: r.body.data.brief, text: r.text }
   }
   /** 上报；返回原样的响应。 */
-  const report = (id: string, body: Record<string, unknown>, cred = AA) =>
-    e.roleCall(cred, 'POST', `/v1/tasks/${id}/report`, accepts(id, body, cred))
+  const report = async (id: string, body: Record<string, unknown>, cred = AA) =>
+    refusesAsk(id, body, cred) ??
+    (await e.roleCall(cred, 'POST', `/v1/tasks/${id}/report`, accepts(id, body, cred)))
+  /** 弄坏的中枢申请点头时把没确认的补话全算上，放不下就不收。 */
+  function refusesAsk(id: string, body: Record<string, unknown>, cred: number) {
+    if (body.status !== 'approval' || o.broken !== 'ask_all') return null
+    const events = e.store.taskEvents(id)
+    const texts = unreadNotes(events, actorOf(cred)).map((n) => n.payload.text)
+    if (talkRoom(talkTask(events), approvalsOf(events), texts) >= 0) return null
+    const error = { code: 'approval_limit', message: '任务说明里放不下这一件了' }
+    const refused: ResponseJson = { ok: false, error }
+    return { status: 409, body: refused, text: JSON.stringify(refused), headers: new Headers() }
+  }
+  const actorOf = (cred: number) => (cred === BB ? 'role:bb' : 'role:aa')
   /** 弄坏的中枢把不该收的编号当成最后一条收下。 */
   function accepts(id: string, body: Record<string, unknown>, cred: number) {
     if (body.status !== 'ready' || (o.broken !== 'missing' && o.broken !== 'made_up')) return body
     const events = e.store.taskEvents(id)
     const real = events.some((x) => x.type === 'task.noted' && x.payload.note_id === body.seen_note)
     const wrong = o.broken === 'missing' ? body.seen_note === undefined : body.seen_note && !real
-    const last = unreadNotes(events, cred === BB ? 'role:bb' : 'role:aa').at(-1)
+    const last = unreadNotes(events, actorOf(cred)).at(-1)
     return wrong && last ? { ...body, seen_note: last.payload.note_id } : body
   }
   const ask = (id: string, claim_id: string, thing = PUBLISH, key = fresh(), cred = AA) =>

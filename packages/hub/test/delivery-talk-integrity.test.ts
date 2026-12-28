@@ -279,6 +279,43 @@ describe('补话只有带回编号才算看过', () => {
     t.rebuilt()
   })
 
+  test('换人后补话要分批给：第一件点头照样问得了，同意、再领、分批确认，交得成', async () => {
+    const r = await t.running({ owner_sign_off: true })
+    let { claim } = r
+    const texts = ['甲', '乙', '丙'].map((c) => c.repeat(1100))
+    for (const text of texts) {
+      const seen_note = await add(r.id, text)
+      const sent = await t.submit(r.id, claim, { seen_note })
+      const { submission_id } = sent.body.data.submission
+      await t.e.post(`/v1/tasks/${r.id}/return`, { submission_id, reason: '再改改' })
+      ;({ claim } = await t.claim(r.id))
+    }
+    await t.handoff(r.id, 'reassign', 'bb')
+    const first = await t.claim(r.id, BB)
+    expect(first.brief.notes).toMatchObject({ unread: [texts[0]], more: 2 })
+    // 对象写到最长也问得了。
+    const thing = { ...PAY, target: '\u0001'.repeat(APPROVAL_TARGET_MAX) }
+    const asked = await t.ask(r.id, first.claim, thing, t.fresh(), BB)
+    expect([asked.status, asked.body.error?.code]).toEqual([200, undefined])
+    const { approval_id } = asked.body.data
+    expect((await t.decide(r.id, approval_id)).status).toBe(303)
+    const next = await t.claim(r.id, BB)
+    expect(next.brief.notes).toMatchObject({ unread: [texts[0]], more: 2 })
+    expect(next.brief.approval.items).toMatchObject([{ approval_id, state: 'agreed' }])
+    expect(Buffer.byteLength(JSON.stringify(next.brief))).toBeLessThanOrEqual(8192)
+    const did = [{ approval_id }]
+    let { seen_note } = next.brief.notes
+    for (const text of texts.slice(1)) {
+      const no = unread(await silent(() => t.submit(r.id, next.claim, { did, seen_note }, BB)))
+      expect(no.notes).toEqual([text])
+      seen_note = no.seen_note
+    }
+    expect((await t.submit(r.id, next.claim, { did, seen_note }, BB)).status).toBe(200)
+    // 点过头的当作亲自看过，直接完成。
+    expect(t.status(r.id)).toBe('done')
+    t.rebuilt()
+  })
+
   test('编造的、别的任务的编号：给正文，不收；翻历史看得到话，拿不到编号', async () => {
     const other = await t.running()
     const theirs = await add(other.id, '别的任务')

@@ -144,7 +144,7 @@ import {
 import { awaitPickupOf } from './await-pickup.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
-import { notesFor, unseenNotes } from './notes.ts'
+import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
 import { rulesOf, runPageOnly } from './run-page.ts'
 
@@ -1098,7 +1098,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...asked,
           { ...approval, asked_at: '', asked_seq: 0, note: null, state: 'waiting' as const },
         ],
-        notesFor(task, events).map((n) => n.payload.text),
+        claimBatch(events, actor).map((n) => n.payload.text),
       ),
     )
     if (limit !== null) return fail('failure', 'approval_limit', limit)

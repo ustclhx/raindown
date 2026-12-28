@@ -1457,7 +1457,7 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(s.card()?.task.status).toBe('done')
     })
 
-    test('页面上只写取走没有：来领过就写给它了；转给别人以后重新算', async () => {
+    test('页面上只写来没来领过；转给别人以后重新算', async () => {
       const s = await withTask()
       must(await s.notes.add(s.task, { text: '只看台湾', key: 'n' }))
       must(await s.bot.startTask(s.task))

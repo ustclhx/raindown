@@ -6,9 +6,10 @@ import { BB, PAY, talkEnv } from './talk-fixtures.ts'
 /**
  * 点头和补话的随机次序（add-conversation D11–D13）：一个角色两份凭据，随机申请、同意、不同意、补话、撤凭据、
  * 关点头写不进去、重启、换人、退回、交、各个入口签收；回复随机丢掉，两份凭据同一刻领，排说明时又来新话。
- * 测试自己记着哪几件此刻还算；假 bot 记着它真的收到的回复，只从里面拿编号，不问账本。两条不变式：
+ * 测试自己记着哪几件此刻还算；假 bot 记着它真的收到的回复，只从里面拿编号，不问账本。三条不变式：
  * 1. 完成了的，做过的每一件都有一次还算数的同意，或者使用者在任务页上看着原因签过；
  * 2. 每一句补话，都在某一次真的发到交结果的那个人手里的回复里出现过，而且它带回了那一批的编号。
+ * 3. 走到哪一步停下，之后 bot 都照着提示做、使用者照常点，总走得到交成；手上没有没用完的点头时总问得了一件。
  * 失败时写明种子，按它重放。
  */
 
@@ -41,8 +42,10 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
   const chance = (p: number) => rnd() < p
   const hit = (what: string) => count.set(what, (count.get(what) ?? 0) + 1)
   const live = new Set(creds)
+  /** 先攒下几句确认过的再换人：对新的人一次给不完。 */
+  const pile = chance(0.3)
   const task = await t.e.create({
-    owner_sign_off: chance(0.3),
+    owner_sign_off: pile || chance(0.3),
     assignee: 'aa',
     ...(chance(0.5) ? { goal: '𠮷'.repeat(900) } : {}),
   })
@@ -244,6 +247,78 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
       if (how !== '任务页') hit(`${how}不收`)
     },
   }
+  /** 确认过一句、退回、再来一句；最后换人，新的人就有不止一批没确认。 */
+  async function piled() {
+    for (let i = 0; i < 3; i++) {
+      const one = await t.claim(id, creds[0])
+      const text = `${notes.length} ${'话'.repeat(700)}`
+      const note_id = t.e.must(await t.notes.add(id, { text, key: t.fresh() })).note_id
+      noted(text)
+      const no = await t.submit(id, one.claim, {}, creds[0])
+      give(creds[0], no.body.error.details.notes, no.body.error.details.seen_note)
+      brought.aa.add(note_id)
+      const sent = await t.submit(id, one.claim, { seen_note: note_id }, creds[0])
+      if (!sent.body.ok) throw new Error(sent.text)
+      await steps.back?.()
+    }
+    await steps.handoff?.()
+    hit('换人后不止一批')
+  }
+  /** 停下的地方接着走：再问一件，同意，领取，照退回的话一批批确认，交成。 */
+  async function finish() {
+    const stuck = (what: string) => new Broken(`种子 ${seed}：照着提示做也走不下去（${what}）`)
+    failing.recover?.()
+    failing.recover = null
+    // 写得进去以后，30 秒一次的清扫会把漏关的补上。
+    t.sweep()
+    t.during.run = null
+    // 从来没领过，指给的那个又没有能用的凭据：没人做，停掉。
+    if (t.status(id) === 'queued' && live.size === 0) {
+      await t.e.post(`/v1/tasks/${id}/cancel`, {})
+      return
+    }
+    if (t.status(id) === 'verifying') await steps.back?.()
+    const pending = () => t.talk(id).approvals.find((a) => a.state === 'waiting')?.approval_id
+    // 凭据都撤了，或等点头时断开过（页面写"可以换人或停"）：使用者转给另一个。
+    const cut = t.status(id) === 'blocked' && pending() === undefined
+    if (holder === 'aa' && (live.size === 0 || cut)) await steps.handoff?.()
+    const me = holder === 'bb' ? BB : (pick([...live]) as number)
+    const take = async () => {
+      const r = await t.e.roleCall(me, 'POST', `/v1/tasks/${id}/claim`, {})
+      if (!r.body.ok) throw stuck(`领取：${r.body.error.message}`)
+      const said = r.body.data.brief.notes
+      give(me, said?.unread, said?.seen_note)
+      return { claim: r.body.data.claim.claim_id as string, seen: said?.seen_note as string }
+    }
+    const agree = async (approval: string) => {
+      if ((await t.decide(id, approval)).status !== 303) throw stuck('点不了同意')
+    }
+    const before = pending()
+    if (before) await agree(before)
+    let now = await take()
+    const none = !t.talk(id).approvals.some((a) => a.state === 'agreed')
+    const more = await t.ask(id, now.claim, PAY, t.fresh(), me)
+    if (more.body.ok) {
+      await agree(more.body.data.approval_id)
+      now = await take()
+    } else if (none || more.body.error.code !== 'approval_limit')
+      throw stuck(`申请点头：${more.body.error.message}`)
+    const agreed = t.talk(id).approvals.filter((a) => a.state === 'agreed')
+    const did = agreed.map(({ approval_id }) => ({ approval_id }))
+    for (let i = 0; i <= notes.length; i++) {
+      if (now.seen) brought[holder].add(now.seen)
+      const seen_note = now.seen ? { seen_note: now.seen } : {}
+      const r = await t.submit(id, now.claim, { did, ...seen_note }, me)
+      if (r.body.ok) break
+      const { code, message, details } = r.body.error
+      if (code !== 'notes_unread') throw stuck(`交结果：${message}`)
+      give(me, details.notes, details.seen_note)
+      now.seen = details.seen_note
+    }
+    by = holder
+    clean = true
+    if (!finished('照着提示交成', false)) throw stuck('没有交成')
+  }
   const weights: [string, number][] = [
     ['claim', 6],
     ['ask', 4],
@@ -259,6 +334,7 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
   ]
   const total = weights.reduce((n, [, w]) => n + w, 0)
   try {
+    if (pile) await piled()
     for (let i = 0; i < STEPS && t.status(id) !== 'done'; i++) {
       let at = rnd() * total
       let name = 'claim'
@@ -273,10 +349,10 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
   } finally {
     failing.recover?.()
   }
-  if (t.status(id) !== 'done') await t.e.post(`/v1/tasks/${id}/cancel`, {})
+  if (t.status(id) !== 'done') await finish()
 }
 
-async function run(seeds: number, broken?: 'close' | 'missing' | 'made_up') {
+async function run(seeds: number, broken?: 'close' | 'missing' | 'made_up' | 'ask_all') {
   const count: Count = new Map()
   let found: string | null = null
   for (let from = 0; from < seeds && found === null; from += PER_ENV) {
@@ -296,7 +372,7 @@ async function run(seeds: number, broken?: 'close' | 'missing' | 'made_up') {
   return { count, found }
 }
 
-test('怎么排列都守得住两条，而且各种情形都真的走到过', async () => {
+test('怎么排列都守得住三条，而且各种情形都真的走到过', async () => {
   const { count } = await run(SEEDS)
   for (const what of [
     '自动完成',
@@ -313,6 +389,8 @@ test('怎么排列都守得住两条，而且各种情形都真的走到过', as
     '排说明时来新话',
     '编造编号',
     '刚好补满',
+    '换人后不止一批',
+    '照着提示交成',
   ])
     expect([what, (count.get(what) ?? 0) > 0]).toEqual([what, true])
 }, 60_000)
@@ -327,4 +405,8 @@ test('没带补话编号也收、带了没给过的编号也收：都发现得�
       broken,
       expect.stringContaining('没给到、没确认就完成了'),
     ])
+}, 60_000)
+
+test('申请点头时拿全部没确认的补话试排：发现得了', async () => {
+  expect((await run(SEEDS, 'ask_all')).found).toContain('照着提示做也走不下去（申请点头')
 }, 60_000)

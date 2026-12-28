@@ -64,7 +64,7 @@ function readerOf(task: TaskView, events: readonly LedgerEvent[]): string | null
 }
 
 /** 接着做的那个人还没确认过的。 */
-export const notesFor = (task: TaskView, events: readonly LedgerEvent[]) =>
+const notesFor = (task: TaskView, events: readonly LedgerEvent[]) =>
   unreadNotes(events, readerOf(task, events))
 
 /** 此刻的状态收不收补话；收为 null。返回的话写给使用者看。 */
@@ -216,6 +216,15 @@ export function talkOf(task: TaskView, events: readonly LedgerEvent[]): TaskTalk
 // ---------- 任务说明里的两段 ----------
 
 /**
+ * `events` 走到这里时，`who` 来领会给它的那一批：没确认过的从最早的起，放得下几条给几条。领取的说明和
+ * 申请点头前的试排都用它：后面几批交结果时才给，不占说明的地方。
+ */
+export function claimBatch(events: readonly LedgerEvent[], who: string): Noted[] {
+  const [task, asked] = [talkTask(events), approvalsOf(events)]
+  return firstNotes(unreadNotes(events, who), (texts) => talkRoom(task, asked, texts) >= 0)
+}
+
+/**
  * 说明里的 `approval` 和 `notes`：没问过也没补过就没有。补话固定给领取那一刻的那一批：没确认过的从旧到新，
  * 放得下几条给几条；之后又补的写进 `more`，交结果时给。确认之后再读说明，确认过的不再给。使用者的话不截短，
  * 点头那一段在剩下的地方里放。
@@ -241,12 +250,7 @@ export function talkBrief(
         (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claim.claim_id),
     ),
   )
-  const then = events.slice(0, taken + 1)
-  const [task, asked] = [talkTask(then), approvalsOf(then)]
-  const batch = firstNotes(
-    unreadNotes(then, claim.claimant),
-    (texts) => talkRoom(task, asked, texts) >= 0,
-  )
+  const batch = claimBatch(events.slice(0, taken + 1), claim.claimant)
   const unread = unreadNotes(events, claim.claimant)
   const given = batch.filter((n) => unread.includes(n))
   const shown = notesSection({
