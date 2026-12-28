@@ -241,21 +241,23 @@ test('普通的排在前面：先轮不到工作流的那份，做完普通的�
 })
 
 test('没登记通知时派的普通任务，叫过就没人再叫：不挡后面的工作流', async () => {
-  const { h, listen, quiet, pass, step, idsOf, task, next } = await hub()
+  const { h, listen, pass, step, idsOf, task, next } = await hub()
   h.edit('aa', { max_active: 1, wake: undefined })
   const plain = await task('aa')
-  const run = await h.start(APP, limited(3))
   listen('aa')
-  await step()
   h.wake?.review()
-  await quiet()
-  // 来了只领走普通的那张。
+  await step()
+  // 普通的叫过这一次就没有下一次，他没来。
+  expect(idsOf('aa')).toHaveLength(1)
+  const run = await h.start(APP, limited(3))
+  await step()
+  expect(idsOf('aa')).toHaveLength(2)
+  // 来了先领到普通的那张，占满了；做完再叫他领工作流的。
   expect(await next('aa')).toBe(plain)
   await h.good(h.report('aa', plain, { status: 'failed', summary: '不成', reason: '额度用完' }))
-  const before = idsOf('aa').length
   await pass(61_000)
   await step()
-  expect(idsOf('aa')).toHaveLength(before + 1)
+  expect(idsOf('aa')).toHaveLength(3)
   expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
 })
 
