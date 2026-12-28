@@ -73,7 +73,7 @@ export function createFlowTurns(o: {
     const up = new Set<number>()
     const { used, max } = o.queue.slots(role)
     let left = max === null ? 0 : max - used
-    /** 每次运行还空几个位置：他自己先领的也占。 */
+    /** 每次运行还空几个位置：他自己先领的也占，接着做的一样。 */
     const room = new Map(runs.map((run) => [run.run_id, run.free]))
     for (const item of left > 0 ? o.queue.waiting(role) : []) {
       if (left <= 0) break
@@ -89,7 +89,7 @@ export function createFlowTurns(o: {
         if (run?.unreadable && !state.turn(round.seq)?.called) continue
         const free = room.get(run_id) ?? 0
         if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
-        if (seat.may === 'slot') room.set(run_id, free - 1)
+        room.set(run_id, free - 1)
         up.add(round.seq)
       } else if (!item.planned) continue
       left--

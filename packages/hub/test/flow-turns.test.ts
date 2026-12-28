@@ -5,7 +5,7 @@ import { type FlowDefinition, raindownPaths } from '@raindown/core'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import type { FlowTurn } from '../src/wake/state.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
-import { type FlowHub, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
+import { type FlowHub, flowBench, HOUR, sideBySide, threeDrafts } from './flow-hub-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
@@ -270,6 +270,36 @@ test('没登记通知时派的普通任务，登记以后也没人补叫：后�
   await step()
   await step()
   expect(new Set(idsOf('aa')).size).toBeGreaterThan(0)
+})
+
+test('回答了等他接着做的那份先领到，占着唯一的位置：后面那份收回，做完再轮到他', async () => {
+  const { h, pass, step, idsOf, next } = await hub()
+  h.edit('aa', { max_active: 3 })
+  const def = sideBySide({ hours: 168, parallel: 1 }, { first: 'aa', second: 'aa' })
+  const run = await h.start(APP, def)
+  const [one, two] = [h.taskOf(run, 'first'), h.taskOf(run, 'second')]
+  const up = () => {
+    const seq = h.store.taskRound(two)?.seq as number
+    return JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')).turns?.[seq] as FlowTurn
+  }
+  expect(await next('aa')).toBe(one)
+  await h.good(h.report('aa', one, h.question))
+  await pass(61_000)
+  await step()
+  const before = up()
+  expect(before).toBeDefined()
+  const block_seq = h.store.taskEvents(one).findLast((e) => e.type === 'task.blocked')?.seq
+  await h.good(h.user('POST', `/v1/tasks/${one}/reply`, { text: '包括', block_seq }))
+  await step()
+  expect(up()).toBeUndefined()
+  expect(await next('aa')).toBe(one)
+  expect(await next('aa')).toBeNull()
+  await h.submit(run, 'first')
+  await pass(61_000)
+  await step()
+  expect(up().id).not.toBe(before.id)
+  expect(idsOf('aa')).toContain(up().id)
+  expect(await next('aa')).toBe(two)
 })
 
 test('对话先给，不占轮到他的那一份：名额只有一个也照样叫，回完接着领到的就是它', async () => {

@@ -164,6 +164,25 @@ export const threeDrafts = (over: Partial<FlowDefinition> = {}) =>
     over,
   )
 
+/** 几步同时开始，都交了再合；`who` 是每一步的人，同一个人可以占好几步。 */
+export function sideBySide(
+  limits: FlowDefinition['limits'],
+  who: Record<string, string>,
+): FlowDefinition {
+  const def = threeDrafts({ limits })
+  const [draft, merge] = def.steps
+  const ids = Object.keys(who)
+  const steps = [
+    ...ids.map((id) => ({ ...draft, id, by: id, separate: undefined })),
+    { ...merge, by: 'lead', after: ids, at_least: undefined },
+  ]
+  const places = Object.entries({ ...who, lead: 'demo-bot' }).map(([id, one]) => [
+    id,
+    { who: [one] },
+  ])
+  return { ...def, places: Object.fromEntries(places), steps: JSON.parse(JSON.stringify(steps)) }
+}
+
 /** 按 `gives` 填一份像样的结果；长文至少几百字。 */
 export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Record<string, string> {
   const plan = [
