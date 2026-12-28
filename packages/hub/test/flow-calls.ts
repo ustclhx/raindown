@@ -238,12 +238,11 @@ async function open(base: CallBase, seed: number) {
     }
     for (const [seq, t] of turns) if (dead.has(t.id)) blame('收回的编号又算数', `${seq} 没收回`)
   }
-  /** 有工作流在跑时等着叫的普通任务，各连着几次清扫都该叫。 */
+  /** 等着叫的普通任务，各连着几次清扫都该叫；有没有工作流在跑都一样。 */
   const owed = new Map<number, number>()
   function plainCalled() {
     const now = h.clock.now()
     const called = new Set<number>(wakeFile().sent)
-    const running = seats().length > 0
     const due = new Set<number>()
     const queue = queueNow()
     for (const role of IDS) {
@@ -261,8 +260,7 @@ async function open(base: CallBase, seed: number) {
         )
           continue
         if (h.store.pickupOverdueRounds(x.task_id).length > 0) continue
-        if (running && !owed.has(seq)) owed.set(seq, 0)
-        if (!owed.has(seq) || max === null || i >= max - used) continue
+        if (max === null || i >= max - used) continue
         // 他一直收得到，名额也早就空着。
         if (!listening(role) || down.has(role) || now - since <= MINUTE) continue
         due.add(seq)

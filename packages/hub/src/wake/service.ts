@@ -396,8 +396,9 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       setTimer(() => {
         reviews.delete(role)
         if (stopped || isFull(role) !== false) return
+        // 先叫他，再看轮次：已经在叫的不重叫一遍。
+        if (canCall(role)) sender.review(role)
         turns?.review()
-        sender.review(role)
       }, WAKE_REVIEW_DELAY_MS),
     )
   }
@@ -461,7 +462,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           state,
           now,
           queue,
-          resting: (role) => reviews.has(role),
+          // 还记着满的，等记下空出再算 60 秒。
+          resting: (role) => reviews.has(role) || state.openedAt(role) === null,
           settling: (role, seq) => sender.settling(role, seq),
           canCall,
           call: (role) => sender.review(role),
@@ -514,7 +516,6 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       unsubscribe = ledger.subscribe(onEvent)
     },
     review() {
-      turns?.review()
       const roles = new Set<string>()
       for (const task of ledger.listTasks({ open_only: true, limit: -1 })) {
         const round = ledger.taskRound(task.id)
@@ -522,7 +523,9 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
         const role = task.claim === null ? taskAssignee(task) : parseRoleActor(task.claim.claimant)
         if (role !== null) roles.add(role)
       }
-      for (const role of roles) sender.review(role)
+      // 此刻发不了的先不叫，不然就记成叫过了；能发了由清扫补上。
+      for (const role of roles) if (canCall(role)) sender.review(role)
+      turns?.review()
       reviewChats()
     },
     refreshSlots() {

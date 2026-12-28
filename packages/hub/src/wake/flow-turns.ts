@@ -1,5 +1,5 @@
 import { parseRoleActor, type TaskView, taskAssignee } from '@raindown/core'
-import type { DeliveryQueue } from '../delivery/queue.ts'
+import { type DeliveryQueue, isPlanned } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime, FlowWaiting } from '../flows/service.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -15,7 +15,8 @@ import type { FlowTurn, WakeState } from './state.ts'
  *   先来的先领，不替谁留着。手上接着做的不占位置。
  * - 有人的设置读不出来的那次运行：轮到的留着，不叫也不催，读得出再接着。他占满了、这次运行停下了，和读不读得出
  *   无关，照常收回。
- * - 普通的任务排在轮到他的几份后面时先不叫；让开的原因很多，所以每看一遍都看它们此刻该不该叫，不靠某一条事件。
+ * - 普通的任务会排在轮到他的几份后面，或者一时发不了；所以每看一遍都看它们此刻该不该叫，不靠某一条事件，有没有
+ *   工作流都一样。
  *
  * 不另起定时器：到了 5 分钟由每 30 秒那一次清扫看出来。
  */
@@ -84,6 +85,7 @@ export function createFlowTurns(o: {
     const up = new Set<number>()
     const { used, max } = o.queue.slots(role)
     let left = max === null ? 0 : max - used
+    let loose = 0
     /** 每次运行还空几个位置：他自己先领的也占，接着做的一样。 */
     const room = new Map(runs.map((run) => [run.run_id, run.free]))
     for (const item of left > 0 ? o.queue.waiting(role) : []) {
@@ -101,8 +103,12 @@ export function createFlowTurns(o: {
         const free = room.get(run_id) ?? 0
         if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
         room.set(run_id, free - 1)
-      } else if (!item.planned) continue
-      up.add(round.seq)
+      } else if (!item.planned) {
+        loose++
+        continue
+      }
+      // 普通的照原来的算：前面没带计划的也占。
+      if (run_id !== undefined || left > loose) up.add(round.seq)
       left--
     }
     return up
@@ -127,31 +133,29 @@ export function createFlowTurns(o: {
         }),
     )
   }
-  /** 还没叫过、也没提醒过使用者的普通任务，各在等谁。 */
-  const uncalled = (): { seq: number; who: string }[] =>
+  /** 有计划、还没叫过、也没提醒过使用者的普通任务，各在等谁。刚写进来的（在 `after` 之后）跟着自己那条事件叫。 */
+  const uncalled = (after: number): { seq: number; who: string }[] =>
     (['queued', 'running'] as const).flatMap((status) =>
       ledger.listTasks({ status, limit: -1 }).flatMap((task) => {
-        const seq = ledger.taskRound(task.id)?.seq
+        const round = ledger.taskRound(task.id)
         const who = task.claim ? parseRoleActor(task.claim.claimant) : taskAssignee(task)
-        return seq === undefined ||
+        return round === null ||
           who === null ||
+          round.seq > after ||
+          state.called(round.seq) ||
+          !isPlanned(who, round) ||
           flowBasisOf(task) !== null ||
-          state.called(seq) ||
           ledger.pickupOverdueRounds(task.id).length > 0
           ? []
-          : [{ seq, who }]
+          : [{ seq: round.seq, who }]
       }),
     )
-  /**
-   * 有工作流在跑时没叫过的普通任务，运行都结束以后接着看到叫过为止。没有工作流时派的不看：它们照原来的，跟着事件、
-   * 名额空出和启动叫。
-   */
-  let owed = new Set<number>()
 
   /** 账本写到第几条时看过：一批事件逐条通知，只看一遍。 */
   let seen = -1
 
   function review(): void {
+    const before = seen
     seen = ledger.seq()
     const at = o.now()
     const runs = look()
@@ -187,9 +191,7 @@ export function createFlowTurns(o: {
     for (const who of people)
       if (ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)
 
-    if (runs.length === 0 && owed.size === 0) return
-    const plain = uncalled().filter(({ seq }) => runs.length > 0 || owed.has(seq))
-    owed = new Set(plain.map((x) => x.seq))
+    const plain = uncalled(before)
     for (const who of new Set(plain.map((x) => x.who))) {
       if (o.resting(who) || !o.canCall(who)) continue
       const up = ups.get(who) ?? nextUp(runs, who)

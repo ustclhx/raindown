@@ -79,8 +79,8 @@ const BREAKS: Break<CallRule>[] = [
     edits: [
       [
         'wake/service.ts',
-        'resting: (role) => reviews.has(role)',
-        "resting: (role) => typeof state.openedAt(role) === 'number'",
+        'resting: (role) => reviews.has(role) ||',
+        "resting: (role) => typeof state.openedAt(role) === 'number' ||",
       ],
     ],
   },

@@ -106,7 +106,8 @@ function kindOf(role: string, task: TaskView, round: RoundEvent): WaitingItem['k
   return taskAssignee(task) === role ? 'assigned' : 'open'
 }
 
-function isPlanned(role: string, round: RoundEvent): boolean {
+/** 这一轮等它来取，或入队时带了给它的叫醒计划。 */
+export function isPlanned(role: string, round: RoundEvent): boolean {
   const p = round.payload
   if ('await_pickup' in p && p.await_pickup !== undefined) return true
   return 'wake_plan' in p && p.wake_plan?.role === role
