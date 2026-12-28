@@ -470,6 +470,11 @@ test('还没有工作流的项目：项目页只多出“工作流”那一节�
     const { document } = dom((await u.get('/ui/projects/demo-empty')).html)
     const section = document.querySelector('[data-section="flows"]')
     section?.remove()
+    // 示例里别的项目有在等他的运行，导航上的数字算着它们；这个项目自己的“等你”照样要一样。
+    for (const badge of document.querySelectorAll(
+      'nav [data-slot="badge"], aside [data-slot="badge"]',
+    ))
+      badge.remove()
     return { had: section !== null, html: document.documentElement.outerHTML }
   }
   const [off, on] = [await pageOf(false), await pageOf(true)]

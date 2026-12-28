@@ -390,8 +390,16 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     onLedgerOpen: async () => {
       if (!ledger) return
+      const flows = createFlowRuntime({
+        ledger,
+        home: options.home,
+        knowledge,
+        now: () => clock.now(),
+        logger,
+      })
       reports = createDailyReports({
         ledger,
+        flows: flows.service,
         clock,
         home: options.home,
         observations: () => observations ?? null,
@@ -404,13 +412,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         registeredSecrets: knownSecretRedactor(redactor.redact),
         held: (itemId) => suggestions?.held(itemId) === true,
-        logger,
-      })
-      const flows = createFlowRuntime({
-        ledger,
-        home: options.home,
-        knowledge,
-        now: () => clock.now(),
         logger,
       })
       const hooks = joinDeliveryHooks(flows.hooks)

@@ -77,6 +77,7 @@ export function flowDeps(fake: FlowFake, now = fake.now) {
     },
     runs: (ws, limit) => shifted(fake.service.runs(ws, limit), by),
     run: (id) => shifted(fake.service.run(id), by),
+    waitingForYou: (ws) => shifted(fake.service.waitingForYou(ws), by),
   }
   const fillModels = async (models: Readonly<Record<string, string>>): Promise<Result<unknown>> => {
     const people = await fake.service.people(FLOW_FAKE.workspace)

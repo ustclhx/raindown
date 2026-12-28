@@ -280,6 +280,7 @@
     "packages/hub/test/flow-unbound-exits.test.ts": 335,
     "packages/hub/test/flow-unreadable.test.ts": 4000,
     "packages/hub/test/flow-upgrade.test.ts": 1400,
+    "packages/hub/test/flow-waiting.test.ts": 3500,
     "packages/hub/test/flow-wake.test.ts": 22590,
     "packages/hub/test/flow-walk-1.test.ts": 112476,
     "packages/hub/test/flow-walk-2.test.ts": 111996,

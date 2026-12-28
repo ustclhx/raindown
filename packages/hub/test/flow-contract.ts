@@ -491,6 +491,29 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
         })
       })
 
+    test('在等使用者的几次：停下的、轮到他看的、有 bot 在问他的，一次一条，别的都不在', async () => {
+      const w = await make()
+      const sorted = (list: readonly object[]) => list.map((x) => JSON.stringify(x)).sort()
+      for (const id of CONTRACT_RUNS) {
+        const v = must(w.service.run(w.runs[id]))
+        const mine = w.service.waitingForYou(null).filter((r) => r.run_id === v.run_id)
+        const held = v.rows.flat().flatMap((s) => s.seats)
+        const tasks = held.flatMap((s) =>
+          ['asking', 'expired'].includes(s.state) && s.task_id !== null ? [s.task_id] : [],
+        )
+        const matters = [
+          ...v.pauses.map((p) => ({ kind: 'paused' as const, message: p.message })),
+          ...v.turns.map(() => ({ kind: 'your_turn' as const })),
+        ]
+        const waits = matters.length + tasks.length > 0
+        expect([id, mine.map((r) => [r.workspace, sorted(r.matters), r.tasks])]).toEqual([
+          id,
+          waits ? [[v.workspace, sorted(matters), tasks]] : [],
+        ])
+      }
+      expect(w.service.waitingForYou(w.empty)).toEqual([])
+    })
+
     test('给使用者看的句子写显示名，不写标识', async () => {
       const w = await make()
       const { people } = must(await w.service.people(w.workspace))

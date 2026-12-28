@@ -72,6 +72,11 @@ export interface FlowService {
   /** 新开的在前。 */
   runs(workspace: string, limit: number): RunSummary[]
   run(run_id: string): Result<RunView>
+  /**
+   * 等使用者的几次运行，一次运行一条，新的在前；`workspace` 为 null 时全部项目。看板、导航上的数字、项目页和日报都数它，
+   * 停下和轮到他看的和收件箱用同一份判断。
+   */
+  waitingForYou(workspace: string | null): RunWaiting[]
   /** `seen` 是页面上 `RunView.seq`。返回写完之后的样子。 */
   decide(run_id: string, decision: FlowDecision, seen: number): Promise<Result<RunView>>
   /**
@@ -236,6 +241,19 @@ export interface RunStepView {
   /** 做的时候少了谁的。 */
   missing: { who: RunPerson; why: string }[]
   seats: RunSeatView[]
+}
+
+/** 一次在等使用者的运行。 */
+export interface RunWaiting extends RunSummary {
+  workspace: string
+  /** 停下了的在前，然后是轮到他看的；只有 bot 在等他的是空的。 */
+  matters: ({ kind: 'paused'; message: string } | { kind: 'your_turn' })[]
+  /** 这次运行里等他回答、安排的任务：已经算在这一条里，不另外算。 */
+  tasks: string[]
+  /** 最近一件是什么时候的。 */
+  since: string
+  /** 停因的话里可能引了外部内容。 */
+  external: boolean
 }
 
 export interface RunView extends RunSummary {

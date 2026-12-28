@@ -22,7 +22,7 @@ import {
   demoConnect,
 } from './connect-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
-import { createFlowFake } from './flow-fake.ts'
+import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
 import { FLOW_PAGES, flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
 import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
@@ -635,6 +635,7 @@ export const PAGES: UiPage[] = [
       'GET /ui/board',
       page((i) => `/ui/board?layout=list&item=${i.suggestion}`),
     ],
+    ['board-run', 'GET /ui/board', page(`/ui/board?layout=list&item=${FLOW_FAKE.runs.two_pauses}`)],
     ['board-platform', 'GET /ui/board', page('/ui/board?layout=list&item=pg-ask')],
     ['board-gone', 'GET /ui/board', page('/ui/board?layout=list&item=nope')],
   ]),

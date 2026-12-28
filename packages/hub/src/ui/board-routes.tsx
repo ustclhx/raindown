@@ -1,9 +1,17 @@
 import { boardColumn, hideSecrets, type TaskView, taskStageNote, USER_ACTOR } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
+import type { RunWaiting } from '../flows/types.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
-import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
+import {
+  type BoardCard,
+  type BoardItem,
+  boardHref,
+  itemId,
+  itemsIn,
+  type RunCard,
+} from './board-cards.tsx'
 import type { PaneItem, TaskDetail } from './board-pane.tsx'
 import { BoardPage, isWorkColumn } from './board-views.tsx'
 import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
@@ -16,6 +24,7 @@ import { holderOf } from './task-parts.tsx'
 import { NO_PROGRESS, readRoles, roleNames, signOffOfTask } from './task-reads.ts'
 import type { TaskPagesDeps, UiGate } from './task-routes.tsx'
 import type { RoleNames } from './task-shared.tsx'
+import { RUN_ASK, waitingAsk } from './waiting-ask.ts'
 
 /** 完成列最多显示几张（D11）。 */
 export const BOARD_DONE_LIMIT = 50
@@ -42,6 +51,36 @@ export type BoardDeps = Pick<
   TaskPagesDeps,
   'ledger' | 'home' | 'registeredSecrets' | 'progress' | 'flows' | 'signOffStatus' | 'now'
 >
+
+/** 在等你的一次运行：`cards` 是里面等你的任务，都写进这一条。 */
+function runCard(r: RunWaiting, cards: readonly BoardCard[], projects: ProjectNames): RunCard {
+  const matters = [
+    ...r.matters.map((m) => ({
+      ask: RUN_ASK[m.kind],
+      line: m.kind === 'paused' && !r.external ? m.message : null,
+    })),
+    ...cards.map((c) => {
+      const ask = waitingAsk(c)
+      return { ask, line: `${c.who}${c.blocked_text ? `：${c.blocked_text}` : ` ${ask.reason}`}` }
+    }),
+  ]
+  const said = [...new Set(matters.map((m) => m.line ?? m.ask.reason))]
+  // 只有一句、右边已经写着的，不再重复。
+  const lines = said.length === 1 && said[0] === matters[0]?.ask.reason ? [] : said
+  const progress = cards.flatMap((c) => c.progress ?? [])
+  return {
+    id: r.run_id,
+    goal: r.ask,
+    name: r.name,
+    workspace: r.workspace,
+    project: projects.of(r.workspace),
+    ask: matters[0]?.ask ?? RUN_ASK.paused,
+    lines,
+    external: r.external || cards.some((c) => c.external),
+    ...(progress.length > 0 ? { progress } : {}),
+    updated_at: r.since,
+  }
+}
 
 /** 一次取数里读过的运行，同一次运行的几张任务只读一遍。 */
 type RunsRead = NonNullable<Parameters<typeof runOfTask>[2]>
@@ -88,7 +127,8 @@ export function createBoard(deps: BoardDeps) {
       column: boardColumn(task, stage),
       who,
       blocked_reason: blocked?.reason ?? null,
-      blocked_text: blocked && !external ? firstLine(blocked.message) : null,
+      blocked_text:
+        blocked && !external ? firstLine(blocked.question?.text ?? blocked.message) : null,
       auto_accepted: autoAcceptedMark(ledger, task).auto_accepted === true,
       sign_off: stage === 'waiting-human-review' ? signOffOfTask(deps.signOffStatus, task) : null,
       platform_decision: platformDecision(task),
@@ -112,15 +152,28 @@ export function createBoard(deps: BoardDeps) {
       .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
     // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
     const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
+    const waitingRuns = hideDeep(deps.flows?.waitingForYou(workspace) ?? [])
     const names = roleNames(await readRoles(deps.home), hide)
     const projects = await loadProjectNames(deps.home, hide)
     const view = (await deps.progress?.view()) ?? NO_PROGRESS
     const runs: RunsRead = new Map()
     // 合并在筛选和截断之后：只有真的显示出来的卡片才收起平台上的那一行。
-    const { cards, progress } = mergeProgress(
+    const merged = mergeProgress(
       hideDeep([...open, ...done].map((t) => card(t, names, projects, runs))),
       hideDeep(view),
       BOARD_DONE_LIMIT,
+    )
+    // 工作流里等你的任务算在那次运行里，一次运行一条；只是平台上在问的去平台答，仍然单独列。
+    const runOf = new Map(waitingRuns.flatMap((r) => r.tasks.map((id) => [id, r.run_id] as const)))
+    const inRun = (c: BoardCard) =>
+      c.column === 'waiting_you' && !c.asked_on_platform ? runOf.get(c.id) : undefined
+    const cards = merged.cards.filter((c) => inRun(c) === undefined)
+    const runCards = waitingRuns.map((r) =>
+      runCard(
+        r,
+        merged.cards.filter((c) => inRun(c) === r.run_id),
+        projects,
+      ),
     )
     // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
     const suggestions = hideDeep(
@@ -137,7 +190,7 @@ export function createBoard(deps: BoardDeps) {
           })),
       ),
     )
-    return { projects, names, cards, suggestions, progress }
+    return { projects, names, cards, suggestions, runs: runCards, progress: merged.progress }
   }
 
   /** 等你的全部，按清单里的次序。 */
@@ -165,6 +218,7 @@ export function createBoard(deps: BoardDeps) {
       if (o.asked === null) return itemsIn('waiting_you', board)[0]
       const all: BoardItem[] = [
         ...board.suggestions.map((suggestion) => ({ suggestion })),
+        ...board.runs.map((run) => ({ run })),
         ...board.cards.map((card) => ({ card })),
         ...(board.progress?.entries ?? []).map((entry) => ({ entry })),
       ]

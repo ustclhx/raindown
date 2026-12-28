@@ -1,0 +1,162 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
+import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
+import { cleanRoots, commitPrincipals, roleRecord } from './roles-fixtures.ts'
+import { FakeClock } from './server-fixtures.ts'
+
+/**
+ * “等你”算上工作流（add-flows D12）：停下来的、轮到使用者看的、里面的 bot 在提问的，一次运行一件，点进去到运行页，处理完就
+ * 不算。看板三种排列、标题和导航上的数字、项目列表、项目页、日报，都经真的中枢各看一遍。
+ */
+
+const WS = 'ws/demo'
+const roots: string[] = []
+const clock = new FakeClock(new Date(2026, 11, 28, 10).getTime())
+let h: EntryHub
+let f: FlowLive
+let flow = ''
+
+beforeAll(async () => {
+  h = await startEntryHub(roots, {
+    principals: Object.fromEntries(
+      Object.entries(LIVE_PEOPLE).map(([id, p]) => [
+        id,
+        { kind: 'automated', workspaces: [WS], max_active: 20, claim_minutes: 10_080, ...p },
+      ]),
+    ),
+    registry: Object.keys(LIVE_PEOPLE).map((id, i) => roleRecord(i + 1, id, 'automated')),
+    hub: { clock },
+  })
+  commitPrincipals(h.home)
+  f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: LIVE_PEOPLE })
+  flow = await f.addFlow(
+    WS,
+    'three-drafts',
+    {
+      'who.writer.1': 'aa',
+      'who.writer.2': 'bb',
+      'who.writer.3': 'dd',
+      'who.lead.1': 'demo-bot',
+      'who.reviewer.1': 'bb',
+    },
+    { dd: 'model-d2' },
+  )
+}, 60_000)
+afterAll(async () => {
+  await h?.hub.stop()
+  cleanRoots(roots)
+})
+
+const LAYOUTS = ['columns', 'list', 'projects'] as const
+/** 各处的“等你”：都该是同样的几次运行，`others` 是普通的几件。 */
+async function everywhere(runs: string[], says: string[], others = 0) {
+  const total = runs.length + others
+  const counted = total > 0 ? `(${total}) 看板` : '看板'
+  for (const layout of LAYOUTS) {
+    const { html, text } = await f.page(`/ui/board?layout=${layout}`)
+    const groups = [...html.matchAll(/data-group="waiting_you" data-count="(\d+)"/g)]
+    const sum = groups.reduce((n, [, count]) => n + Number(count), 0)
+    expect([layout, sum]).toEqual([layout, total])
+    const shown = [...html.matchAll(/data-run-id="([^"]+)"/g)].map(([, id]) => id)
+    expect([layout, shown.sort()]).toEqual([layout, [...runs].sort()])
+    expect(html).toContain(`<title>${counted}`)
+    for (const s of says) expect([layout, text]).toEqual([layout, expect.stringContaining(s)])
+    // 按状态、按项目的直接到运行页；清单先在右边打开，按钮到运行页。
+    for (const id of runs) {
+      const { html: at } =
+        layout === 'list' ? await f.page(`/ui/board?layout=list&item=${id}`) : { html }
+      expect(at).toContain(`href="/ui/runs/${id}"`)
+    }
+  }
+  // 导航上的数字在别的页上也一样：和看板一样多的那个角标，手机和电脑各一个。
+  const inbox = (await f.page('/ui/inbox')).html
+  const badges = [...inbox.matchAll(/等你 <\/span>(\d+)/g)].map(([, n]) => Number(n))
+  expect(badges).toEqual(total > 0 ? [total, total] : [])
+  const project = await f.page('/ui/projects/demo')
+  const [, section = ''] = project.html.match(/data-section="waiting"([\s\S]*?)<\/section>/) ?? []
+  expect([...section.matchAll(/data-run-id="([^"]+)"/g)].map(([, id]) => id).sort()).toEqual(
+    [...runs].sort(),
+  )
+  const list = (await f.page('/ui/projects')).html
+  expect(list.match(/data-count="waiting">(\d+)/)?.[1] ?? '0').toBe(String(total))
+  const today = (await f.user('GET', '/v1/reports/daily?today=true')).body.data.report
+  expect(today.waiting.runs ?? 0).toBe(runs.length)
+  expect(today.waiting.questions + today.waiting.unclaimed).toBe(others)
+  /** 收件箱里工作流的那几条，和停下的、轮到看的是同一回事。 */
+  const items = (await f.user('GET', '/v1/inbox')).body.data.items as { id: string; body: string }[]
+  return items.filter((i) => i.id.startsWith('flow.') && runs.some((r) => i.body.includes(r)))
+}
+const ask = (text: string) => ({
+  status: 'question',
+  summary: '等你定',
+  question: text,
+  options: [
+    { label: '好', description: '照做' },
+    { label: '不好', description: '不做' },
+  ],
+  recommended: '好',
+})
+const answer = async (id: string) => {
+  await f.page(`/ui/tasks/${id}`)
+  const r = await f.post(`/ui/tasks/${id}/reply`, { _text: '好' })
+  expect(r.status).toBe(303)
+}
+const plan = (who: string) => ({ plan: `# ${who}的方案\n\n写完了`, unsure: '没有' })
+
+test('一次运行从有人提问、停下来到轮到你看：始终算一件，处理完就没有', async () => {
+  await everywhere([], [])
+  const run = await f.start(flow, '写一份方案甲')
+  await everywhere([], [])
+  const [aa, bb, dd] = [await f.claim('aa'), await f.claim('bb'), await f.claim('dd')]
+
+  // 两个一起问，还是一件；那两张任务不再各算一件。
+  await f.report(aa, ask('甲要问的'))
+  expect(await everywhere([run], ['在问你', '甲要问的'])).toEqual([])
+  await f.report(bb, ask('乙要问的'))
+  await everywhere([run], ['甲要问的', '乙要问的'])
+  // 另有一张普通任务在问，照旧自己算一件。
+  const made = await f.user('POST', '/v1/delivery-tasks', {
+    workspace: WS,
+    goal: '普通的一件',
+    assignee: 'cc',
+  })
+  expect(made.status).toBe(201)
+  await f.report(await f.claim('cc'), ask('普通的要问的'))
+  await everywhere([run], ['甲要问的', '普通的一件'], 1)
+  await f.user('POST', `/v1/tasks/${made.body.data.task.id}/cancel`, {})
+  await answer(aa.id)
+  await everywhere([run], ['乙要问的'])
+  await answer(bb.id)
+  await everywhere([], [])
+
+  // 三份有两份没成，停下来；换了人就接着跑。
+  const [a2, b2] = [await f.claim('aa'), await f.claim('bb')]
+  for (const it of [a2, b2])
+    await f.report(it, { status: 'failed', summary: '不成', reason: '额度用完' })
+  expect(await everywhere([run], ['等你定'])).toHaveLength(1)
+  await f.decide(run, 'swap', { step: 'draft', seat: 1 }, { to: 'cc' })
+  await everywhere([], [])
+  await f.submit(await f.claim('cc'), '写好了', plan('cc'))
+  await f.submit(dd, '写好了', plan('dd'), 'model-d2')
+  await f.submit(await f.claim('demo-bot'), '合好了', { plan: '# 合稿', choices: '取了一份' })
+  await f.submit(await f.claim('bb'), '可以', { verdict: 'ok' })
+  expect(await everywhere([run], ['轮到你看'])).toHaveLength(1)
+
+  // 同时有两次，各算一件；停掉一次只剩一件。
+  const other = await f.start(flow, '写一份方案乙')
+  await f.report(await f.claim('aa'), ask('丙要问的'))
+  await everywhere([run, other], ['轮到你看', '丙要问的'])
+  await f.decide(run, 'seen', { step: 'read' })
+  await everywhere([other], ['丙要问的'])
+  await f.decide(other, 'stop')
+  await everywhere([], [])
+}, 90_000)
+
+test('按别的项目筛选时没有它，标题也不算', async () => {
+  const run = await f.start(flow, '写一份方案丁')
+  await f.report(await f.claim('aa'), ask('丁要问的'))
+  const { html } = await f.page('/ui/board?workspace=ws%2Fglobal')
+  expect(html).not.toContain(run)
+  expect((await f.page('/ui/board?workspace=ws%2Fdemo')).html).toContain(`data-run-id="${run}"`)
+  await f.decide(run, 'stop')
+}, 60_000)

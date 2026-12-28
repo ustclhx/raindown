@@ -761,6 +761,7 @@ describe('15 分钟没人来取', () => {
   test('接在 30 秒清扫里：启动时先扫一次，之后每 30 秒；到期的作废、没人来取的提醒', async () => {
     const s = await withInbox()
     const stop = startClaimExpiry({
+      flows: null,
       ledger: s.rig.store,
       clock: s.rig.clock,
       chat: { ledger: s.rig.store, nameOf: shownName },

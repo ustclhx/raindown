@@ -589,7 +589,10 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,
         suggestions,
-        waiting: waiting === null ? null : waiting + suggestions,
+        waiting:
+          waiting === null
+            ? null
+            : waiting + suggestions + (board?.runs.filter((r) => r.workspace === ref).length ?? 0),
         doing: inColumn('doing'),
       }
     })
@@ -612,7 +615,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   /** 这个项目里等你的和进行中的任务，和看板上筛了这个项目时一样。 */
   const projectTasks = async (ref: string): Promise<ProjectModel['tasks']> => {
     if (!deps.board) return null
-    const { cards } = await deps.board(ref)
+    const { cards, runs } = await deps.board(ref)
     const base = (t: (typeof cards)[number]) => ({
       id: t.id,
       goal: t.goal,
@@ -621,6 +624,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       evidence_failed: t.evidence_failed,
     })
     return {
+      runs,
       waiting: cards
         .filter((t) => t.column === 'waiting_you')
         .map((t) => ({

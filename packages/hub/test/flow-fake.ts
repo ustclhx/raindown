@@ -974,6 +974,33 @@ export function createFlowFake(): FlowFake {
             const { run_id, flow_id, name, ask, status, at, started_at, ended_at } = runView(r)
             return { run_id, flow_id, name, ask, status, at, started_at, ended_at }
           }),
+      waitingForYou: (workspace) =>
+        [...runs.values()]
+          .filter((r) => r.ended_at === null && (workspace === null || r.workspace === workspace))
+          .reverse()
+          .flatMap((r) => {
+            const view = runView(r)
+            const { run_id, flow_id, name, ask, status, at, started_at, ended_at } = view
+            const tasks = view.rows
+              .flat()
+              .flatMap((s) =>
+                s.seats.flatMap((x) =>
+                  x.task_id !== null && (x.state === 'asking' || x.state === 'expired')
+                    ? [x.task_id]
+                    : [],
+                ),
+              )
+            const matters = [
+              ...view.pauses.map((p) => ({ kind: 'paused' as const, message: p.message })),
+              ...view.turns.map(() => ({ kind: 'your_turn' as const })),
+            ]
+            if (matters.length + tasks.length === 0) return []
+            const summary = { run_id, flow_id, name, ask, status, at, started_at, ended_at }
+            const external = r.external.length > 0
+            return [
+              { ...summary, workspace: r.workspace, matters, tasks, since: started_at, external },
+            ]
+          }),
       run: (id) => {
         const run = runs.get(id)
         return run ? ok(runView(run)) : refuse('flow_run_not_found', '没有这次运行')

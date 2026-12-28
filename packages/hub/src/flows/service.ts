@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  boardColumn,
   type ClaimView,
   checkFlow,
   decisionProblem,
@@ -46,6 +47,7 @@ import { startOfLocalDay } from '../inbox/cadence.ts'
 import type { FlowPending } from '../ledger/flow.ts'
 import { spokenSecret } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import { readTaskStage } from '../ledger/task-stage.ts'
 import { type FlowMaterials, flowDrafts, swapDraft } from './apply-moves.ts'
 import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
@@ -61,7 +63,7 @@ import {
 } from './files.ts'
 import { inOrder } from './order.ts'
 import { secretProblems } from './secrets.ts'
-import type { FlowRunRow, FlowService, FlowView, RunView } from './types.ts'
+import type { FlowRunRow, FlowService, FlowView, RunView, RunWaiting } from './types.ts'
 import { runReader } from './view.ts'
 
 /**
@@ -538,47 +540,100 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   // ---------- 收件箱 ----------
 
-  function inbox(run_id: string): FlowInboxItem[] {
+  /** 停下了的、轮到使用者看的，各自由哪条事件引起；结束了是 null。收件箱和“等你”都从这里来。 */
+  function mattersOf(run_id: string) {
     const row = ledger.flowRun(run_id)
     const facts = row === null ? null : factsOf(run_id)
     const r = row?.state === 'running' ? reader(run_id) : null
-    if (row === null || facts === null || r === null) return []
+    if (row === null || facts === null || r === null) return null
     // 话里可能引了带外部标记的内容，整条跟着带标记。
     const marked = facts.external[0]
     const mark = marked === undefined ? undefined : ledger.taskObservation(marked)?.external
+    const notedAt = (pause: FlowPause) =>
+      facts.facts.findLast((f) => f.kind === 'paused' && samePause(f.pause, pause))?.seq as number
+    const paused = row.pauses.map((pause) => ({
+      // 记下的停因，不是此刻算出来的：点了决定还没清掉的，条目还在。
+      kind: 'paused' as const,
+      seq: notedAt(pause),
+      message: r.pauseMessage(pause),
+    }))
+    const turns = r.turns().map(({ step }) => {
+      // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
+      const inputs = r.state.steps.find((s) => s.id === step)?.inputs ?? []
+      const after = facts.definition.steps.find((s) => s.id === step)?.after ?? []
+      const seq = Math.max(
+        ...facts.facts.flatMap((f) =>
+          (f.kind === 'submitted' && inputs.some((i) => i.submission_id === f.submission_id)) ||
+          (f.kind === 'decided' && f.decision.op === 'seen' && after.includes(f.decision.step))
+            ? [f.seq]
+            : [],
+        ),
+      )
+      return { kind: 'your_turn' as const, seq, step }
+    })
+    return {
+      row,
+      name: facts.definition.name,
+      unreadable: facts.unreadable,
+      r,
+      mark,
+      paused,
+      turns,
+    }
+  }
+
+  function inbox(run_id: string): FlowInboxItem[] {
+    const m = mattersOf(run_id)
+    if (m === null) return []
     const item = (id: string, source_seq: number, what: string, message: string) => ({
       item_id: `flow.${id}`,
       source_seq,
-      title: `[${row.workspace}] ${what}：${facts.definition.name}`,
+      title: `[${m.row.workspace}] ${what}：${m.name}`,
       body: ['来源：工作流', message, `去处理：/ui/runs/${run_id}`].join('\n'),
-      ...(mark ? { provenance: mark } : {}),
+      ...(m.mark ? { provenance: m.mark } : {}),
     })
-    const notedAt = (pause: FlowPause) =>
-      facts.facts.findLast((f) => f.kind === 'paused' && samePause(f.pause, pause))?.seq as number
     return [
-      // 记下的停因，不是此刻算出来的：点了决定还没清掉的，条目还在。
-      ...row.pauses.map((pause) => {
-        const seq = notedAt(pause)
-        return {
-          ...item(String(seq), seq, '工作流停下了', r.pauseMessage(pause)),
-          ...(facts.unreadable ? { keep: true as const } : {}),
-        }
-      }),
-      ...r.turns().map(({ step }) => {
-        // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
-        const inputs = r.state.steps.find((s) => s.id === step)?.inputs ?? []
-        const after = facts.definition.steps.find((s) => s.id === step)?.after ?? []
-        const seq = Math.max(
-          ...facts.facts.flatMap((f) =>
-            (f.kind === 'submitted' && inputs.some((i) => i.submission_id === f.submission_id)) ||
-            (f.kind === 'decided' && f.decision.op === 'seen' && after.includes(f.decision.step))
-              ? [f.seq]
-              : [],
-          ),
-        )
-        return item(`${seq}.${step}`, seq, '轮到你看', '稿子好了，看过说可以，或者退回让它再改。')
-      }),
+      ...m.paused.map((p) => ({
+        ...item(String(p.seq), p.seq, '工作流停下了', p.message),
+        ...(m.unreadable ? { keep: true as const } : {}),
+      })),
+      ...m.turns.map((t) =>
+        item(`${t.seq}.${t.step}`, t.seq, '轮到你看', '稿子好了，看过说可以，或者退回让它再改。'),
+      ),
     ]
+  }
+
+  const running = (workspace?: string) =>
+    ledger.flowRuns({ state: 'running', ...(workspace === undefined ? {} : { workspace }) })
+
+  function waitingForYou(workspace: string | null): RunWaiting[] {
+    return running(workspace ?? undefined)
+      .flatMap(({ run_id }) => {
+        const m = mattersOf(run_id)
+        if (m === null) return []
+        const tasks = m.r.state.steps
+          .flatMap((s) => s.seats)
+          .flatMap(({ task_id }) => (task_id === null ? [] : (ledger.getTask(task_id) ?? [])))
+          .filter((t) => boardColumn(t, readTaskStage(ledger, t)) === 'waiting_you')
+        const seqs = [...m.paused, ...m.turns].map((x) => x.seq)
+        if (seqs.length + tasks.length === 0) return []
+        const [last] = seqs.length === 0 ? [] : ledger.eventsAfter(Math.max(...seqs) - 1, {}, 1)
+        const times = [...tasks.map((t) => t.updated_at), ...(last ? [last.ts] : [])]
+        return [
+          {
+            ...m.r.summary(),
+            workspace: m.row.workspace,
+            matters: [
+              ...m.paused.map(({ kind, message }) => ({ kind, message })),
+              ...m.turns.map(({ kind }) => ({ kind })),
+            ],
+            tasks: tasks.map((t) => t.id),
+            since: times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] as string,
+            external: m.mark !== undefined && m.mark !== null,
+          },
+        ]
+      })
+      .sort((a, b) => Date.parse(b.since) - Date.parse(a.since))
   }
 
   // ---------- 该叫谁 ----------
@@ -688,6 +743,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       })
     },
     run: viewRun,
+    waitingForYou,
     decide,
     readDoc: (caller, ...rest) => readDoc(caller.principal, ...rest),
   }
@@ -698,7 +754,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     readDoc,
     sweep,
     inbox,
-    running: () => ledger.flowRuns({ state: 'running' }).map((r) => r.run_id),
+    running: () => running().map((r) => r.run_id),
     waiting,
   }
 }
