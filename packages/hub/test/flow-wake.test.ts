@@ -170,9 +170,13 @@ test('叫了 5 分钟还没来领，再叫下一个；先来的先领，被抢�
   await settled('cc', 0)
 }, 20_000)
 
+/** 等发出去的通知都收完尾：收尾的那一刻，催领按规矩先不算。 */
+const quiet = async (h: Pick<Hub, 'wake'>) => {
+  while ((h.wake?.sender.activeRoles().length ?? 0) > 0) await Bun.sleep(5)
+}
 /** 有没有哪张提醒过没人来领；正在发的先等它发完。 */
 const overdue = async (h: Pick<Hub, 'store' | 'wake'>) => {
-  while ((h.wake?.sender.activeRoles().length ?? 0) > 0) await Bun.sleep(5)
+  await quiet(h)
   sweepPickupOverdue(h.store, undefined, h.wake?.waited)
   return h.store.pickupOverdueRounds().map((r) => r.task_id)
 }
@@ -217,6 +221,7 @@ test('没登记通知的也按轮次：没轮到的不催，叫不到的 5 分�
     return h.wake?.waited(id, { ...round, task_id: h.taskOf(run, 'draft', n) }, h.clock.now())
   }
   h.clock.time += 1000
+  await quiet(h)
   expect(waited('aa', 1)).toBe(5 * 60_000 + 1000)
   expect(waited('cc', 3)).toBeNull()
 }, 20_000)

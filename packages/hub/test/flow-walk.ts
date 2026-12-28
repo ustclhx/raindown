@@ -1,12 +1,15 @@
-import { readFileSync, rmSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import {
+  checkFlow,
   type FlowDecision,
   type FlowDefinition,
   giveName,
   isOwnerStep,
   type KnowledgeSnapshots,
   loadPrincipal,
+  parseFlow,
+  raindownPaths,
   type TaskView,
 } from '@raindown/core'
 import { definitionOf, POOL, type Rng, rngOf } from '../../core/test/flow-random.ts'
@@ -16,6 +19,8 @@ import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
 import type { RunOffer, RunView } from '../src/flows/types.ts'
+import { startOfLocalDay } from '../src/inbox/cadence.ts'
+import { unboundEvent } from '../src/ledger/unbound.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
 import {
@@ -59,6 +64,10 @@ export const WALK_RULES = [
   '没有人领得到',
   '叫来了却领不到',
   '催早了',
+  '没轮到也催',
+  '到时没催',
+  '读不出来当成人不在了',
+  '日报带出了工作流',
 ] as const
 export type WalkRule = (typeof WALK_RULES)[number]
 export class WalkBroken extends Error {
@@ -89,10 +98,12 @@ const person = (id: string, i: number): Person => ({
   name: `示例 ${id}`,
   model: `model-${id}`,
   workspaces: [APP],
-  max_active: 20,
-  // 有的人领了一个小时就到期。
-  claim_minutes: i % 3 === 0 ? 60 : 10_080,
-  wake: { url: `http://127.0.0.1:9/${id}`, pickup_minutes: PICKUP },
+  // 有的人一次只能做一两份。
+  max_active: i % 4 === 1 ? 1 : i % 4 === 2 ? 2 : 20,
+  // 有的人领了一个小时就到期；没登记通知的都是，等他也就等一个小时。
+  claim_minutes: i % 3 === 0 || i % 5 === 3 ? 60 : 10_080,
+  // 有的人没登记通知，自己来。
+  ...(i % 5 === 3 ? {} : { wake: { url: `http://127.0.0.1:9/${id}`, pickup_minutes: PICKUP } }),
   ...(OUTSIDE.has(id) ? { reads_external: true } : {}),
 })
 
@@ -110,7 +121,7 @@ const CODES = /\b[a-z]{1,3}[-_][0-9a-f]{8,}|\bt-\d{8}|\b[a-z]+_[a-z_]+\b/
 /** 这样走会遇到的拒绝；别的都不该有。 */
 const EXPECTED = new Set([
   ...['flow_full', 'flow_paused', 'flow_person_unfit', 'model_mismatch'],
-  ...['not_found', 'claim_inactive', 'readonly_task', 'role_unavailable'],
+  ...['not_found', 'claim_inactive', 'readonly_task', 'role_unavailable', 'claim_limit'],
 ])
 
 type Decision = FlowDecision & { stopped_claim?: string }
@@ -168,9 +179,32 @@ function scrambled(def: FlowDefinition, r: Rng): FlowDefinition {
   return { ...def, steps, limits: { ...def.limits, parallel } }
 }
 
+/** 一半的定义里，把几个位置换成同一个人；核不过的不换。 */
+function doubled(def: FlowDefinition, r: Rng): FlowDefinition {
+  let out = def
+  if (r() % 2 === 0) return out
+  for (let i = 0; i < 8; i++) {
+    const ids = Object.values(out.places).flatMap((p) => p.who)
+    const next = structuredClone(out)
+    const { who } = pick(r, Object.values(next.places)) as { who: string[] }
+    who[r() % who.length] = pick(r, ids)
+    const roles = EVERYONE.map((id, n) => ({
+      id,
+      can: [],
+      reads_external: OUTSIDE.has(id),
+      ...(person(id, n) as { name: string; model: string; workspaces: string[] }),
+    }))
+    if (parseFlow(next).ok && checkFlow(next, { workspace: APP, roles }).length === 0) out = next
+  }
+  return out
+}
+
 async function open(base: WalkBase, seed: number) {
   const r = rngOf(seed)
-  const def = scrambled(definitionOf(r, REAL), rngOf(seed ^ 0x2f6e2b1))
+  const def = doubled(
+    scrambled(definitionOf(r, REAL), rngOf(seed ^ 0x2f6e2b1)),
+    rngOf(seed ^ 0x51c3a77),
+  )
   const at = copyHome(base.at)
   const log: string[] = []
   const warned: string[] = []
@@ -190,9 +224,11 @@ async function open(base: WalkBase, seed: number) {
   })
   /** 收到过通知的。 */
   const rang = new Set<string>()
+  let rings = 0
   const wake: WakeTransport = {
     async url({ url, onSent }) {
       rang.add(url.pathname.slice(1))
+      rings++
       onSent?.()
       return 'ok'
     },
@@ -300,12 +336,24 @@ async function open(base: WalkBase, seed: number) {
     while ((h.wake?.sender.activeRoles().length ?? 0) > 0)
       await new Promise((ok) => setImmediate(ok))
   }
-  /** 轮到了、也真的叫过的几轮，各是什么时候第一次看到的。 */
+  /** 轮到了、也真的叫过的几轮，各是什么时候第一次看到的；没登记通知的只看轮没轮到。 */
   const calledAt = new Map<number, number>()
+  /** 这几轮各等了多久：前后两次看，他都还领得了的时间才算。 */
+  const waitedFor = new Map<number, number>()
+  let looked = 0
+  let couldCome = new Set<string>()
   /** 上次核的时候，叫过、来了就领得到的几张。 */
   let ready = new Set<string>()
   const roundOf = (task: string | null) =>
     task === null ? undefined : h.store.taskRound(task)?.seq
+
+  /** 他自己还空几个名额。 */
+  const freeOf = (id: string) =>
+    (h.people[id]?.max_active ?? 0) -
+    seats().filter((s) => s.state === 'working' && s.who.id === id).length
+  /** 等他多少分钟没来就提醒：没登记通知的照他一次领取的时长，最多一天。 */
+  const pickupOf = (id: string) =>
+    h.people[id]?.wake === undefined ? Math.min(h.people[id]?.claim_minutes ?? 0, 24 * 60) : PICKUP
 
   /** 定时清扫里和通知有关的几步，之后核：叫得到人、叫来的领得到、不催早。 */
   async function checkCalls(): Promise<void> {
@@ -315,21 +363,50 @@ async function open(base: WalkBase, seed: number) {
       sent?: number[]
       turns?: Record<string, string>
     }
-    for (const seq of calledAt.keys()) if (!(seq in turns)) calledAt.delete(seq)
-    for (const seq of sent) if (seq in turns && !calledAt.has(seq)) calledAt.set(seq, h.clock.now())
+    const v = view()
+    const now = h.clock.now()
+    /** 在等人来的几轮，各在等谁。 */
+    const rounds = seats(v).flatMap((s) => {
+      const seq = roundOf(s.task_id)
+      return seq === undefined || !['open', 'answered'].includes(s.state)
+        ? []
+        : [{ seq, id: s.who.id }]
+    })
+    const self = (id: string) => h.people[id]?.wake === undefined
+    for (const seq of calledAt.keys())
+      if (!(seq in turns)) {
+        calledAt.delete(seq)
+        waitedFor.delete(seq)
+      }
+    for (const { seq, id } of rounds) {
+      if (calledAt.has(seq))
+        waitedFor.set(seq, (waitedFor.get(seq) ?? 0) + (couldCome.has(id) ? now - looked : 0))
+      else if (seq in turns && (self(id) || sent.includes(seq))) calledAt.set(seq, now)
+    }
+    looked = now
+    couldCome = new Set([...present].filter((id) => freeOf(id) > 0))
+    for (const { seq, id } of rounds) if (!couldCome.has(id)) waitedFor.set(seq, 0)
 
     const before = h.store.seq()
     sweepPickupOverdue(h.store, undefined, h.wake?.waited)
     sweepAwaitPickup(h.store, undefined, h.wake?.waited)
     for (const e of h.store.eventsAfter(before, {}, 99)) {
       if (e.type !== 'task.pickup_overdue') continue
-      const at = calledAt.get(e.payload.queued_seq)
-      if (at === undefined || h.clock.now() - at < PICKUP * MINUTE)
-        bad('催早了', `${e.payload.role} ${at === undefined ? '还没叫过' : '刚叫过'}`)
+      const { role, queued_seq } = e.payload
+      const at = calledAt.get(queued_seq)
+      if (at === undefined) return bad('没轮到也催', `${role} 还没叫过`)
+      if (now - at < pickupOf(role) * MINUTE) bad('催早了', `${role} 刚叫过`)
     }
+    const told = new Set(
+      h.store
+        .eventsAfter(0, {}, -1)
+        .flatMap((e) => (e.type === 'task.pickup_overdue' ? [e.payload.queued_seq] : [])),
+    )
+    for (const { seq, id } of rounds)
+      if ((waitedFor.get(seq) ?? 0) >= pickupOf(id) * MINUTE && !told.has(seq))
+        bad('到时没催', `${id} 等了 ${(waitedFor.get(seq) ?? 0) / MINUTE} 分钟`)
     await h.reactor?.idle()
 
-    const v = view()
     ready = new Set()
     if (v.ended_at !== null) return
     let can = 0
@@ -337,9 +414,11 @@ async function open(base: WalkBase, seed: number) {
       if (!['open', 'answered'].includes(s.state) || s.task_id === null) continue
       const role = await loadPrincipal(at.home, s.who.id)
       const task = h.store.getTask(s.task_id) as TaskView
+      if (freeOf(s.who.id) <= 0) continue
       const no = role.ok ? h.runtime.hooks.refuse(task, role.data, 'claim') : role.error
       const seq = roundOf(s.task_id)
-      const called = seq !== undefined && calledAt.has(seq) && rang.has(s.who.id)
+      const called =
+        seq !== undefined && calledAt.has(seq) && (self(s.who.id) || rang.has(s.who.id))
       if (called && no !== null) bad('叫来了却领不到', `${s.who.id} ${s.step}.${s.seat} ${no.code}`)
       if (called && no === null) ready.add(s.task_id)
       if (no === null) can++
@@ -569,7 +648,10 @@ async function open(base: WalkBase, seed: number) {
       const code = refused(who, got)
       if ((await since(before)) !== '') bad('出错时写了一半', `领取被拒 ${code}，却写了东西`)
       const others = statesOf('working').length
-      if (ready.has(task) && (code !== 'flow_full' || others < def.limits.parallel))
+      const full =
+        (code === 'flow_full' && others >= def.limits.parallel) ||
+        (code === 'claim_limit' && freeOf(who) <= 0)
+      if (ready.has(task) && !full)
         bad('叫来了却领不到', `${who} ${code}，此刻在做的有 ${others} 个`)
       return code
     }
@@ -640,6 +722,90 @@ async function open(base: WalkBase, seed: number) {
         bad('写着不能点，点了却行', `${JSON.stringify(c.d)} ${c.blocked}`)
       }
     })
+  }
+
+  /** 把一样设置弄坏一会儿，返回怎么弄好。 */
+  function damage(): () => void {
+    const { workspaces, config } = raindownPaths(at.home)
+    const roles = join(config, 'principals')
+    if (r() % 3 === 0) {
+      const dir = pick(r, [workspaces, roles])
+      log.push(`读不出来：整个 ${dir === roles ? '角色' : '项目'}目录`)
+      renameSync(dir, `${dir}.away`)
+      return () => renameSync(`${dir}.away`, dir)
+    }
+    const id = pick(r, [...present])
+    const path = r() % 2 === 0 ? join(workspaces, 'demo-app.yaml') : join(roles, `${id}.yaml`)
+    log.push(`读不出来：${path.endsWith('demo-app.yaml') ? '项目' : id}`)
+    const good = readFileSync(path, 'utf8')
+    writeFileSync(path, pick(r, ['', 'name: [', good.slice(0, good.length / 2)]))
+    return () => writeFileSync(path, good)
+  }
+  /** 设置文件坏了一会儿又好：和这次运行有关的，这一阵不因为人停下、不叫、不催。 */
+  async function unreadable(): Promise<void> {
+    await checkCalls()
+    const fix = damage()
+    try {
+      const ids = [...named, ...seats().map((s) => s.who.id)]
+      const all = await Promise.all(ids.map((id) => loadPrincipal(at.home, id)))
+      if (all.every((p) => p.ok)) return
+      const [from, rung] = [await seq(), rings]
+      for (let i = 1 + (r() % 3); i > 0 && view().ended_at === null; i--) {
+        const can = choices().filter((c) => c.blocked === null)
+        const swap = choices().filter((c) => c.d.op === 'swap')
+        if (r() % 3 === 0 && can.length > 0) await click(pick(r, can))
+        else if (r() % 3 === 0 && swap.length > 0) await click(pick(r, swap))
+        else h.clock.time += pick(r, [1, 7, 90]) * MINUTE
+        await h.runtime.sweep()
+        h.wake?.refreshSlots()
+        sweepPickupOverdue(h.store, undefined, h.wake?.waited)
+        sweepAwaitPickup(h.store, undefined, h.wake?.waited)
+        await quiet()
+        const wrote = h.store
+          .eventsAfter(from, {}, 99)
+          .filter(
+            (e) =>
+              e.type === 'task.pickup_overdue' ||
+              (e.type === 'flow.paused' && e.payload.reason === 'person_unfit'),
+          )
+        if (wrote.length > 0 || rings !== rung)
+          bad('读不出来当成人不在了', `写了 ${wrote.map((e) => e.type)}，叫了 ${rings - rung} 次`)
+      }
+    } finally {
+      fix()
+      log.push('又读得出来了')
+    }
+    ready = new Set()
+    await h.runtime.sweep()
+  }
+
+  /** 第二天早上出前一天的日报，换几个时区来看：算进了工作流的，旧工具都看不到；一个数也没有它的照常给。 */
+  async function daily(): Promise<void> {
+    const planned = startOfLocalDay(h.clock.time, 1) + 8.5 * HOUR
+    h.clock.time = planned
+    if (!(await h.reports.fire(planned))) return
+    await h.reactor?.idle()
+    const written = h.store.latestEvent(undefined, 'report.daily')
+    if (written?.type !== 'report.daily') return bad('服务出错', '没有写日报')
+    const { tasks: did, waiting, other } = written.payload
+    // 这里只有工作流的活，哪个数不是零都是它的。
+    const counted =
+      did.created + did.done + did.failed.length > 0 ||
+      [...Object.values(waiting), ...Object.values(other)].some((n) => (n ?? 0) > 0)
+    const zone = process.env.TZ
+    try {
+      for (const tz of ['UTC', 'Asia/Taipei', 'America/Los_Angeles']) {
+        process.env.TZ = tz
+        const items = (await h.unbound('/v1/inbox')).body.data?.items ?? []
+        const seen = items.some((i: { id: string }) => i.id === `rpt.${written.payload.date}`)
+        const event = unboundEvent(h.store, written) !== null
+        if (event === counted || (seen && counted))
+          bad('日报带出了工作流', `${tz} ${counted ? '看到了' : '没给'}`)
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   }
 
   const ACTS: [weight: number, act: () => Promise<void>][] = [
@@ -777,6 +943,15 @@ async function open(base: WalkBase, seed: number) {
         await h.runtime.sweep()
       },
     ],
+    [5, unreadable],
+    [
+      1,
+      async () => {
+        log.push('出日报')
+        await daily()
+        await h.runtime.sweep()
+      },
+    ],
     [
       1,
       async () => {
@@ -792,10 +967,10 @@ async function open(base: WalkBase, seed: number) {
         const was = person(id, EVERYONE.indexOf(id))
         const over = pick<Partial<Person>>(r, [
           { workspaces: [OTHER] },
-          { workspaces: [] },
           { model: `model-${pick(r, [...present])}` },
           { model: undefined },
-          { can: ['task_create'] },
+          // 能读外部内容的开不了“建任务”。
+          { can: OUTSIDE.has(id) ? [] : ['task_create'] },
           { workspaces: was.workspaces ?? [], model: was.model, can: [] },
           { workspaces: was.workspaces ?? [], model: was.model, can: [] },
         ])

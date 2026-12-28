@@ -33,7 +33,7 @@ const BREAKS: Break[] = [
     edits: [
       [
         'flows/service.ts',
-        'return draftsNow(factsOf(run_id, roles, pending) as RunFacts, roles, made, when)',
+        'return draftsNow(factsOf(run_id, people, pending) as RunFacts, roles, made, when)',
         'return ok([])',
       ],
     ],
@@ -41,7 +41,7 @@ const BREAKS: Break[] = [
   {
     rule: '停下了却没有能点的',
     what: '到了时限，不给"再等等"',
-    near: 2,
+    near: 3,
     edits: [
       [
         'flows/view.ts',
@@ -82,7 +82,7 @@ const BREAKS: Break[] = [
   {
     rule: '结束了还有没做完的',
     what: '停掉一次运行，没有取消手上的任务，账本也没拦',
-    near: 5,
+    near: 26,
     edits: [
       [
         'flows/apply-moves.ts',
@@ -99,7 +99,6 @@ const BREAKS: Break[] = [
   {
     rule: '多出一张没人管的任务',
     what: '前面的要重做，后面正在做的没有取消',
-    near: 8,
     edits: [
       [
         'flows/apply-moves.ts',
@@ -122,13 +121,13 @@ const BREAKS: Break[] = [
   {
     rule: '看到了别人的',
     what: '按页读长文，不看是不是给它看的',
-    near: 3,
+    near: 2,
     edits: [['flows/doc.ts', ' || !given.includes(submission_id)', ' || given.length > 99']],
   },
   {
     rule: '看得出别人有动静',
     what: '说明里带着这次运行一共交了几份',
-    near: 26,
+    near: 45,
     edits: [
       ['flows/doc.ts', 'round: r.round,\n    ask,', 'round: r.round + sheets.length,\n    ask,'],
     ],
@@ -154,7 +153,7 @@ const BREAKS: Break[] = [
   {
     rule: '给使用者的话里有编号',
     what: '停因里写了任务编号，没写名字',
-    near: 9,
+    near: 22,
     edits: [
       // biome-ignore lint/suspicious/noTemplateCurlyInString: 这是源码原文
       ['flows/view.ts', '`${called(seat.who)} ${seat.why}`', '`${seat.task_id} ${seat.why}`'],
@@ -176,7 +175,7 @@ const BREAKS: Break[] = [
   {
     rule: '重发又走了一次',
     what: '每次上报都当成新的重发号',
-    near: 7,
+    near: 6,
     edits: [
       [
         'delivery/service.ts',
@@ -205,7 +204,7 @@ const BREAKS: Break[] = [
   {
     rule: '收件箱和现在对不上',
     what: '事情处理完了，提醒没有关',
-    near: 2,
+    near: 3,
     edits: [
       [
         'inbox/reactor.ts',
@@ -251,20 +250,63 @@ const BREAKS: Break[] = [
   {
     rule: '叫来了却领不到',
     what: '停着、人不合适的也照样叫',
-    near: 2,
+    near: 4,
     edits: [
       ['wake/flow-turns.ts', "r.may === 'no' || (r.may === 'slot' && free <= 0)", 'free <= 0'],
+      ['wake/flow-turns.ts', 'r.may !== may ||', "(r.may === 'go_on') !== (may === 'go_on') ||"],
     ],
   },
   {
     rule: '催早了',
     what: '催领从任务建好算起，不从轮到它算起',
-    near: 2,
+    near: 4,
     edits: [
       [
         'wake/service.ts',
         '!byTurns(task) ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)',
         '!byTurns(task) || state.turnAt(round.seq) ? Date.parse(round.ts) : null',
+      ],
+    ],
+  },
+  {
+    rule: '没轮到也催',
+    what: '没轮到的，从任务建好算起',
+    near: 4,
+    edits: [
+      [
+        'wake/service.ts',
+        '(state.turnAt(round.seq) ?? null)',
+        '(state.turnAt(round.seq) ?? Date.parse(round.ts))',
+      ],
+    ],
+  },
+  {
+    rule: '到时没催',
+    what: '没登记通知的人不催',
+    near: 2,
+    edits: [
+      [
+        'wake/service.ts',
+        '      if (since === null) return null\n      // 设置',
+        '      if (since === null || !roleNow(role)?.wake) return null\n      // 设置',
+      ],
+    ],
+  },
+  {
+    rule: '读不出来当成人不在了',
+    what: '设置读不出来，照样当成人不合适',
+    near: 2,
+    edits: [['flows/service.ts', '...(unreadable ? { unreadable } : {})', '']],
+  },
+  {
+    rule: '日报带出了工作流',
+    what: '日报里不记算进了工作流',
+    near: 4,
+    edits: [
+      [
+        'reports/daily.ts',
+        '(kind) => counted.has(kind)',
+        "(kind) => kind !== 'flow' && counted.has(kind)",
       ],
     ],
   },

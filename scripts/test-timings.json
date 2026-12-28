@@ -277,6 +277,7 @@
     "packages/hub/test/flow-service.test.ts": 17536,
     "packages/hub/test/flow-twenty.test.ts": 78300,
     "packages/hub/test/flow-unbound-exits.test.ts": 335,
+    "packages/hub/test/flow-unreadable.test.ts": 4000,
     "packages/hub/test/flow-wake.test.ts": 22590,
     "packages/hub/test/flow-walk-1.test.ts": 112476,
     "packages/hub/test/flow-walk-2.test.ts": 111996,
