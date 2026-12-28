@@ -25,6 +25,7 @@ import {
   type ShowRoleTrialData,
   type TrialCapability,
   type TrialWakeView,
+  UNUSED_TASK_CREATE,
   WAKE_BODY_DEFAULT,
   WAKE_HEADERS_MAX,
   WAKE_SECRETS_OK_TEXT,
@@ -904,6 +905,8 @@ export interface RoleDetailModel {
   /** 地址里带了 `step`：只出向导的那一步；没带是整张角色页。 */
   step: WizardStep | null
   last_used_at: string | null
+  /** 是哪几个项目的总入口、开没开建任务；总入口还没打开时为 null。 */
+  entryOf: { projects: string[]; can: boolean } | null
   /** 手里没结束的任务，按状态排好。 */
   held: HeldTask[]
   projects: ProjectNames
@@ -2881,7 +2884,19 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <ExperienceSection model={model} />
           {automated && automated.rules.length === 0 ? automation : null}
           <Group title="设置" data-section="scope">
-            <KeyValue items={[{ label: '角色标识', value: <code>{model.id}</code> }]} />
+            <KeyValue
+              items={[
+                { label: '角色标识', value: <code>{model.id}</code> },
+                ...(model.entryOf?.projects.length
+                  ? [{ label: '总入口', value: model.projects.list(model.entryOf.projects) }]
+                  : []),
+              ]}
+            />
+            {model.entryOf?.can && model.entryOf.projects.length === 0 ? (
+              <p className={note} data-task-create-unused="">
+                {UNUSED_TASK_CREATE}。
+              </p>
+            ) : null}
             <Disclosure
               summary={
                 model.models === null

@@ -1,7 +1,5 @@
 import {
   ASSIGNEE_FIX,
-  BRIEF_READ_FIRST_BYTES,
-  briefExtraLeft,
   CHAT_MSGS_MAX,
   CHECKERS,
   type CheckerRegistry,
@@ -11,7 +9,6 @@ import {
   fail,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
-  leastBriefApproval,
   loadDeliverable,
   localDate,
   matchPolicyRules,
@@ -28,6 +25,7 @@ import {
   type TaskBasis,
   taskKnowledgeOf,
 } from '@raindown/core'
+import { goalRoom } from '../delivery/goal-room.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
 import { permitRoleOf } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
@@ -138,19 +136,8 @@ export function createTaskMaker(d: NewTaskDeps) {
         if (n >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         task_id = generateTaskId(d.now())
       }
-      // 放不放得进它的任务说明：留着一件写到最长的点头。
-      const left = (text: string) =>
-        briefExtraLeft(
-          {
-            id: task_id,
-            workspace,
-            contract: { goal: text },
-            readonly,
-          },
-          readonly ? {} : { approval: leastBriefApproval([]) },
-        ) - BRIEF_READ_FIRST_BYTES
-      if (left(goal.data) < 0)
-        return tooLong('太长了，任务说明里放不下', { bytes_left: Math.max(0, left('')) })
+      const room = goalRoom({ id: task_id, workspace, contract: { goal: goal.data }, readonly })
+      if (!room.ok) return room
 
       const policy = policiesAtCreate(d.home)
       const wake_plan = planWake(

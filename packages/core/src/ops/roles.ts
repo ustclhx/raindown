@@ -122,6 +122,16 @@ function describeRole(role: PrincipalView): string {
   ].join('\n')
 }
 
+/** 开着建任务、又不是哪个项目的总入口：用不上，可以关掉。 */
+export const UNUSED_TASK_CREATE = `它不是任何项目的总入口，${quotedCapability('task_create')}用不上，可以关掉`
+
+/** 是哪几个项目的总入口；总入口还没打开、和它没关系时为空。 */
+function describeEntry(role: PrincipalView, entry_of: string[] | undefined): string {
+  if (entry_of === undefined) return ''
+  if (entry_of.length > 0) return `总入口：${entry_of.join('、')}`
+  return role.can.includes('task_create') ? UNUSED_TASK_CREATE : ''
+}
+
 /** 叫醒方式的一段文字（只给本人看）：调用哪个地址、带不带鉴权、另带的请求头和正文，或执行哪条命令；等多久转给你。 */
 export function describeWake(wake: RoleWakeView | null): string {
   if (wake === null) return '通知方式：自己来（中枢不通知它，它自己按时来领）'
@@ -458,9 +468,10 @@ export const roleShowOp = defineOperation({
     if (!denied.ok) return denied
     return client(ctx).request('roles-show', undefined, { id: input.id })
   },
-  human: ({ role, credentials, wake, recent_wakes }) =>
+  human: ({ role, credentials, wake, recent_wakes, entry_of }) =>
     [
       role.role ? describeRole(role.role) : summaryLine(role),
+      role.role ? describeEntry(role.role, entry_of) : '',
       role.role ? describeWake(wake) : '',
       wakeAddressProblem(recent_wakes) ?? '',
       `凭据（有效 ${role.active_credentials} 份）：`,

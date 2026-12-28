@@ -23,6 +23,7 @@ import {
   collectProblems,
   containsSpecSecret,
   createDeliveryTaskRequest,
+  DELIVERY_GOAL_MAX,
   type DecideTaskData,
   type DeliveryContract,
   type DeliveryRecord,
@@ -61,6 +62,7 @@ import {
   matchPolicyRules,
   type NormalizedSheet,
   normalizeSheet,
+  OPEN_ROLE_TOOLS,
   type OpenDeliveryReportData,
   type OpenDeliveryReportRequest,
   ok,
@@ -114,6 +116,7 @@ import {
   workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
+import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import {
   answeredSinceClaim,
@@ -143,6 +146,7 @@ import {
 } from './approval.ts'
 import { awaitPickupOf } from './await-pickup.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
+import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
@@ -273,6 +277,11 @@ export interface DeliveryServiceOptions {
    * 不给就是还没接上，上报的格式和原来一样。
    */
   approvalUrl?: (taskId: string, approvalId: string) => string
+  /**
+   * 总入口（add-conversation D9、D10）。给了以后，角色建单只有这个项目此刻的总入口能建，算使用者在别处交代的；
+   * 不给就是还没打开，和原来一样。
+   */
+  entry?: Pick<EntryService, 'mayCreate' | 'quotaLeft'>
   /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
   approvals?: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
@@ -480,21 +489,50 @@ export function idempotencyHit(
   })
 }
 
-/** 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。 */
+const deliverableChanged = () => fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
+
+/** 别处交代的，要求超过任务的字数上限；没超为 null。 */
+function overlong(body: unknown): Result<never> | null {
+  const goal = (body as { goal?: unknown } | null)?.goal
+  return typeof goal === 'string' && goal.trim().length > DELIVERY_GOAL_MAX
+    ? fail('failure', 'task_too_long', `一张任务最多 ${DELIVERY_GOAL_MAX} 字，请写短一点`, {
+        chars_left: DELIVERY_GOAL_MAX,
+      })
+    : null
+}
+/** 别处交代的同一个重发号，整个请求都相同才是原来那张；约定由中枢填，不算（D9）。 */
+function sameRelay(hit: TaskView | null, want: DeliveryContract): Result<TaskView | null> {
+  if (hit === null) return ok(null)
+  const sent = (c: object) => canonicalJson({ ...c, deliverable: null })
+  return sent(hit.contract) === sent(want)
+    ? ok(hit)
+    : fail(
+        'failure',
+        'idempotency_conflict',
+        '这个重发号已经用过，这次的内容不一样，没有建。要另建一张，请换一个重发号',
+        { field: 'idempotency_key' },
+      )
+}
+
+/**
+ * 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。替使用者交代给别的角色的，
+ * 它看不到后来怎样了：到哪一步、在谁手上都写建成那一刻的，原样重发拿到的也一样。
+ */
 export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask {
   const c = task.contract
+  const relayed = task.basis?.kind === 'relayed'
   const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)
   const key = c.idempotency_key
   return {
     id: task.id,
     workspace: task.workspace,
-    status: task.status,
+    status: relayed ? 'queued' : task.status,
     goal: c.goal,
     context: [...(c.context ?? [])],
     deliverable: task.deliverable
       ? { name: task.deliverable.name, version: task.deliverable.version }
       : null,
-    assignee: taskAssignee(task),
+    assignee: relayed ? (c.assignee ?? null) : taskAssignee(task),
     owner_sign_off: signOffReason(c, task.deliverable) !== null,
     parent: c.parent ?? null,
     idempotency_key:
@@ -815,6 +853,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       hide: (text) => hideSecrets(text, registeredSecrets),
       allowed,
     })
+
+  /** 别处交代的，请求怎么写和打开后的工具一样：必须写指给谁和重发号，不能自己选约定、负责人（D9）。 */
+  function relayForm(body: unknown): Result<unknown> {
+    const { input } = OPEN_ROLE_TOOLS.task_create
+    const parsed = input.safeParse(body)
+    return parsed.success
+      ? ok(null)
+      : invalidArguments('建任务请求', parsed.error.issues, body, Object.keys(input.shape))
+  }
 
   /**
    * 存在、并且对调用者可见的任务。角色看不到的与不存在的走同一个出口（D6）；本人与其他身份：不存在 `not_found`。
@@ -1432,13 +1479,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   function roleCreateScope(
     caller: Extract<Caller, { kind: 'role' }>,
     contract: DeliveryContract,
-  ): Result<null> {
+    /** 装了总入口时，请求的写法对不对；不是总入口的先说不是。 */
+    form: Result<unknown> = ok(null),
+  ): Result<{ deliverable: string }> {
     const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
     if (!who.ok) return who
     if (!caller.principal.workspaces.includes(contract.workspace)) {
       return unknownWorkspace(contract.workspace)
     }
-    if (contract.parent === undefined) return ok(null)
+    const may = o.entry?.mayCreate(caller, contract.workspace, contract.assignee ?? '')
+    if (may?.ok === false) return may.error.code === 'not_entry' || form.ok ? may : form
+    if (!form.ok) return form
+    const allowed = ok({ deliverable: may?.data.deliverable ?? contract.deliverable })
+    if (contract.parent === undefined) return allowed
     const parent = ledger.roleTaskLookup(contract.parent)
     if (!parent || !canSeeTask(caller.principal, parent.task)) {
       return parentNotFound(contract.parent)
@@ -1447,7 +1500,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return parentMismatch(contract.parent, parent.task.workspace, contract.workspace)
     }
     if (parent.task.trial_run !== null || parent.task.trial_part !== null) return trialParent()
-    return ok(null)
+    return allowed
   }
 
   const unknownWorkspace = (workspace: string, owner = false) =>
@@ -1622,7 +1675,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   } = {
     async createTask(body, opts) {
       let { caller } = opts
-      const parsed = createDeliveryTaskRequest.safeParse(body)
+      // 总入口替使用者交代的：要求超长写还能写多少，等核过它是总入口再说，先换成短的往下核。
+      const relayed = o.entry !== undefined && caller.kind === 'role'
+      const long = relayed ? overlong(body) : null
+      const short = long === null ? body : { ...(body as object), goal: '太长' }
+      const parsed = createDeliveryTaskRequest.safeParse(short)
       if (!parsed.success) {
         return invalidArguments(
           '交付任务请求',
@@ -1658,7 +1715,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const { readonly: _readonly, ...contractInput } = request
       // 新任务永远写明要不要亲自看：没有这一项的只会是旧任务，旧任务一律等本人签收。
-      const contract: DeliveryContract = {
+      let contract: DeliveryContract = {
         kind: 'delivery',
         ...contractInput,
         owner_sign_off: request.owner_sign_off === true,
@@ -1684,8 +1741,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 角色：能力、项目、父任务在查键之前（D6）。
       if (caller.kind === 'role') {
-        const scope = roleCreateScope(caller, contract)
+        const scope = roleCreateScope(caller, contract, relayed ? relayForm(short) : ok(null))
         if (!scope.ok) return scope
+        if (long !== null) return long
+        contract = { ...contract, deliverable: scope.data.deliverable }
       }
       const original = contract.idempotency_key
       if (original !== undefined && isReservedIdempotencyKey(original)) {
@@ -1697,15 +1756,22 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         )
       }
       // 幂等键按建任务的身份和入口隔离（D9）。查重、写前复查与写入用同一个存储键。
-      const key = original === undefined ? undefined : `${taskKeyPrefix(actor, null)}${original}`
+      const key =
+        original === undefined
+          ? undefined
+          : `${taskKeyPrefix(actor, relayed ? 'relayed' : null)}${original}`
       const stored: DeliveryContract =
         key === undefined ? contract : { ...contract, idempotency_key: key }
       // 创建防重：命中时不重读约定（约定被删后重试仍返回原任务）。
-      const dedupe = () =>
-        idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), caller, {
-          workspace: contract.workspace,
-          owner_sign_off: contract.owner_sign_off === true,
-        })
+      const dedupe = () => {
+        const hit = key === undefined ? null : ledger.findTaskByIdempotencyKey(key)
+        return relayed
+          ? sameRelay(hit, stored)
+          : idempotencyHit(hit, caller, {
+              workspace: contract.workspace,
+              owner_sign_off: contract.owner_sign_off === true,
+            })
+      }
       const early = dedupe()
       if (!early.ok) return early
       if (early.data) return ok({ task: early.data, created: false })
@@ -1739,7 +1805,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           caller.kind === 'user',
           reread(early),
         )
-        if (!target.ok) return target
+        if (!target.ok) {
+          // 替使用者交代的，照总入口的说法讲，不写别的角色的标识。
+          const scope =
+            relayed && caller.kind === 'role' ? roleCreateScope(caller, contract) : target
+          return scope.ok ? target : scope
+        }
         assigned = target.data
         // 指派时就按领取规则检查（D11），不等到领取才失败。
         const code = checkAssignee(permitRoleOf(assigned), {
@@ -1766,6 +1837,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         caller = fresh.data
         const scope = roleCreateScope(fresh.data, contract)
         if (!scope.ok) return scope
+        if (scope.data.deliverable !== contract.deliverable) return deliverableChanged()
       }
       const late = dedupe()
       if (!late.ok) return late
@@ -1790,7 +1862,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 写入前的约定副本与上面读数据源时看到的取证设置要一致（中途改了约定就请重试）。
       if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
-        return fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
+        return deliverableChanged()
       }
 
       // 规范与技能按取快照那一刻的提交固定；技能对建任务的人可见按此刻（已复核过的）身份判。
@@ -1827,9 +1899,16 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const wakePlan = planWake(
         { type: 'task.created' },
         caller.kind,
-        { assignee: contract.assignee ?? null, trial_part: null },
+        { assignee: contract.assignee ?? null, trial_part: null, sourced: relayed },
         assigned,
       )
+      if (relayed) {
+        const room = goalRoom({ id, workspace: contract.workspace, contract, readonly })
+        if (!room.ok) return room
+        // 真要新建了才看今天到没到数；从这里到写入没有等待。
+        const quota = o.entry?.quotaLeft(contract.workspace, now())
+        if (quota?.ok === false) return quota
+      }
       const approval = opts.suggestion
       if (approval) {
         if (caller.kind !== 'user') return fail('failure', 'user_only', '只有使用者本人能批准建议')
@@ -1855,6 +1934,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           deliverable: pinned.data,
           knowledge: fixed.data,
           ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
+          ...(relayed && caller.kind === 'role'
+            ? { basis: { kind: 'relayed' as const, entry: caller.principal.id } }
+            : {}),
           ...(readonly ? { readonly: true } : {}),
           ...(approval ? { suggestion: approval.mark } : {}),
           ...(wakePlan ? { wake_plan: wakePlan } : {}),
@@ -2538,7 +2620,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
       const holder = reread(early)
-      const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data) : null
+      const awaiting =
+        holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data, task.basis?.kind) : null
       const written = ledger.append(
         {
           type: 'task.returned',
@@ -2768,7 +2851,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 stop_confirmed_claim_id: stopClaim,
                 ...(pending ? { voided_submission_id: pending.submission_id } : {}),
                 to_claim: toClaim,
-                ...(target === null ? {} : { await_pickup: awaitPickupOf(target) }),
+                ...(target === null
+                  ? {}
+                  : { await_pickup: awaitPickupOf(target, task.basis?.kind) }),
                 ...(input.note === undefined ? {} : { note: input.note }),
               },
             },

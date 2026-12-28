@@ -1057,7 +1057,7 @@ export function mountRolePages(
   ) => {
     const shown = await deps.principals.show(id)
     if (!shown.ok) return roleNotFound(c)
-    const { role: summary, credentials, wake: currentWake, recent_wakes } = shown.data
+    const { role: summary, credentials, wake: currentWake, recent_wakes, entry_of } = shown.data
     const role = summary.role
     const latestRun = deps.ledger.roleLatestTrialRun(id)
     const latest = latestRun ? await deps.trials.show(id, latestRun) : null
@@ -1132,6 +1132,8 @@ export function mountRolePages(
         kindLocked: lockedKind !== null,
         step,
         last_used_at: summary.last_used_at,
+        entryOf:
+          role && entry_of ? { projects: entry_of, can: role.can.includes('task_create') } : null,
         held: heldTasks(id),
         projects,
         models,

@@ -1,10 +1,9 @@
-import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { isMap, parseDocument } from 'yaml'
 import { z } from 'zod'
 import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { replaceFile } from '../replace-file.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { unrecorded, unstage } from '../unrecorded.ts'
 import { formatZodIssues, issueText } from '../validation-issue.ts'
@@ -176,10 +175,8 @@ export async function saveTelegramBinding(
     const next = applyTelegramBinding(before, binding)
     if (!next.ok) return next
     if (next.data === before) return ok(undefined)
-    const tmp = join(dir, `.channels.yaml.raindown-${randomUUID()}.tmp`)
     try {
-      await writeFile(tmp, next.data, { flag: 'wx' })
-      await rename(tmp, abs)
+      replaceFile(abs, next.data)
       const committed = await gitCommit(dir, {
         paths: ['channels.yaml'],
         author: raindownAuthor('user'),
@@ -188,8 +185,6 @@ export async function saveTelegramBinding(
       if (committed.ok) return ok(undefined)
     } catch {
       /* 下面统一恢复 */
-    } finally {
-      await unlink(tmp).catch(() => {})
     }
     let restored = true
     try {

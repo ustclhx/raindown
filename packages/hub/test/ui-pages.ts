@@ -304,6 +304,7 @@ export async function pageWorld(port?: number) {
   await plainFlow(flows.flows)
   const u: UiEnv = await uiEnv({
     base: o,
+    entryOf: (id) => (id === 'demo-bot' ? [WS] : []),
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
     ...(port === undefined ? {} : { port }),
     ui: (e) => ({

@@ -4,19 +4,17 @@ import {
   type ChatReportData,
   type ChatReportRequest,
   canSeeTask,
+  chatReportProblem,
   chatReportRequest,
   chatReportTexts,
   type EventOf,
   type EventPayload,
   mergeMsgs,
   ok,
-  type Provenance,
-  parseRoleActor,
   type Result,
   reportStatusProblem,
   roleActor,
   submitKey,
-  viaOf,
   visibilityOfTask,
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
@@ -43,6 +41,7 @@ import {
   chatFacts,
   claimOf,
   lastNos,
+  provenanceOf,
   refsOf,
   textOf,
   textsOf,
@@ -55,9 +54,6 @@ const arrivedWith = (e: EventInput, arrived_at: string): EventInput =>
   (e.type === 'task.noted' || e.type === 'task.cancelled') && e.payload.basis !== undefined
     ? ({ ...e, payload: { ...e.payload, basis: { ...e.payload.basis, arrived_at } } } as EventInput)
     : e
-
-/** 来源标记最多写几处。 */
-const VIA_MAX = 8
 
 /**
  * bot 回话（add-conversation D3、D4、D8）。次序不能换：状态和写法 → 是不是这一次领取、是不是领走它的那份凭据
@@ -163,17 +159,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
   ): Result<{ events: EventInput[]; done: ChatDone[] }> {
     const { id, reads_external } = me.principal
     const actor = roleActor(id)
-    const outside = outsideOf(c, row)
-    const from = outside.flatMap((n) => parseRoleActor(textOf(c, n).from) ?? [])
-    const provenance: Provenance | undefined =
-      reads_external || outside.length > 0
-        ? {
-            external: true,
-            via: [...new Set([...(reads_external ? [id] : []), ...from])]
-              .slice(0, VIA_MAX)
-              .map((r) => viaOf('role', r)),
-          }
-        : undefined
+    const provenance = provenanceOf(c, row.msgs, reads_external ? id : undefined)
     const full = isFull(me)
     const msgs = mergeMsgs(row.msgs)
     const made = make({
@@ -215,8 +201,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const problem = reportStatusProblem(turn_id, (body as { status?: unknown } | null)?.status)
       if (problem !== null) return bad(problem)
       const parsed = chatReportRequest.safeParse(body)
-      if (!parsed.success)
-        return bad([...new Set(parsed.error.issues.map((x) => x.message))].join('；'))
+      if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
       const said = parsed.data
       const { idempotency_key } = said
       const key =
@@ -248,7 +233,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
         (said.status === 'start' || said.status === 'route') &&
         !isEntryNow(d, row.workspace, row.role)
       )
-        return refuse('not_entry', '你现在不是这个项目的总入口了，这次只能回话')
+        return refuse('not_entry', '总入口暂停了，或者换了人，这次只能回话')
       const c = chatFacts(ledger, row.chat_id) as ChatFacts
       const { chat_id, workspace } = c
       const external = me.principal.reads_external || outsideOf(c, row).length > 0

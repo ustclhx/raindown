@@ -15,7 +15,7 @@ import { expireTurns, remindUnclaimed } from '../src/chat/expiry.ts'
 import type { EntryService } from '../src/chat/types.ts'
 import type { EventInput } from '../src/index.ts'
 import { hubAuth, innerEnv } from '../src/server/auth.ts'
-import { CHAT_FAKE } from './chat-fake.ts'
+import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { leaked } from './chat-ids.ts'
 import { CHAT_ROLES, createChatReal, credsOf, entryStub } from './chat-real.ts'
 import { REGISTERED } from './delivery-fixtures.ts'
@@ -68,7 +68,7 @@ async function start(o: Parameters<typeof createChatReal>[0] = {}) {
   ) => call(role, `/v1/tasks/${pack.id}/report`, { claim_id: pack.claim_id, ...body }, nth)
   const view = (chat_id: string) => must(chat.view(chat_id))
   const save = (role: string, paused = false) =>
-    s.entry.save(WS, { role, can_send_to: null, deliverable: null, paused })
+    saveEntry(s.entry, WS, { role, can_send_to: null, deliverable: null, paused })
   return { ...s, say, call, next, report, view, save }
 }
 const code = (r: { body: { error?: { code: string } } }) => r.body.error?.code
@@ -545,7 +545,12 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
     换人: async (s) => must(await s.save('aa')),
     取消: async (s) =>
       must(
-        await s.entry.save(WS, { role: null, can_send_to: null, deliverable: null, paused: false }),
+        await saveEntry(s.entry, WS, {
+          role: null,
+          can_send_to: null,
+          deliverable: null,
+          paused: false,
+        }),
       ),
   }
   test.each(Object.entries(lost))(

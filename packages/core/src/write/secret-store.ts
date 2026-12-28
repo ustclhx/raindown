@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { replaceFile } from '../replace-file.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { unrecorded, unstage } from '../unrecorded.ts'
 import { scanForSecrets } from './secrets.ts'
@@ -34,13 +34,7 @@ export async function commitSecretFiles(
     for (const [path, content] of files) {
       const abs = join(dir, path)
       originals.set(path, await readSecretFile(abs))
-      const tmp = `${abs}.raindown-${randomUUID()}.tmp`
-      try {
-        await writeFile(tmp, content, { flag: 'wx' })
-        await rename(tmp, abs)
-      } finally {
-        await unlink(tmp).catch(() => {})
-      }
+      replaceFile(abs, content)
     }
     const committed = await gitCommit(dir, {
       paths: [...files.keys()],

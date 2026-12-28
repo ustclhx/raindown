@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { linkSync, lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, lstatSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -16,6 +16,7 @@ import {
   workspaceRefs,
 } from '../principals/load.ts'
 import { readsExternalMatches, sourceWriterProblem } from '../principals/permits.ts'
+import { replaceFile } from '../replace-file.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { UNRECORDED_CHECK, unrecorded, unrecordedOutcome, unstage } from '../unrecorded.ts'
 import { problemsText } from '../validation-issue.ts'
@@ -234,6 +235,8 @@ async function restore(
   abs: string,
   before: string | null,
   written: string | null,
+  /** 删掉之前的权限，放回时照旧。 */
+  mode?: number,
 ): Promise<Result<never>> {
   const clean = await unstage(config(home), [repoPath(id)])
   const failed = () =>
@@ -245,20 +248,15 @@ async function restore(
   try {
     if (written === null) {
       if (lstatSync(abs, { throwIfNoEntry: false })) return failed()
-      if (before !== null) writeFileSync(abs, before, { flag: 'wx' })
+      if (before !== null) {
+        writeFileSync(abs, before, { flag: 'wx', ...(mode === undefined ? {} : { mode }) })
+        if (mode !== undefined) chmodSync(abs, mode)
+      }
     } else {
       const current = readRegularFile(abs, SOURCE_FILE_MAX_BYTES)
       if (current.kind !== 'text' || current.text !== written) return failed()
       if (before === null) unlinkSync(abs)
-      else {
-        const tmp = `${abs}.${randomUUID()}.tmp`
-        try {
-          writeFileSync(tmp, before, { flag: 'wx' })
-          renameSync(tmp, abs)
-        } finally {
-          await unlink(tmp).catch(() => {})
-        }
-      }
+      else replaceFile(abs, before)
     }
   } catch {
     return failed()
@@ -392,17 +390,13 @@ async function rewrite(
   const head = await headContent(home, id)
   if (!head.ok) return head
   if (text === current.text && head.data === text) return ok(source)
-  const tmp = join(dirPath, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
   try {
-    await writeFile(tmp, text, { flag: 'wx' })
-    const latest = dirReady(home).ok ? rawOf(abs) : null
-    if (!latest || latest === 'unreadable' || latest.text !== current.text) {
-      await unlink(tmp)
-      return changed(id)
+    const same = () => {
+      const latest = dirReady(home).ok ? rawOf(abs) : null
+      return latest !== null && latest !== 'unreadable' && latest.text === current.text
     }
-    renameSync(tmp, abs)
+    if (!replaceFile(abs, text, same)) return changed(id)
   } catch {
-    await unlink(tmp).catch(() => {})
     return fail('failure', 'source_write_failed', `没能写入数据源文件 ${sourceFilePath(id)}`)
   }
   if (head.data === text) return ok(source)
@@ -506,6 +500,7 @@ export async function removeSourceFile(home: string, id: string): Promise<Result
     if (!dirReady(home).ok) return changed(id)
     const before = readRegularFile(abs, SOURCE_FILE_MAX_BYTES)
     if (before.kind !== 'text') return changed(id)
+    const mode = lstatSync(abs).mode & 0o777
     try {
       unlinkSync(abs)
     } catch (err) {
@@ -515,7 +510,7 @@ export async function removeSourceFile(home: string, id: string): Promise<Result
     const committed = await commit(home, id, `source: 删除数据源 ${id}`)
     if (committed.ok) return ok(undefined)
     // 没提交成功：放回原文件，config 的提交保持不变（密钥已撤销，不恢复）。
-    const restored = await restore(home, id, abs, before.text, null)
+    const restored = await restore(home, id, abs, before.text, null, mode)
     const undone = !restored.ok && unrecordedOutcome(restored.error.details) === 'undone'
     return unrecorded(
       undone ? 'undone' : 'partial',

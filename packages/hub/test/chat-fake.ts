@@ -26,6 +26,7 @@ import {
   type ClaimView,
   canSeeTask,
   chatBeforeMore,
+  chatReportProblem,
   chatReportRequest,
   chatReportTexts,
   chatRoom,
@@ -39,6 +40,7 @@ import {
   ENTRY_HELD_CHARS_MAX,
   ENTRY_HELD_MSGS_MAX,
   ENTRY_ROSTER_MAX,
+  ENTRY_TASK_BY,
   ENTRY_TASKS_MAX,
   ENTRY_TITLE_MAX,
   ENTRY_WHAT_MAX,
@@ -81,6 +83,7 @@ import {
   wakeResultPhrase,
 } from '@raindown/core'
 import { PINNED_GENERAL } from '../../core/test/helpers.ts'
+import { ENTRY_UNRECORDED, entryProblem } from '../src/chat/entry.ts'
 import type {
   ChatCard,
   ChatMessage,
@@ -88,6 +91,8 @@ import type {
   ChatService,
   ChatTurn,
   ChatTurnView,
+  EntryInput,
+  EntryProblem,
   EntryService,
   EntrySetting,
   RouteOutcome,
@@ -101,6 +106,19 @@ import type {
   NoteService,
 } from '../src/delivery/approval.ts'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
+
+/** 照此刻看到的版本保存总入口。 */
+/** 截短的留一个省略号。 */
+const short = (text: string, max: number) =>
+  [...text].length <= max ? text : `${[...text].slice(0, max - 1).join('')}…`
+/** 现在是谁在做：领过的看最后是谁领的，没领过的看指给谁。 */
+const doneBy = (t: TaskView): string => {
+  const by = t.status === 'queued' ? null : (t.last_claimant ?? null)
+  return by === 'user' ? ENTRY_TASK_BY.user : (by?.replace('role:', '') ?? (t.assignee as string))
+}
+
+export const saveEntry = async (entry: EntryService, workspace: string, i: EntryInput) =>
+  entry.save(workspace, i, await entry.version(workspace))
 
 /**
  * `ChatService`、`EntryService`、点头和补话的假实现（add-conversation 1.5）：全在内存、有状态，按 design 的规则答，
@@ -751,14 +769,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   }
   const problemOf = (workspace: string, s: FakeSetting): EntrySetting['problem'] => {
     const r = roles.get(s.role)
-    if (!r) return { code: 'role_missing', message: '这个 bot 已经不在了，请换一个' }
-    if (!r.workspaces.includes(workspace))
-      return { code: 'not_in_project', message: `${r.name} 不能进这个项目，请换一个` }
-    if (!r.can.includes('task_create'))
-      return { code: 'no_task_create', message: `${r.name} 没有开"建任务"，去它的页面打开` }
-    if (r.reads_external)
-      return { code: 'reads_external', message: `${r.name} 能读外部内容，不能当总入口` }
-    return null
+    const wrong = (code: EntryProblem) => ({ code, message: entryProblem(code, r?.name ?? s.role) })
+    if (!r) return wrong('role_missing')
+    if (!r.workspaces.includes(workspace)) return wrong('not_in_project')
+    if (r.reads_external) return wrong('reads_external')
+    return r.can.includes('task_create') ? null : wrong('no_task_create')
   }
   const settingOf = (workspace: string): EntrySetting | null => {
     const s = settings.get(workspace)
@@ -808,7 +823,10 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     if (missed.length > 0) wrong(null, `第 ${missed.join('、')} 句没有去向`)
     const names = canSendTo(turn.workspace, s).map((r) => r.id)
     const mine = tasksOf(turn.chat_id).filter(
-      (t) => t.view.basis?.kind === 'chat' && t.view.basis.via === 'entry',
+      (t) =>
+        t.view.basis?.kind === 'chat' &&
+        t.view.basis.via === 'entry' &&
+        t.view.created_by === roleActor(who),
     )
     // 不在这一轮里的上面已经写明，往下只拿这一轮的话试。
     const own = (a: EntryAction) => a.msgs.filter((n) => turn.msgs.includes(n))
@@ -938,6 +956,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     })
   }
 
+  const versionOf = (workspace: string) =>
+    JSON.stringify([settings.get(workspace), leftovers.get(workspace)])
+  const noteNow = () => (fake.history_broken ? ENTRY_UNRECORDED : null)
   const entry: EntryService = {
     usable: (workspace) => {
       const s = usableEntry(workspace)
@@ -945,10 +966,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     },
     setting: async (workspace) => settingOf(workspace),
     leftover: async (workspace) => leftovers.get(workspace) ?? null,
-    async save(workspace, i) {
+    version: async (workspace) => versionOf(workspace),
+    async save(workspace, i, seen) {
+      if (seen !== versionOf(workspace))
+        return no('chat_changed', '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改')
       if (i.role === null) {
         settings.delete(workspace)
-        return ok(null)
+        return ok({ setting: null, note: noteNow() })
       }
       const s: FakeSetting = {
         role: i.role,
@@ -963,9 +987,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         return bad('名单里有不能进这个项目的 bot')
       settings.set(workspace, s)
       leftovers.delete(workspace)
-      return ok(settingOf(workspace))
+      return ok({ setting: settingOf(workspace), note: noteNow() })
     },
-    async pack(turn, base) {
+    pack: async (turn, base) => () => {
       const s = usableEntry(turn.workspace)
       if (s?.role !== turn.role) return notEntry()
       const names = canSendTo(turn.workspace, s)
@@ -973,6 +997,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         (t) =>
           t.view.basis?.kind === 'chat' &&
           t.view.basis.via === 'entry' &&
+          t.view.created_by === roleActor(turn.role) &&
           (t.view.finished_at === null || Date.parse(t.view.finished_at) > now - 24 * 60 * MINUTE),
       )
       const listed = mine.slice(-ENTRY_TASKS_MAX)
@@ -981,11 +1006,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         kind: 'entry',
         roster: names
           .slice(0, ENTRY_ROSTER_MAX)
-          .map((r) => [
-            r.id,
-            `${heldBy(r.id)}/1`,
-            Array.from(r.name).slice(0, ENTRY_WHAT_MAX).join(''),
-          ]),
+          .map((r) => [r.id, `${heldBy(r.id)}/1`, short(r.name, ENTRY_WHAT_MAX)]),
         ...(names.length > ENTRY_ROSTER_MAX
           ? { roster_more: names.length - ENTRY_ROSTER_MAX }
           : {}),
@@ -993,11 +1014,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           ? {
               tasks: listed.map((t) => [
                 t.view.id,
-                t.view.assignee as string,
+                doneBy(t.view),
                 stageWords(t),
-                [...(t.created.provenance ? CHAT_EXTERNAL_HIDDEN : (titleOf(t) ?? ''))]
-                  .slice(0, ENTRY_TITLE_MAX)
-                  .join(''),
+                short(
+                  t.created.provenance ? CHAT_EXTERNAL_HIDDEN : (titleOf(t) ?? ''),
+                  ENTRY_TITLE_MAX,
+                ),
               ]),
             }
           : {}),
@@ -1145,7 +1167,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const { chat, turn } = before.data
     const base = packOf(chat, turn, caller, i.claim_id, i.seen)
     const pack = turn.entry
-      ? await entry.pack(turn, base)
+      ? (await entry.pack(turn, base))()
       : await Promise.resolve(ok(layoutChatPack(base)))
     const after = mine()
     return after.ok ? pack : after
@@ -1527,7 +1549,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const problem = reportStatusProblem(turn_id, (body as { status?: unknown } | null)?.status)
       if (problem !== null) return bad(problem)
       const parsed = chatReportRequest.safeParse(body)
-      if (!parsed.success) return bad(parsed.error.issues.map((x) => x.message).join('；'))
+      if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
       const { claim_id, idempotency_key: key = null } = parsed.data
       // 先认这一次领取：编号对、还是领走它的那份凭据。不是就只说作废了，连有没有回过都不说。
       if (
@@ -1817,6 +1839,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       workspace: string,
       i: { assignee: string; goal: string; key: string },
     ): Promise<Result<TaskView>> {
+      if (!roles.get(who)?.can.includes('task_create'))
+        return no('forbidden', '这个角色没有开建任务')
       const may = entry.mayCreate(caller(who), workspace, i.assignee)
       if (!may.ok) return may
       const fits = goalFits(workspace, [i.goal])
@@ -1985,6 +2009,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     owner,
     /** 磁盘上的旧副本一时清不完：这时删对话是 `cleaned: false`。 */
     disk_busy: false,
+    /** 配置的历史记不进去：总入口照样存成，另带一句。 */
+    history_broken: false,
     /** 口头交代来的那张样例（`relayed`），任务页和项目页用。 */
     relayed: null as TaskView | null,
     now: () => now,

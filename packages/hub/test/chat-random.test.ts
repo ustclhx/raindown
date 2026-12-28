@@ -23,6 +23,7 @@ import type { ChatService } from '../src/chat/types.ts'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
 import type { EventInput } from '../src/index.ts'
 import { CHAT_REVIEW_DELAY_MS } from '../src/wake/service.ts'
+import { saveEntry } from './chat-fake.ts'
 import { idsIn, leaked } from './chat-ids.ts'
 import { entryStub } from './chat-real.ts'
 import { must, WS } from './ledger-helpers.ts'
@@ -152,7 +153,12 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
   const { store } = rig
   const entry = entryStub()
   for (const w of [WS, OTHER])
-    await entry.save(w, { role: pick(BOTS), can_send_to: null, deliverable: null, paused: false })
+    await saveEntry(entry, w, {
+      role: pick(BOTS),
+      can_send_to: null,
+      deliverable: null,
+      paused: false,
+    })
   /** 账本自己就不收没配成对的改发，所以弄坏的是读出来的这一份：少一条结束事件。 */
   const events = () =>
     store
@@ -583,7 +589,7 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
         // 有时偏偏换掉、暂停正在回的那一位。
         const held = store.chats.turns({ state: 'claimed' }).filter((t) => t.entry)
         const at = held.length > 0 && chance(0.7) ? pick(held).workspace : pick([WS, OTHER])
-        return entry.save(at, {
+        return saveEntry(entry, at, {
           role: chance(0.9) ? pick(BOTS) : null,
           can_send_to: null,
           deliverable: null,

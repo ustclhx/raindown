@@ -1,12 +1,14 @@
 import { z } from 'zod'
+import { canonicalJson } from '../deliverables/version.ts'
 import { CHAT_ID_RE, CHAT_MSGS_MAX, messageNo } from '../ledger/basis.ts'
-import { CHAT_DONE_MAX, isTurnId, routeProblems, turnId } from '../ledger/chat-events.ts'
+import { CHAT_DONE_MAX, isTurnId, mergeMsgs, routeProblems, turnId } from '../ledger/chat-events.ts'
 import { taskId } from '../ledger/common.ts'
 import { claimId, SUBMISSION_IDEMPOTENCY_KEY_MAX } from '../ledger/delivery.ts'
 import { taskTitle } from '../ledger/task.ts'
 import { DELIVERY_REPORT_STATUSES, DELIVERY_UNSUPPORTED_STATUSES } from '../ledger/worker-report.ts'
 import { codePoints, parseRoleActor, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
+import { issueDetail, problemText } from '../validation-issue.ts'
 
 /**
  * bot 那一头的对话：领取、回话、翻前文的格式（add-conversation D2、D3、D7、D8）。中枢和测试先用；
@@ -130,10 +132,13 @@ const rosterLine = z.union([
   z.tuple([principalId, z.string().regex(/^\d+\/\d+$/), z.string()]),
   z.tuple([principalId, z.string().regex(/^\d+\/\d+$/)]),
 ])
-/** 派出去的一张：编号、给谁、到哪一步、标题（放不下时去掉）。 */
+/** 不是角色在做的，总入口那一包里这样写。 */
+export const ENTRY_TASK_BY = { user: '使用者', nobody: '没有人' } as const
+const entryTaskBy = z.union([principalId, z.enum(ENTRY_TASK_BY)])
+/** 派出去的一张：编号、现在是谁在做、到哪一步、标题（放不下时去掉）。 */
 const entryTaskLine = z.union([
-  z.tuple([taskId, principalId, z.string(), z.string()]),
-  z.tuple([taskId, principalId, z.string()]),
+  z.tuple([taskId, entryTaskBy, z.string(), z.string()]),
+  z.tuple([taskId, entryTaskBy, z.string()]),
 ])
 const entryShape = {
   roster: z.array(rosterLine).max(ENTRY_ROSTER_MAX),
@@ -194,13 +199,25 @@ export const entryAction = z.discriminatedUnion('op', [
 ])
 export type EntryAction = z.infer<typeof entryAction>
 
+/** 依据、对象、标题和约束都一样的两个决定；同一句派给不同的人不算。 */
+function repeated(actions: readonly z.infer<typeof entryAction>[]): string[] {
+  const seen = new Map<string, number>()
+  return actions.flatMap((a, i) => {
+    const same = canonicalJson({ ...a, msgs: mergeMsgs(a.msgs) })
+    const first = seen.get(same)
+    if (first === undefined) seen.set(same, i)
+    return first === undefined ? [] : [`第 ${first + 1} 个和第 ${i + 1} 个决定一样，只留一个`]
+  })
+}
+
 /** 只看这几个决定自己就知道的问题（和账本同一份）；要对照这一轮和任务的由中枢核。 */
 export const entryActions = z
   .array(entryAction)
   .min(1)
   .max(CHAT_DONE_MAX)
   .superRefine((actions, ctx) => {
-    for (const message of routeProblems(actions)) ctx.addIssue({ code: 'custom', message })
+    for (const message of [...routeProblems(actions), ...repeated(actions)])
+      ctx.addIssue({ code: 'custom', message })
   })
 
 /** 总入口的决定整批没做：`route_rejected` 的 details。`action` 从 1 数；不是某一个决定的问题时为 null。 */
@@ -245,6 +262,35 @@ export const chatReportRequest = z.discriminatedUnion('status', [
   }),
 ])
 export type ChatReportRequest = z.infer<typeof chatReportRequest>
+
+const ACTION_FIELDS: Readonly<Record<string, string>> = {
+  op: '要做什么（op）',
+  msgs: '依据哪几句（msgs）',
+  text: '要说的话（text）',
+  title: '标题（title）',
+  to: '派给谁（to）',
+  task: '是哪张任务（task）',
+}
+/** 请求体哪里不对，写给 bot 看：某一个决定里的都写明是第几个。 */
+export function chatReportProblem(issues: readonly z.core.$ZodIssue[], body: unknown): string {
+  const text = (issue: z.core.$ZodIssue): string => {
+    const [top, n, key] = issue.path
+    const detail = issueDetail(issue, () => '请删掉', false)
+    if (top !== 'actions' || typeof n !== 'number')
+      return detail === issue.message
+        ? detail
+        : problemText({ path: issue.path.map(String).join('.'), message: detail })
+    const which = `第 ${n + 1} 个决定`
+    if (key === undefined) return `${which}：${detail}`
+    const what = ACTION_FIELDS[String(key)] ?? String(key)
+    const action = (body as { actions: Record<string, unknown>[] }).actions[n]
+    const value = action?.[String(key)]
+    return value === undefined || (typeof value === 'string' && value.trim() === '')
+      ? `${which}请写${what}`
+      : `${which}的${what}：${detail}`
+  }
+  return [...new Set(issues.map(text))].join('；')
+}
 
 /** 这次上报里 bot 写的每一处文字，收之前逐处查密钥：动作里的话和标题也算。 */
 export const chatReportTexts = (body: ChatReportRequest): string[] => [

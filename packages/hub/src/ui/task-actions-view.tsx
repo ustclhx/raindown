@@ -38,13 +38,13 @@ import {
 import type { FC, ReactNode } from 'react'
 import type { ChatCard } from '../chat/types.ts'
 import type { ActsConcern, Approval } from '../delivery/approval.ts'
+import { holderOf } from '../ledger/holder.ts'
 import { FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, REASON_LABEL, Time } from './page.tsx'
 import { textareaValue } from './render.ts'
 import {
   expiredBlock,
   fieldError,
-  holderOf,
   isTrialTask,
   mutedNote,
   nameOf,

@@ -3,7 +3,7 @@ import type { SubmissionView } from '@raindown/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { TaskReview } from '../src/ui/task-review-view.tsx'
-import { CHAT_FAKE } from './chat-fake.ts'
+import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { CHAT_PAGES, type ChatWorld, chatWorld, pickAt, QUESTION } from './chat-pages.tsx'
 import { problems } from './page-checks.ts'
 import { tabsOf } from './shell-html.ts'
@@ -1029,7 +1029,7 @@ test('同意了还没用的和用掉的分得开', async () => {
 
 describe('总入口', () => {
   const set = (can_send_to: string[] | null) =>
-    w.fake.entry.save(W.plain, {
+    saveEntry(w.fake.entry, W.plain, {
       role: R.entry,
       can_send_to,
       deliverable: 'general',
@@ -1064,6 +1064,20 @@ describe('总入口', () => {
       expect(textOf(r.html)).toContain('改页面')
       expect(await w.fake.entry.setting(W.plain)).toMatchObject({ can_send_to: ['aa', 'dd'] })
     }
+  })
+  test('存成了但没记进历史：设置照样换掉，页面写明；取消也一样', async () => {
+    await set(['aa'])
+    await w.get(site)
+    w.fake.history_broken = true
+    const r = await w.post(`${site}/entry`, { role: R.entry, scope: 'all' })
+    expect(r.status).toBe(200)
+    expect(textOf(r.html)).toContain('已经生效，但没能记进配置的历史')
+    expect(await w.fake.entry.setting(W.plain)).toMatchObject({ can_send_to: null })
+    await w.get(site)
+    const gone = await w.post(`${site}/entry/remove`, {})
+    expect([gone.status, textOf(gone.html).includes('没能记进配置的历史')]).toEqual([200, true])
+    expect(await w.fake.entry.setting(W.plain)).toBeNull()
+    w.fake.history_broken = false
   })
   test('总入口自己不用选，选了也不算', async () => {
     await w.get(site)

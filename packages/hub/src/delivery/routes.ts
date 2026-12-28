@@ -113,7 +113,11 @@ export function createDeliveryRoutes(
         if (!r.ok) return respond(c, r, roleCreateTaskData, status)
         // 等结果这一下可能刚换了手：命中旧任务的再核一次，之后到返回没有等待。
         const task = r.data.created ? r.data.task : (ledger.getTask(r.data.task.id) ?? r.data.task)
-        const seen = idempotencyHit(task, caller, { workspace: task.workspace })
+        // 替使用者交代给别的角色的，本来就不归它看；是不是同一个请求，服务已经比过。
+        const seen =
+          task.basis?.kind === 'relayed'
+            ? ok(task)
+            : idempotencyHit(task, caller, { workspace: task.workspace })
         const projected = seen.ok
           ? ok({ task: roleCreatedTask(task, caller.principal.id), created: r.data.created })
           : seen
