@@ -1,4 +1,7 @@
 import { expect } from 'bun:test'
+import { entryProjectsOf, loadPrincipal } from '@raindown/core'
+import { createApprovalService, createApprovalUpkeep } from '../src/delivery/approval.ts'
+import { createNoteService } from '../src/delivery/notes.ts'
 import {
   createHubApp,
   createPrincipalService,
@@ -37,11 +40,9 @@ export async function uiEnv(
     port?: number
     /** 网页上填的地址和密钥存进这里（只在内存里）；`null` 表示还没有建立密钥库。 */
     vault?: Map<string, string> | null
-    /** 角色是哪几个项目的总入口；缺省是总入口还没打开。 */
-    entryOf?: (role: string) => string[]
   } = {},
 ) {
-  const { base, ui: extraUi, port = PORT, vault = new Map(), entryOf, ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, vault = new Map(), ...envOpts } = opts
   const HOST = `127.0.0.1:${port}`
   const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
@@ -62,7 +63,7 @@ export async function uiEnv(
         home: e.home,
         tokens: e.tokens,
         ledger: e.store,
-        ...(entryOf ? { entryOf } : {}),
+        entryOf: (id) => entryProjectsOf(e.home, id),
       }),
       trials: createTrialService({ home: e.home, tokens: e.tokens, ledger: e.store, now: e.clock }),
     }
@@ -72,6 +73,24 @@ export async function uiEnv(
   const setStopping = (on: boolean) => {
     stopping = on
   }
+  const extra = extraUi?.(e, memory) ?? {}
+  const now = e.clock.peek
+  // 对话、点头和补话和中枢里接得一样；`ui` 里给了就用给的。
+  const chats: UiAppDeps['chats'] =
+    e.chat && e.tokens && extra.chats === undefined
+      ? {
+          chat: e.chat,
+          entry: e.entry,
+          approvals: createApprovalService({
+            ledger: e.store,
+            principals: (id) => loadPrincipal(e.home, id),
+            upkeep: createApprovalUpkeep({ tokens: e.tokens, ledger: e.store }),
+            now,
+          }),
+          notes: createNoteService({ ledger: e.store, now }),
+          backupDays: () => 14,
+        }
+      : null
   const sessions = createUiSessions({ path: uiSessionsPath(e.home) })
   const ui = createHubApp({
     token: testToken,
@@ -104,9 +123,10 @@ export async function uiEnv(
                 },
               }
             : {}),
+          chats,
           suggestions: e.suggestions,
           knowledge: { stopping: () => stopping },
-          ...extraUi?.(e, memory),
+          ...extra,
         }),
       },
     ],

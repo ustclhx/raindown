@@ -134,7 +134,7 @@ export async function createChatReal(
   const clock = stepClock(START, 0)
   const real = o.entry === true || typeof o.entry === 'function' ? o.entry : undefined
   const stub = typeof o.entry === 'object' ? o.entry : entryStub()
-  // 点头和补话的真服务（第 5 块）。对外的格式由第 7 块打开，这里自己装好。
+  // 点头和补话的真服务（第 5 块）。
   let upkeep: ApprovalUpkeep | undefined
   let store: LedgerStore
   const e = await deliveryEnv({
@@ -152,12 +152,12 @@ export async function createChatReal(
     roles: true,
     extraRoles: CHAT_ROLES,
     chat: real === undefined ? { entry: stub } : {},
-    ...(real === undefined ? {} : { entry: real }),
+    ...(typeof real === 'function' ? { entry: real } : {}),
     ...(o.reactor === undefined ? {} : { reactor: o.reactor }),
     ...(o.afterPrincipalRead === undefined ? {} : { afterPrincipalRead: o.afterPrincipalRead }),
   })
-  const entry = e.entry ?? stub
-  if (e.chat === undefined || e.tokens === undefined) throw new Error('对话没有装上')
+  const entry = real === undefined ? stub : e.entry
+  if (e.chat === null || e.tokens === undefined) throw new Error('对话没有装上')
   for (const ws of ALL) {
     const id = ws.slice(3)
     const old = real !== undefined && ws === W.leftover ? { entry: 'index.ts' } : {}

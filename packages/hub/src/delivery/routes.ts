@@ -73,9 +73,9 @@ export function createDeliveryRoutes(
     catalogue?: CatalogueReader
     /** 说明里另加的一段（add-task-sharing-rules D8），也与任务服务用同一个。 */
     briefExtra?: DeliveryHooks['briefExtra']
-    /** 对话（add-conversation D2）：领到一轮时组包，带轮次编号的领取交给它。没装时都当没有。 */
-    chat?: Pick<ChatService, 'pack' | 'claim'>
-  } = {},
+    /** 对话（add-conversation D2）：领到一轮时组包，带轮次编号的领取交给它。必须写明：null 是没有对话。 */
+    chat: Pick<ChatService, 'pack' | 'claim'> | null
+  },
 ): Hono {
   const app = new Hono()
 
@@ -195,7 +195,7 @@ export function createDeliveryRoutes(
     const r = delivery.claimNext(body.data, { caller, at: c.get('arrivedAt') })
     if (!r.ok) return respond(c, r, roleClaimData)
     if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
-    if (r.data.kind === 'turn' && caller.kind === 'role' && o.chat !== undefined) {
+    if (r.data.kind === 'turn' && caller.kind === 'role' && o.chat !== null) {
       const { kind: _kind, ...turn } = r.data
       const seen = chatClaimRequest.safeParse(body.data ?? {}).data?.seen
       // 组包里等过的，它自己在返回前再核一次；之后到返回没有等待。
@@ -234,8 +234,7 @@ export function createDeliveryRoutes(
     const auth = c.get('auth')
     const id = c.req.param('id')
     // 轮次编号在查任务之前分走，不然先得到"没有任务"。
-    if (auth?.kind === 'role' && o.chat !== undefined && isTurnId(id))
-      return claimTurn(c, o.chat, id)
+    if (auth?.kind === 'role' && o.chat !== null && isTurnId(id)) return claimTurn(c, o.chat, id)
     // 角色：认身份后先一次取出判定信息、判可见，再解析请求体；看不到与不存在走同一个出口（D6）。
     if (auth?.kind === 'role') {
       const found = ledger.roleTaskLookup(id)

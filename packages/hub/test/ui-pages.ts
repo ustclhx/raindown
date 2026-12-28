@@ -304,7 +304,6 @@ export async function pageWorld(port?: number) {
   await plainFlow(flows.flows)
   const u: UiEnv = await uiEnv({
     base: o,
-    entryOf: (id) => (id === 'demo-bot' ? [WS] : []),
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
     ...(port === undefined ? {} : { port }),
     ui: (e) => ({
@@ -343,6 +342,7 @@ export async function pageWorld(port?: number) {
       },
     }),
   })
+  o.must(await u.setEntry('demo-bot'))
   /** 一份日报都没有时的日报页，要在算出第一份之前取。 */
   const noReport = await u.get('/ui/reports')
 

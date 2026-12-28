@@ -47,6 +47,7 @@ async function start(
   const rig = await roundRig(roots, cleanups, roles, o)
   const entry = entryStub()
   const chat = createChatService({
+    refuse: null,
     ledger: rig.store,
     home: rig.home,
     credentials: { active: (id) => ({ role: { id: CREDS[id] } }) as never },
@@ -458,7 +459,9 @@ describe('一时不能通知，后来又能了', () => {
 
   test('手改文件、中枢不知道：下一次 30 秒清扫补上', async () => {
     const s = await waiting()
-    cleanups.push(startClaimExpiry({ ledger: s.rig.store, clock: s.rig.clock, slots: s.rig.svc }))
+    cleanups.push(
+      startClaimExpiry({ ledger: s.rig.store, clock: s.rig.clock, slots: s.rig.svc, chat: null }),
+    )
     s.rig.setRole('aa', { wake: false })
     await s.rig.advance(MINUTE)
     s.rig.setRole('aa', {})

@@ -137,9 +137,9 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: proxy, tasks }) },
-      { path: '/', app: createDeliveryRoutes(delivery, proxy) },
-      { path: '/', app: createWorkerReportRoutes({ ledger: proxy, delivery }) },
+      { path: '/', app: createTaskRoutes({ ledger: proxy, tasks, chat: null }) },
+      { path: '/', app: createDeliveryRoutes(delivery, proxy, { chat: null }) },
+      { path: '/', app: createWorkerReportRoutes({ ledger: proxy, delivery, chat: null }) },
     ],
   })
   const call = async (

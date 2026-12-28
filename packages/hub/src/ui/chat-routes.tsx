@@ -55,8 +55,7 @@ import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type RoleNames } from './task-shared.tsx'
 
 /**
- * 对话的几页和总入口的保存（add-conversation D15、第 6 块）。服务由调用方给；还没有接进网页应用，
- * 第 7 块在 `app.tsx` 里挂上，之前只有测试和走查用。
+ * 对话的几页和总入口的保存（add-conversation D15、第 6 块）。由 `app.tsx` 挂上。
  *
  * 卡片上的点头、补话、回答、签收、退回、改派、停，提交给和任务页相同的服务，做完回到对话。
  */
@@ -722,7 +721,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
 
   // ---------- 总入口 ----------
 
-  /** 项目页"总入口"一节要的；第 7 块放进 `ProjectModel.entry`。 */
+  /** 项目页"总入口"一节要的，放进 `ProjectModel.entry`。 */
   const entryModel = async (
     ref: string,
     more: { draft?: EntryDraft; problem?: string; note?: string } = {},

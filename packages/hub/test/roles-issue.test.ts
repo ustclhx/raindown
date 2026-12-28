@@ -73,7 +73,10 @@ async function service(home: string, fs?: Partial<TokenFs>) {
   const tokens = must(await openTokenStore(home, fs ? { fs } : {}))
   const t = await tempLedger()
   cleanups.push(t.cleanup)
-  return { tokens, svc: createPrincipalService({ home, tokens, ledger: t.store }) }
+  return {
+    tokens,
+    svc: createPrincipalService({ home, tokens, ledger: t.store, entryOf: () => [] }),
+  }
 }
 
 /** 一个永远不结束的操作：模拟中枢在这一步停机（之后不再关闭这个实例，直接"重启"）。 */

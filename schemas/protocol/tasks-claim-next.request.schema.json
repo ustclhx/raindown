@@ -2,7 +2,13 @@
   "$id": "https://raindown.local/schemas/protocol/tasks-claim-next.request.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "seen": {
+      "description": "上次回执里的 seen：不再重给那之前的前文",
+      "type": "string",
+      "pattern": "^h-[0-9a-f]{16}:[1-9][0-9]*$"
+    }
+  },
   "additionalProperties": false,
   "title": "POST /v1/tasks/claim-next"
 }

@@ -19,7 +19,7 @@ async function setup() {
   const ledger = { ...l.store }
   const app = createHubApp({
     token: testToken,
-    mount: [{ path: '/', app: createTaskRoutes({ ledger, tasks }) }],
+    mount: [{ path: '/', app: createTaskRoutes({ ledger, tasks, chat: null }) }],
   })
   const read = (path: string) => app.request(path, { headers: authHeaders })
   return { ...l, ledger, tasks, app, read, global }

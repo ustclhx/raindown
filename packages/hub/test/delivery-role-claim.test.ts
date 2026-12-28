@@ -3,6 +3,7 @@ import type { Caller, Principal } from '@raindown/core'
 import { createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
 import { workspaceCheckFromHome } from '../src/index.ts'
 import { deliveryEnv, type Env, LONG_ROLE, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { testApprovalUrl } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -68,6 +69,8 @@ const counted = (e: Env) => {
     },
   }) as DeliveryLedger
   const service = createDeliveryService({
+    approvalUrl: testApprovalUrl,
+    entry: null,
     ledger,
     home: e.home,
     workspaceExists: workspaceCheckFromHome(e.home),

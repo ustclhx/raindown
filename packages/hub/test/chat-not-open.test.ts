@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { OPEN_ROLE_TOOLS, openDatabase, TASK_REPORT_STATUSES } from '@raindown/core'
+import { openDatabase } from '@raindown/core'
 import { type EventInput, openLedger } from '../src/index.ts'
 import { scrubPayload } from '../src/ledger/scrub.ts'
 import { UNOPENED } from '../src/ledger/unopened.ts'
@@ -9,7 +9,7 @@ import { createdDraft } from './wake-ledger-fixtures.ts'
 
 /**
  * 还没打开的写法一条都不收（add-conversation 1.1）：写入、重放、打开账本三处同一份名单。对话、点头和补话
- * 账本已经收了（第 2 块），对外的格式由第 7 块接上，这之前接口一样都不收。
+ * 已经打开，名单里只剩工作流的。
  */
 
 const cleanups: (() => unknown)[] = []
@@ -17,7 +17,6 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c()
 })
 
-const id = (p: string) => `${p}-0123456789abcdef`
 const thing = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
 /** 名单里此刻的每一行各一条反例：入口做好以后从 `UNOPENED` 删掉，这里跟着删。 */
 const WRITES: Record<string, EventInput> = Object.fromEntries(
@@ -108,7 +107,7 @@ test('新的自由文字：密钥去掉，长度按字数截', () => {
   }
 })
 
-test('对外的接口：新的状态、字段一样都不收，任务和账本都没变', async () => {
+test('任务的编号收不了对话的写法：任务和账本都没变', async () => {
   const e = await deliveryEnv({ roles: true })
   cleanups.push(e.cleanup)
   const bot = (path: string, body: object) => e.roleCall(2, 'POST', path, body as never)
@@ -120,20 +119,14 @@ test('对外的接口：新的状态、字段一样都不收，任务和账本�
   const path = `/v1/tasks/${body.data.task.id}`
   const claim_id = (await bot(`${path}/claim`, {})).body.data.claim.claim_id
   const seq = e.store.latestEvent()?.seq
-  const ready = { claim_id, status: 'ready', summary: '好了', fields: { output: '见文档' } }
   for (const bad of [
-    { ...ready, did: [] },
-    { ...ready, seen_note: id('n') },
-    { ...ready, status: 'approval', did: [thing], idempotency_key: 'k' },
     { claim_id, status: 'reply', summary: '好' },
     { claim_id, status: 'start', summary: '好' },
     { claim_id, status: 'route', summary: '好', actions: [] },
+    { claim_id, status: 'ready', summary: '好了', fields: {}, actions: [] },
   ]) {
     const r = await bot(`${path}/report`, bad)
     expect([bad, r.status]).toEqual([bad, 400])
   }
-  expect((await bot('/v1/tasks/claim-next', { seen: `${id('h')}:1` })).status).toBe(400)
   expect(e.store.latestEvent()?.seq).toBe(seq)
-  expect(TASK_REPORT_STATUSES).toContain('approval')
-  expect(Object.keys(OPEN_ROLE_TOOLS)).toHaveLength(4)
 })

@@ -574,6 +574,7 @@ describe('断开', () => {
   beforeEach(() => start())
   test('在等的、同意了没用的都关掉；用掉的不动；重新接上、退回重做都不恢复', async () => {
     const service = createPrincipalService({
+      entryOf: () => [],
       home: t.e.home,
       tokens: t.e.tokens as never,
       ledger: t.e.store,
@@ -612,6 +613,7 @@ describe('断开', () => {
 test('删掉角色也是断开：在等的那件关掉', async () => {
   await start()
   const service = createPrincipalService({
+    entryOf: () => [],
     home: t.e.home,
     tokens: t.e.tokens as never,
     ledger: t.e.store,

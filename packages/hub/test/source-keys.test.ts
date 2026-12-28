@@ -213,7 +213,12 @@ test('外读证据取首次签发，含已撤销记录；没有登记时用最�
   if (!tokens.ok) throw new Error('无法读取临时登记表')
   const t = await tempLedger()
   try {
-    const service = createPrincipalService({ tokens: tokens.data, ledger: t.store, home })
+    const service = createPrincipalService({
+      tokens: tokens.data,
+      ledger: t.store,
+      home,
+      entryOf: () => [],
+    })
     let n = 0
     for (const role of ['bot', 'unlisted', 'firstfalse']) {
       for (const reads_external of [role !== 'firstfalse', role === 'firstfalse']) {

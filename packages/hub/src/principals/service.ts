@@ -60,8 +60,8 @@ export interface PrincipalServiceDeps {
    * 只出现在本人看的 `show` 里；不提供时为空。
    */
   recentWakes?: (id: string) => WakeRecentRecord[]
-  /** 它是哪几个项目的总入口（add-conversation D10）；总入口还没打开时不提供。 */
-  entryOf?: (id: string) => string[]
+  /** 它是哪几个项目的总入口（add-conversation D10）。 */
+  entryOf: (id: string) => string[]
   /** 角色文件经官方入口写成之后（加、改、删）：自动化的定时规则立即重新核对（第 4 节）。 */
   onWritten?: () => void
   /** 角色文件删掉之后：绑到它的专用地址不能再用，没走完的登录一起清掉（add-bot-connect D1）。在写入队列里调用。 */
@@ -315,7 +315,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
         // 叫醒设置与最近记录只在这个本人专用的响应里（D7、D12）。
         wake: read.state === 'ok' ? wakeOf(read.principal.wake) : null,
         recent_wakes: deps.recentWakes?.(id) ?? [],
-        ...(deps.entryOf === undefined ? {} : { entry_of: deps.entryOf(id) }),
+        entry_of: deps.entryOf(id),
       })
     },
 

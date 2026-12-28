@@ -236,6 +236,7 @@ export async function connectRig(roots: string[], cleanups: (() => unknown)[], o
   )
   const ledger = await tempLedger()
   const principals = createPrincipalService({
+    entryOf: () => [],
     home,
     tokens,
     ledger: ledger.store,

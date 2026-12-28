@@ -2,10 +2,10 @@ import {
   CHAT_REPORT_STATUSES,
   canSeeTask,
   chatReportData,
+  deliveryReportData,
   ENDPOINTS,
   fail,
   isTurnId,
-  openDeliveryReportData,
   reportStatusProblem,
   taskNotFound,
 } from '@raindown/core'
@@ -33,8 +33,8 @@ const readBody = (c: Context) =>
 export interface WorkerReportRoutesDeps {
   ledger: Pick<LedgerStore, 'roleTaskLookup'>
   delivery: DeliveryService
-  /** 对话（add-conversation D3）：编号是一轮对话的交给它。没装时当没有这个编号。 */
-  chat?: Pick<ChatService, 'report'>
+  /** 对话（add-conversation D3）：编号是一轮对话的交给它。必须写明：null 是没有对话，当没有这个编号。 */
+  chat: Pick<ChatService, 'report'> | null
 }
 
 /** 上报任务进展（D6）：先认身份、判可见，再读硬上限内的请求体，交给交付服务。 */
@@ -45,7 +45,7 @@ export function createWorkerReportRoutes(deps: WorkerReportRoutesDeps): Hono {
     const id = c.req.param('id')
     const auth = c.get('auth')
     // 轮次编号在查任务之前分走。
-    if (auth?.kind === 'role' && chat !== undefined && isTurnId(id)) {
+    if (auth?.kind === 'role' && chat !== null && isTurnId(id)) {
       const body = await readBody(c)
       if (!body.ok) return respond(c, body, chatReportData)
       const fresh = await currentCaller(c)
@@ -62,27 +62,27 @@ export function createWorkerReportRoutes(deps: WorkerReportRoutesDeps): Hono {
     if (auth?.kind === 'role') {
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
-        return respond(c, taskNotFound(id), openDeliveryReportData)
+        return respond(c, taskNotFound(id), deliveryReportData)
       }
     }
     // 身份先于请求体（D17 第 1 步）：本人、角色可以上报，其他一律 user_only。
     const actor = c.get('actor') ?? 'unknown'
     const early = auth ? callerFrom(auth, actor) : { kind: 'other' as const, actor }
     const who = actorPolicy(early, '为交付任务上报', { role: 'any' })
-    if (!who.ok) return respond(c, who, openDeliveryReportData)
+    if (!who.ok) return respond(c, who, deliveryReportData)
     const body = await readBody(c)
-    if (!body.ok) return respond(c, body, openDeliveryReportData)
+    if (!body.ok) return respond(c, body, deliveryReportData)
     // 读完请求体之后才生成写入用的 Caller（角色重新认证，add-role-claims D5），再由交付服务
     // 按它与最新任务再判一次可见与领取（门口的判定不是写入许可）。
     const fresh = await currentCaller(c)
-    if (!fresh.ok) return respond(c, fresh, openDeliveryReportData)
+    if (!fresh.ok) return respond(c, fresh, deliveryReportData)
     const caller = fresh.data
     // 对话的状态用在了任务上：写明任务能用哪几种（add-conversation D3）。
     const status = (body.data as { status?: unknown } | null)?.status
-    if (chat !== undefined && (CHAT_REPORT_STATUSES as readonly unknown[]).includes(status)) {
+    if ((CHAT_REPORT_STATUSES as readonly unknown[]).includes(status)) {
       const problem = reportStatusProblem(id, status)
       if (problem !== null)
-        return respond(c, fail('usage', 'invalid_arguments', problem), openDeliveryReportData)
+        return respond(c, fail('usage', 'invalid_arguments', problem), deliveryReportData)
     }
     return respond(
       c,
@@ -95,7 +95,7 @@ export function createWorkerReportRoutes(deps: WorkerReportRoutesDeps): Hono {
             }
           : {}),
       }),
-      openDeliveryReportData,
+      deliveryReportData,
     )
   })
   return app

@@ -11,6 +11,7 @@ import {
   BRIEF_NOTES_HOW,
   briefApproval,
   briefNotes,
+  CAPABILITY_TOOLS,
   CHAT_OPEN_BYTES_MAX,
   CHAT_PACK_MAX_BYTES,
   type ChatMaterialLine,
@@ -38,22 +39,25 @@ import {
   ledgerEvent,
   loadWorkspaces,
   mergeMsgs,
-  OPEN_ROLE_TOOLS,
-  openDeliveryReportData,
-  openDeliveryReportRequest,
   raindownReportInput,
+  raindownReportOp,
   reportStatusProblem,
+  roleCallInput,
+  rolePinnedDeliverable,
   roleReportInput,
+  roleToolInput,
   roomLeft,
   routeRejected,
   TASK_EVENT_RULES,
+  taskClaimOp,
+  taskCreateDeliveryOp,
   workspaceEntry,
   workspaceSchema,
 } from '../src/index.ts'
 import { type TaskEventOut, toEventOut } from '../src/ledger/protocol.ts'
 import { PINNED_GENERAL } from './helpers.ts'
 
-/** 对话、总入口、点头和补话的格式（add-conversation 1.1–1.4）。对外的格式还没有接，这里同时核它们没变。 */
+/** 对话、总入口、点头和补话的格式（add-conversation 1.1–1.4）。 */
 
 const hex = '0123456789abcdef'
 const [chat_id, turn_id, claim_id, approval_id, note_id] = ['h', 'q', 'c', 'a', 'n'].map(
@@ -338,7 +342,7 @@ describe('bot 那一头', () => {
 
 describe('任务的上报', () => {
   const open = (body: object) =>
-    openDeliveryReportRequest.safeParse({ claim_id, summary: '好', ...body }).success
+    deliveryReportRequest.safeParse({ claim_id, summary: '好', ...body }).success
 
   test('申请点头：一次一件、写全、带重发号', () => {
     const ask = { status: 'approval', did: [thing], idempotency_key: 'k' }
@@ -357,7 +361,7 @@ describe('任务的上报', () => {
 
   test('动作写错：第一次出错就把六种动作和两种写法列全', () => {
     const did = [{ ...thing, action: 'deploy' }]
-    const r = openDeliveryReportRequest.safeParse({
+    const r = deliveryReportRequest.safeParse({
       claim_id,
       summary: '好',
       status: 'approval',
@@ -394,16 +398,15 @@ describe('回执和任务说明里的两段', () => {
     url: 'http://127.0.0.1:8123/ui/tasks/t_1',
   }
 
-  test('申请点头的回执：编号、此刻的结论、链接；对外的回执还不认它', () => {
+  test('申请点头的回执：编号、此刻的结论、链接', () => {
     const agreed = { ...receipt, duplicate: true, state: 'agreed', note: '发吧' }
     for (const good of [receipt, agreed, { ...receipt, state: 'void', why: 'note' }, { seq: 3 }])
-      expect(openDeliveryReportData.safeParse(good).success).toBe(true)
+      expect(deliveryReportData.safeParse(good).success).toBe(true)
     for (const bad of [
       { ...receipt, state: 'void' },
       { ...receipt, why: 'note' },
     ])
-      expect(openDeliveryReportData.safeParse(bad).success).toBe(false)
-    expect(deliveryReportData.safeParse(receipt).success).toBe(false)
+      expect(deliveryReportData.safeParse(bad).success).toBe(false)
   })
 
   test('还能写多少：字数或字节，只写一种', () => {
@@ -479,8 +482,8 @@ describe('回执和任务说明里的两段', () => {
   })
 })
 
-describe('对外的格式还没有接', () => {
-  test('上报不收新的状态和字段，建任务不收标题，约定文件不收 acts', () => {
+describe('对外的格式', () => {
+  test('角色的上报收新的状态和字段；命令行和别的会话里没有；建任务不收标题；约定文件和角色读到的都收 acts', () => {
     const base = { claim_id, status: 'ready', summary: '好', fields: {} }
     expect(deliveryReportRequest.safeParse(base).success).toBe(true)
     for (const extra of [
@@ -489,16 +492,31 @@ describe('对外的格式还没有接', () => {
       { actions: [] },
       ...['approval', 'reply', 'start', 'route'].map((status) => ({ status })),
     ]) {
-      expect(deliveryReportRequest.safeParse({ ...base, ...extra }).success).toBe(false)
-      expect(raindownReportInput.safeParse({ id: 't_1', ...base, ...extra }).success).toBe(false)
-      expect(roleReportInput.safeParse({ id: 't_1', ...base, ...extra }).success).toBe(false)
+      const body = { id: 't_1', ...base, ...extra }
+      expect([extra, roleReportInput.safeParse(body).success]).toEqual([extra, true])
+      expect([extra, raindownReportInput.safeParse(body).success]).toEqual([extra, false])
     }
+    // 任务的上报不收对话那几种，`actions` 也只给对话。
+    for (const extra of [{ actions: [] }, { status: 'reply' }, { status: 'route' }])
+      expect(deliveryReportRequest.safeParse({ ...base, ...extra }).success).toBe(false)
     const task = { goal: '整理', workspace: 'ws/demo' }
     expect(createDeliveryTaskRequest.safeParse(task).success).toBe(true)
     expect(createDeliveryTaskRequest.safeParse({ ...task, title: '整理' }).success).toBe(false)
     const { spec } = PINNED_GENERAL
-    expect(deliverableSpec.safeParse(spec).success).toBe(true)
-    expect(deliverableSpec.safeParse({ ...spec, acts: ['publish'] }).success).toBe(false)
+    for (const schema of [deliverableSpec, rolePinnedDeliverable.shape.spec]) {
+      expect(schema.safeParse(spec).success).toBe(true)
+      expect(schema.safeParse({ ...spec, acts: ['publish'] }).success).toBe(true)
+      expect(schema.safeParse({ ...spec, acts: ['deploy'] }).success).toBe(false)
+    }
+  })
+
+  test('角色调用时按"通用的加上清单里多出来的"核；命令行仍是通用的那份', () => {
+    const call = roleCallInput(raindownReportOp)
+    const talk = { id: turn_id, claim_id, status: 'reply', summary: '好', idempotency_key: 'k' }
+    expect(call.safeParse(talk).success).toBe(true)
+    expect(raindownReportOp.input.safeParse(talk).success).toBe(false)
+    expect(roleCallInput(taskClaimOp).safeParse({ seen: `${chat_id}:1` }).success).toBe(true)
+    expect(taskClaimOp.input.safeParse({ seen: `${chat_id}:1` }).success).toBe(false)
   })
 
   test('约定写了 acts 才换版本，没写的和原来一样', () => {
@@ -508,8 +526,8 @@ describe('对外的格式还没有接', () => {
     expect(with_(['publish'])).not.toBe(deliverableVersion(spec))
   })
 
-  test('打开之后的工具：总入口必须写指给谁和重发号，不能选约定', () => {
-    const { input } = OPEN_ROLE_TOOLS.task_create
+  test('建任务的工具：总入口必须写指给谁和重发号，不能选约定', () => {
+    const input = roleToolInput(taskCreateDeliveryOp)
     const good = { goal: '整理', workspace: 'ws/demo', assignee: 'aa', idempotency_key: 'k' }
     expect(input.safeParse(good).success).toBe(true)
     for (const bad of [
@@ -522,7 +540,7 @@ describe('对外的格式还没有接', () => {
       expect([bad, input.safeParse({ ...good, ...bad }).success]).toEqual([bad, false])
     // 六种写法都在说明里，每一种都照说明写得出来。
     for (const { value } of entryActions.element.options.map((o) => o.shape.op))
-      expect(OPEN_ROLE_TOOLS.task_create.description).toContain(`op:"${value}"`)
+      expect(CAPABILITY_TOOLS.task_create.description).toContain(`op:"${value}"`)
   })
 })
 

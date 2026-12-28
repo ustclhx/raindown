@@ -710,20 +710,21 @@
           "description": "最近的叫醒记录（最多 20 条，按时间先后；只在内存里，中枢重启后清空）。只给本人看"
         },
         "entry_of": {
-          "description": "设成了哪几个项目的总入口；总入口还没打开时没有这一项",
           "type": "array",
           "items": {
             "type": "string",
             "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
             "description": "workspace 标识，形如 ws/<id>"
-          }
+          },
+          "description": "设成了哪几个项目的总入口"
         }
       },
       "required": [
         "role",
         "credentials",
         "wake",
-        "recent_wakes"
+        "recent_wakes",
+        "entry_of"
       ],
       "additionalProperties": false,
       "title": "GET /v1/roles/:id"

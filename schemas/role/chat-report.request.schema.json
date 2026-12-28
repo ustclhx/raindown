@@ -1,0 +1,332 @@
+{
+  "$id": "https://raindown.local/schemas/role/chat-report.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "const": "reply"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "claim_id",
+        "status",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "const": "failed"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "claim_id",
+        "status",
+        "summary",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "const": "start"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分",
+          "maxLength": 30
+        }
+      },
+      "required": [
+        "claim_id",
+        "status",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "const": "route"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actions": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "reply"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "ask"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "dispatch"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                    "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分",
+                    "maxLength": 30
+                  },
+                  "readonly": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "sign_off": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs",
+                  "to",
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "attach"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  },
+                  "task": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                    "description": "任务 id，由中枢在创建时分配"
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs",
+                  "task"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "stop"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  },
+                  "task": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                    "description": "任务 id，由中枢在创建时分配"
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs",
+                  "task"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "ignore"
+                  },
+                  "msgs": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "话在这个对话里的编号，从 1 递增"
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "msgs"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "claim_id",
+        "status",
+        "summary",
+        "actions"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

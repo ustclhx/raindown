@@ -16,6 +16,7 @@ import { actOnInbox } from '../src/inbox/actions.ts'
 import type { AppendOptions, EventInput } from '../src/ledger/store.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
+import { testApprovalUrl } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -818,6 +819,8 @@ describe('建议转成任务不丢"要不要亲自看"（add-auto-accept D3）',
       },
     })
     const delivery = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger,
       home: e.home,
       workspaceExists: () => true,

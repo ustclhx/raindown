@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { roleReportInput } from '../chat/schema.ts'
 import {
   DOC_FIELD_MAX_BYTES,
   PINNED_FIELD_TYPES,
@@ -6,7 +7,7 @@ import {
 } from '../deliverables/schema.ts'
 import { claimId, submissionId } from '../ledger/delivery.ts'
 import { roleClaimData, showTaskQuery } from '../ledger/protocol.ts'
-import { deliveryReportRequest, roleReportInput } from '../ledger/worker-report.ts'
+import { deliveryReportRequest } from '../ledger/worker-report.ts'
 import {
   briefDeliverable,
   briefField,

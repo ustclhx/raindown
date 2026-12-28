@@ -168,6 +168,7 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
           broken !== '改发时原来那轮没结束' || e.type !== 'chat.ended' || e.payload.how !== 'moved',
       )
   const chat: ChatService = createChatService({
+    refuse: null,
     ledger: store,
     home: rig.home,
     credentials: {

@@ -29,8 +29,8 @@ import { browserForms, type FillOptions, type FormFields } from './browser-form.
 import { CHAT_FAKE, createChatFake, saveEntry } from './chat-fake.ts'
 
 /**
- * 对话几页的测试环境（add-conversation 第 6 块）：页面是真的，服务是 `createChatFake()`。还没接进网页应用，
- * 所以在这里自己装一个：导航里有“对话”，另带这些任务的任务页和这些项目的项目页。页面测试和走查共用。
+ * 对话几页的测试环境（add-conversation 第 6 块）：页面是真的，服务是 `createChatFake()`，
+ * 每种状态都摆得出来；真的服务另在 `ui-pages.ts` 里走。这里自己装一个网页应用，另带这些任务的任务页和这些项目的项目页。页面测试和走查共用。
  */
 
 const PORT = 47_322
@@ -171,7 +171,6 @@ export async function chatWorld(o: { port?: number } = {}) {
         withShell(node, {
           waiting: 3,
           projects: projects.refs.map((ref) => ({ ref, label: projects.of(ref) })),
-          withChats: true,
         }),
       ),
       status as ContentfulStatusCode,
@@ -221,7 +220,7 @@ export async function chatWorld(o: { port?: number } = {}) {
           ref,
           name: projects.of(ref),
           entry: await mounted.entryModel(ref),
-          tasks: { waiting: [], doing: [] },
+          tasks: { chats: [], waiting: [], doing: [] },
           flows: null,
           sources: [],
           broken: [],

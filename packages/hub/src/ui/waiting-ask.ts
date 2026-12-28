@@ -50,5 +50,8 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
   }
 }
 
+/** 对话里说的话 15 分钟没人来取（add-conversation D14）。 */
+export const CHAT_ASK: WaitingAsk = { reason: '没人来取', go: '去看' }
+
 /** 待批的建议。 */
 export const SUGGESTION_ASK: WaitingAsk = { reason: '等你批准', go: '去看' }

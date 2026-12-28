@@ -25,7 +25,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
-import { KB_PATROL, REASON_LABEL, Time } from './page.tsx'
+import { chatHref, KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 
 /**
@@ -52,6 +52,8 @@ export interface UiItem {
     role_exists: boolean
     role_name: string
   }
+  /** 对话来的：是哪个对话；对话已经删掉的没有。 */
+  chat_id?: string
 }
 
 export interface BoardModel {
@@ -161,12 +163,14 @@ function linkInBody(item: InboxItemView, body: string): { body: string; go: Go }
 }
 
 /** 要到别的页面处理或看后续的。 */
-function goOf({ item, external, pick }: UiItem): Go | null {
+function goOf({ item, external, pick, chat_id }: UiItem): Go | null {
   if (item.source === 'suggestion' && item.source_ref)
     return {
       href: `/ui/suggestions/${encodeURIComponent(item.source_ref)}`,
       label: '去查看并决定',
     }
+  if (chat_id)
+    return { href: chatHref(chat_id), label: '去对话里处理', mark: { 'data-chat-link': true } }
   if (pick)
     return {
       href: taskHref(pick.task_id),

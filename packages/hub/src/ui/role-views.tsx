@@ -905,7 +905,7 @@ export interface RoleDetailModel {
   /** 地址里带了 `step`：只出向导的那一步；没带是整张角色页。 */
   step: WizardStep | null
   last_used_at: string | null
-  /** 是哪几个项目的总入口、开没开建任务；总入口还没打开时为 null。 */
+  /** 是哪几个项目的总入口、开没开建任务；角色文件读不出来时为 null。 */
   entryOf: { projects: string[]; can: boolean } | null
   /** 手里没结束的任务，按状态排好。 */
   held: HeldTask[]
