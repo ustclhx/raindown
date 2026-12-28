@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import type { FlowDecision, FlowDefinition } from '@raindown/core'
-import { readPrincipal } from '@raindown/core'
+import type { FlowDecision, FlowDefinition, FlowWorkStep } from '@raindown/core'
+import { flowTemplates, readPrincipal, stepDeliverable } from '@raindown/core'
 import { createSourceService } from '../src/data/sources.ts'
 import type { RunView } from '../src/flows/types.ts'
 import { DO, readFlowForm } from '../src/ui/flow-form.ts'
@@ -78,6 +78,10 @@ const PEOPLE = {
   'differ.place.writer': 'yes',
   'differ.step.review': 'yes',
 }
+const templateStep = (id: string) =>
+  flowTemplates()
+    .find((t) => t.id === 'three-drafts')
+    ?.definition.steps.find((s) => s.id === id) as FlowWorkStep
 const ASK = '给首页写三种改版的思路，各说清楚代价。'
 
 test('从空项目开始：选模板、选人、写一段话开跑，全程不用脚本', async () => {
@@ -234,7 +238,10 @@ test('加一步复核、加一步“我来看”：先出来再选人，复核�
   })
   expect(r.status).toBe(303)
   const got = await service.get(FLOW_FAKE.workspace, 'one-draft')
-  expect(got.ok && got.data.definition?.steps.map((s) => s.id)).toEqual(['draft', 'review', 'read'])
+  const steps = (got.ok && got.data.definition?.steps) || []
+  expect(steps.map((s) => s.id)).toEqual(['draft', 'review', 'read'])
+  // 加的这一步和模板里的复核写得一样。
+  expect(steps[1]).toMatchObject({ goal: templateStep('review').goal })
 })
 
 test('去掉几份以后，最少要到几份跟着降，不会存不了', () => {
@@ -274,6 +281,26 @@ test.each(DECISIONS)('运行页上能点：%s', async (op, id, at, fields) => {
   const r = await u.post(decide(id, op, at), fields as Record<string, string>)
   expect([r.status, r.location]).toEqual([303, `/ui/runs/${id}`])
   expect(run(id).seq).toBeGreaterThan(seq)
+})
+
+test('就用这一版：复核选的照旧写，旁边注明是他决定的；再退回就没有这句', async () => {
+  const { u, run } = await setup()
+  const id = RUNS.back_exhausted
+  const review = (html: string) => {
+    const at = html.indexOf('data-step="review"')
+    return visibleText(html.slice(at, html.indexOf('data-step="read"', at)))
+  }
+  const said = '你决定就用这一版'
+  expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)
+  await u.post(decide(id, 'use_as_is', { step: 'review' }), {})
+  const { html } = await u.get(`/ui/runs/${id}`)
+  expect(review(html)).toContain(said)
+  expect(review(html)).toContain('要改')
+  // 只写在复核那一格；合稿那格上次的意见不沾。
+  expect(html.split(said)).toHaveLength(2)
+  await u.post(decide(id, 'rework', { step: 'merge', seat: 1 }), { _note: '还是改一下' })
+  expect(run(id).status).toBe('running')
+  expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)
 })
 
 test('旧页面上点：被拒，出最新的样子，写的字还在，什么都没变', async () => {
@@ -378,6 +405,50 @@ test('看板和任务页都能到那次运行，写明是哪个工作流的哪�
     expect(visibleText(html)).toContain('多方独立出方案')
     expect(visibleText(html)).toContain('独立写一份方案')
   }
+})
+
+test('怎么选只写给 bot：领到的说明里有，任务页上没有，字段和结论写成中文', async () => {
+  const { u } = await setup()
+  const step = templateStep('review')
+  const id = flowTask(u.store, 't-flow-1', {
+    workspace: WS,
+    deliverable: stepDeliverable('three-drafts', step),
+    role: 'bot2',
+    goal: step.goal,
+    basis: { run_id: RUNS.running, step: 'review' },
+  })
+  const claimed = await u.roleCall(3, 'POST', `/v1/tasks/${id}/claim`, {})
+  const { brief, claim } = claimed.body.data
+  expect(brief.deliverable).toMatchObject({
+    fields_reduced: false,
+    fields: [
+      {
+        name: 'verdict',
+        options: ['ok', 'fix'],
+        help: '选 fix 会退回上一步重做，没有必须改的选 ok',
+      },
+      { name: 'must', help: '一行一条' },
+    ],
+  })
+  const page = async () => {
+    const text = visibleText((await u.get(`/ui/tasks/${id}`)).html)
+    expect(text).toContain(step.goal)
+    expect(text).toContain('结论（必填）')
+    for (const word of ['会退回上一步重做', '一行一条', 'verdict', 'must', 'fix'])
+      expect([word, text.includes(word)]).toEqual([word, false])
+    return text
+  }
+  await page()
+  const sent = await u.roleCall(3, 'POST', `/v1/tasks/${id}/report`, {
+    claim_id: claim.claim_id,
+    idempotency_key: 'k-1',
+    status: 'ready',
+    summary: '有一处要改',
+    fields: { verdict: 'fix', must: '补上费用' },
+  })
+  expect(sent.body.ok).toBe(true)
+  const text = await page()
+  for (const word of ['要改', '必须改的', '补上费用']) expect(text).toContain(word)
 })
 
 test('没接上工作流的中枢：地址不存在，看板、项目页、任务页、角色页没有任何入口', async () => {
