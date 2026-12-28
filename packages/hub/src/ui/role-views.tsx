@@ -894,6 +894,13 @@ export interface LoginRow {
   trial: 'passed' | 'not_passed' | 'running' | null
 }
 
+export interface HeaderTrial {
+  credential_id: string
+  state: 'none' | 'running' | 'not_passed'
+  /** 给这一份补开、重跑的表单随机值；角色页的"试一试"一节就是给它开的时为 null。 */
+  once: string | null
+}
+
 export interface RoleDetailModel {
   id: string
   name: string | null
@@ -922,6 +929,8 @@ export interface RoleDetailModel {
   once: string
   /** 试单表单的一次性随机值。 */
   trialOnce: string
+  /** 填请求头接入、还没做通试一试的凭据，各看各的结果。 */
+  headerTrials: HeaderTrial[]
   /** 签发失败后回填的备注。 */
   issueNote: string
   revokeRetry: RevokeRetry | null
@@ -1025,6 +1034,31 @@ const manualCredentials = (model: RoleDetailModel): RoleCredentialView[] => {
   return model.credentials.filter((c) => !logins.has(c.id))
 }
 
+const HEADER_TRIAL_TEXT = {
+  none: '还没有试一试，不知道接好了没有。',
+  running: '试一试还没做完，做通之前它领不到真正的任务。',
+  not_passed: '试一试没有做通，做通之前它领不到真正的任务。',
+} as const
+
+const HeaderTrialRow: FC<{ model: RoleDetailModel; trial: HeaderTrial | undefined }> = ({
+  model,
+  trial,
+}) =>
+  trial ? (
+    <div className="flex flex-col items-start gap-2" data-header-trial={trial.state}>
+      <p className={note}>{HEADER_TRIAL_TEXT[trial.state]}</p>
+      {trial.once === null || model.problems.length > 0 ? null : (
+        <TrialStart
+          role={model.id}
+          once={trial.once}
+          step={model.step}
+          again={trial.state !== 'none'}
+          open={openTrial(model)}
+        />
+      )}
+    </div>
+  ) : null
+
 const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
   <ItemRows>
     {manualCredentials(model).map((c) => (
@@ -1047,6 +1081,10 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
           {c.last_used_at ? <Time iso={c.last_used_at} now={model.now} /> : '还没用过'} · 签发于{' '}
           <Time iso={c.issued_at} now={model.now} />
         </p>
+        <HeaderTrialRow
+          model={model}
+          trial={model.headerTrials.find((t) => t.credential_id === c.id)}
+        />
         <Disclosure summary="详情">
           <KeyValue
             items={[
@@ -2428,33 +2466,51 @@ const NeedCredential: FC<{ id: string }> = ({ id }) => (
   </div>
 )
 
-/** 开一轮试单。上一轮还没做完时先确认：重跑会马上结束它。 */
-const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
-  if (model.problems.length > 0 || !hasCredential(model)) return null
-  const { latest, unreadable } = model.trial
-  const action = actionHref(model.id, '/trials', model.step)
-  const variant = model.step === null ? 'outline' : 'primary'
-  if (unreadable || (latest && !trialEnded(latest))) {
+/** 开一轮试单的按钮。给哪一份凭据开记在 `once` 里。`open`：上一轮还没做完，重跑会马上结束它，先确认。 */
+export const TrialStart: FC<{
+  role: string
+  once: string
+  step: WizardStep | null
+  variant?: 'primary' | 'outline'
+  again?: boolean
+  open?: 'running' | 'unreadable' | null
+}> = ({ role, once, step, variant = 'outline', again = false, open = null }) => {
+  const action = actionHref(role, '/trials', step)
+  if (open !== null)
     return (
       <div data-form="trial">
         <AlertDialog
           trigger="重跑一次"
           title="重跑一次？"
-          description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
+          description={`${open === 'unreadable' ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '最近一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
           action={action}
-          fields={{ _once: model.trialOnce }}
+          fields={{ _once: once }}
           confirm="结束这一轮，重新跑"
         />
       </div>
     )
-  }
   return (
     <form method="post" action={action} encType="multipart/form-data" data-form="trial">
-      <input type="hidden" name="_once" value={model.trialOnce} />
-      <Button variant={variant}>{latest ? '重跑一次' : '试一试'}</Button>
+      <input type="hidden" name="_once" value={once} />
+      <Button variant={variant}>{again ? '重跑一次' : '试一试'}</Button>
     </form>
   )
 }
+
+const openTrial = ({ trial }: RoleDetailModel) =>
+  trial.unreadable ? 'unreadable' : trial.latest && !trialEnded(trial.latest) ? 'running' : null
+
+const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) =>
+  model.problems.length > 0 || !hasCredential(model) ? null : (
+    <TrialStart
+      role={model.id}
+      once={model.trialOnce}
+      step={model.step}
+      variant={model.step === null ? 'outline' : 'primary'}
+      again={model.trial.latest !== null}
+      open={openTrial(model)}
+    />
+  )
 
 /** 接不下去的原因，或发给工具的那段话。角色页和试单页共用。 */
 const TrialGuide: FC<{ prompt: string | null; stopped: string | null }> = ({ prompt, stopped }) => (

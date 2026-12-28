@@ -11,6 +11,8 @@ export const CODE_HREF = '/ui/connect/code'
 export const MANUAL_HREF = '/ui/roles/new/start'
 /** 不能登录、只能填请求头的走这里；给了 `role` 就接到它上面。 */
 export const HEADER_HREF = '/ui/connect/header'
+/** 填请求头接入签的凭据都写这个备注：试一试没开成时，角色页靠它认出要给哪一份补开。 */
+export const HEADER_NOTE = '填请求头接入'
 export const headerHref = (role: string | null) =>
   role === null ? HEADER_HREF : `${HEADER_HREF}?role=${encodeURIComponent(role)}`
 export const connectHref = (code: string) => `/ui/connect/${encodeURIComponent(code)}`

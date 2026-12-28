@@ -43,7 +43,11 @@ export async function hubWeb(h: EntryHub) {
   const post = async (
     path: string,
     fields: FormFields = {},
-    o: FillOptions & { origin?: string | null; cookie?: string | null } = {},
+    o: FillOptions & {
+      origin?: string | null
+      cookie?: string | null
+      headers?: Record<string, string>
+    } = {},
   ) => {
     const form = await forms.fill(path, fields, o)
     const origin = o.origin === undefined ? h.hub.url : o.origin
@@ -59,6 +63,7 @@ export async function hubWeb(h: EntryHub) {
             ...form.headers,
             ...(origin === null ? {} : { Origin: origin }),
             ...(cookie === null ? {} : { Cookie: cookie }),
+            ...o.headers,
           },
         }),
       ),

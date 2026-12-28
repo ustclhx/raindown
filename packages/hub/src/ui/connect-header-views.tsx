@@ -4,7 +4,7 @@ import { BotFields, type BotValues, GeneralProblem } from './bot-fields.tsx'
 import { HEADER_HREF, headerHref } from './connect-parts.tsx'
 import { connectCrumbs } from './connect-views.tsx'
 import type { ProjectNames } from './project-names.ts'
-import { type FieldProblems, roleHref, trialHref } from './role-views.tsx'
+import { type FieldProblems, roleHref, TrialStart, trialHref } from './role-views.tsx'
 import { SitePage } from './shell.tsx'
 import { ErrorBanner, type PageError } from './task-shared.tsx'
 
@@ -16,8 +16,8 @@ import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 export interface HeaderModel {
   once: string
-  /** 接到已有的角色：只确认。`others`：它还有别的能用的连接。 */
-  existing: { id: string; name: string; others: boolean } | null
+  /** 接到已有的角色：只确认。`others`：它还有别的能用的连接；`practicing`：有一轮试一试没做完。 */
+  existing: { id: string; name: string; others: boolean; practicing: boolean } | null
   values: BotValues
   projects: ProjectNames
   problems: FieldProblems
@@ -60,7 +60,10 @@ export const HeaderPage: FC<{ model: HeaderModel }> = ({ model }) => {
                 {existing.others
                   ? `“${existing.name}”会多一个连接，原来的照常能用。`
                   : `“${existing.name}”现在没有连上，把生成的内容填进它的设置就能重新接上。`}
-                它能做的事和手里的任务都不变。
+                它能做的事和真正的任务都不变。
+                {existing.practicing
+                  ? '它有一轮“试一试”还没做完，点下面的按钮会让那一轮作废。'
+                  : null}
               </p>
             </>
           ) : (
@@ -80,8 +83,8 @@ export const HeaderValuesPage: FC<{
   role: BotName
   url: string
   secret: string
-  /** 试一试没开成时为 null。 */
-  trial: { run: string; prompt: string } | null
+  /** 没开成时是补开用的表单随机值：只给这份钥匙开。 */
+  trial: { run: string; prompt: string } | { once: string }
 }> = ({ role, url, secret, trial }) => (
   <SitePage current="roles" title="要填的内容" crumbs={connectCrumbs}>
     <PageBody width="form">
@@ -107,7 +110,7 @@ export const HeaderValuesPage: FC<{
         <CopyBlock title="请求头的值" copy="复制值" data-header-value="">
           {`Bearer ${secret}`}
         </CopyBlock>
-        {trial ? (
+        {'run' in trial ? (
           <>
             <CopyBlock
               title="填好以后重开它的会话，再把这句话发给它："
@@ -127,11 +130,9 @@ export const HeaderValuesPage: FC<{
         ) : (
           <div className="flex flex-col items-start gap-4" data-trial-missing="">
             <Alert variant="danger" title="上面三样都能用，只是“试一试”没有准备好。">
-              先把它们填进 bot 的设置，再到“{role.name}”的页面点“试一试”，确认接好了。
+              先把它们填进 bot 的设置，再点“试一试”，确认接好了。
             </Alert>
-            <ButtonLink variant="primary" href={roleHref(role.id)}>
-              打开“{role.name}”
-            </ButtonLink>
+            <TrialStart role={role.id} once={trial.once} step={null} variant="primary" />
           </div>
         )}
       </div>
@@ -140,7 +141,10 @@ export const HeaderValuesPage: FC<{
 )
 
 /** 同一张表单又交了一次（刷新、后退重发、连点两下）：没有多建、多签，也不再显示钥匙。 */
-export const HeaderRepeatedPage: FC<{ role: BotName; run: string | null }> = ({ role, run }) => (
+export const HeaderRepeatedPage: FC<{
+  role: BotName
+  trial: { run: string } | { once: string }
+}> = ({ role, trial }) => (
   <SitePage current="roles" title="已经生成过了" crumbs={connectCrumbs}>
     <PageBody width="form">
       <div className="flex flex-col items-start gap-4" data-header-repeated={role.id}>
@@ -148,16 +152,18 @@ export const HeaderRepeatedPage: FC<{ role: BotName; run: string | null }> = ({ 
           title="已经生成过了，钥匙不再显示"
           meta={
             <p className="text-body text-muted-foreground">
-              刚才那份仍然有效，这次没有多生成。已经填进设置的，去看试一试的结果就行。
+              这次没有再生成。已经填进 bot 设置的，
+              {'run' in trial ? '去看试一试的结果就行。' : '点“试一试”，确认接好了。'}
             </p>
           }
         />
-        <ButtonLink
-          variant="primary"
-          href={run === null ? roleHref(role.id) : trialHref(role.id, run, null)}
-        >
-          {run === null ? `打开“${role.name}”` : '看试一试的结果'}
-        </ButtonLink>
+        {'run' in trial ? (
+          <ButtonLink variant="primary" href={trialHref(role.id, trial.run, null)}>
+            看试一试的结果
+          </ButtonLink>
+        ) : (
+          <TrialStart role={role.id} once={trial.once} step={null} variant="primary" />
+        )}
         <p className="text-body">
           没来得及填：
           <TextLink href={headerHref(role.id)}>重新生成一份</TextLink>
@@ -184,7 +190,7 @@ export const HeaderFailedPage: FC<{ role: BotName; created: boolean; error: Page
           meta={
             <p className="text-body text-muted-foreground">
               {created ? '它已经建好，名字和项目都存下了' : '它的设置和任务都没有变'}
-              ，只是要填的内容没有生成出来。不用重填，点下面继续就行。
+              ，只是没能给出要填的内容。不用重填，点下面继续就行。
             </p>
           }
         />

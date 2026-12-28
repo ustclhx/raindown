@@ -258,6 +258,36 @@ export const CONNECT_DONE_PAGES: Row[] = [
       }
     },
   ],
+  // 试一试没开成：三样照给，这一页就能补开。
+  [
+    'connect-header-no-trial',
+    'POST /ui/connect/header',
+    async (w) => {
+      const { trials } = w.u
+      if (!trials) throw new Error('演示环境没有试单服务')
+      const { start } = trials
+      trials.start = async () => fail('failure', 'internal_error', '没开成')
+      try {
+        await w.u.get(HEADER)
+        return await post(HEADER, { name: '小助手四号', workspaces: WS })(w)
+      } finally {
+        trials.start = start
+      }
+    },
+  ],
+  // 两份填请求头接入的钥匙都没做通：各自写明，各自重跑。
+  [
+    'connect-header-role',
+    'GET /ui/roles/:id',
+    async (w) => {
+      const at = `${HEADER}?role=${LEAVING}`
+      for (let i = 0; i < 2; i++) {
+        await w.u.get(at)
+        await w.u.post(HEADER, { role: LEAVING })
+      }
+      return get(`/ui/roles/${LEAVING}?step=3`)(w)
+    },
+  ],
   [
     'connect-approved',
     'POST /ui/connect/requests/:id/approve',

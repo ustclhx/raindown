@@ -814,6 +814,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           path: '/',
           app: createUiApp({
             sessions: uiSessions,
+            logger,
             inbox: inboxDeps,
             port: () => uiPort,
             settle: async () => {

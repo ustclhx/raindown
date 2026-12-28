@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import {
   DEFAULT_AGENT_SERVICE,
+  fail,
   hideSecrets,
   NETWORK_ENTRY_PATH,
+  ok,
   type RegisteredSecrets,
   type Result,
   type StartRoleTrialData,
@@ -16,8 +18,10 @@ import {
   isConnectProblem,
 } from '../connect/types.ts'
 import { statusOf } from '../ledger/routes.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialService } from '../principals/trial.ts'
+import type { HubLogger } from '../server/maintenance.ts'
 import { BOT_PARTS_MAX, type BotValues, botProblems, emptyBot, readBot } from './bot-fields.tsx'
 import {
   HeaderFailedPage,
@@ -25,7 +29,13 @@ import {
   HeaderRepeatedPage,
   HeaderValuesPage,
 } from './connect-header-views.tsx'
-import { clientName, connectHref, pendingItems, requestHref } from './connect-parts.tsx'
+import {
+  clientName,
+  connectHref,
+  HEADER_NOTE,
+  pendingItems,
+  requestHref,
+} from './connect-parts.tsx'
 import {
   AddressPage,
   type AddressStage,
@@ -69,6 +79,7 @@ export interface ConnectPagesDeps {
   connect: ConnectService
   principals: Pick<PrincipalService, 'list' | 'show' | 'freshId' | 'add' | 'issueCredential'>
   trials: Pick<TrialService, 'show' | 'continuation' | 'start'>
+  ledger: Pick<LedgerStore, 'roleLatestTrialRun' | 'credentialLatestTrialRun'>
   /** 重跑试一试的表单随机值：提交到角色页的试单入口，两处共用一份。 */
   trialOnce: (role: string, credential: string) => string
   home: string
@@ -77,6 +88,7 @@ export interface ConnectPagesDeps {
   /** 中枢实际监听的端口：要填的地址按它给出。 */
   port: () => number | undefined
   settle?: () => Promise<void>
+  logger?: Pick<HubLogger, 'warn'> | undefined
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -249,14 +261,38 @@ export function mountConnectPages(
   type HeaderDone =
     /** 角色没建成，什么都没留下：改好还能用同一张表单再交。 */
     | { kind: 'rejected'; error: Failure }
-    /** 角色在，钥匙没拿到。 */
-    | { kind: 'no_key'; role: string; error: Failure }
-    | { kind: 'ready'; role: string; trial: StartRoleTrialData | null }
+    /** 出错时说不准角色建了没有：不能再交，请人去看。 */
+    | { kind: 'unsure' }
+    /** 角色在，钥匙没拿到。`unsure`：说不准登记了没有。 */
+    | { kind: 'no_key'; role: string; error: Failure; unsure: boolean }
+    | { kind: 'ready'; role: string; credential: string; trial: StartRoleTrialData | null }
   /** 一次性随机值：同一张表单不管交几次，只建一个角色、只签一份，后来的等第一次的结果。 */
   const headerOnces = new Map<
     string,
     { role: string | null; started: Promise<HeaderDone> | null }
   >()
+
+  /** 它有一轮试一试还没做完（读不出来的也算）：再接一个会结束它。 */
+  const practicing = async (role: string) => {
+    const run = deps.ledger.roleLatestTrialRun(role)
+    if (run === null) return false
+    const shown = await deps.trials.show(role, run)
+    return !shown.ok || !trialEnded(shown.data)
+  }
+
+  /** 存储层抛出来的异常：记下原因，换成失败结果，不让它留在一次性记录里。 */
+  const caught = async <T,>(
+    what: string,
+    role: string | null,
+    run: () => Promise<Result<T>>,
+  ): Promise<{ result: Result<T>; threw: boolean }> => {
+    try {
+      return { result: await run(), threw: false }
+    } catch (e) {
+      deps.logger?.warn(`填请求头接入：${what}时出错`, { role, reason: hide(String(e)) })
+      return { result: fail('failure', 'internal_error', `${what}时出错`), threw: true }
+    }
+  }
 
   const missingRole = (c: Context) =>
     messagePage(c, 404, '找不到这个 bot', {
@@ -291,6 +327,7 @@ export function mountConnectPages(
                   id: role,
                   name: hide(shown.data.role.role?.name ?? role),
                   others: otherLive(role, shown.data.credentials, null),
+                  practicing: await practicing(role),
                 },
           values: o.values ?? emptyBot(projects),
           projects,
@@ -302,7 +339,10 @@ export function mountConnectPages(
     )
   }
 
-  /** 建角色（已有的不建）、签一份凭据、开一轮试一试。明文只交给 `reveal`。 */
+  /**
+   * 建角色（已有的不建）、签一份凭据、开一轮只归这份凭据的试一试（D17）。明文只交给 `reveal`。
+   * 从不抛异常：签发之后不管哪一步出错，都算签好了，明文照样能给人看一次。
+   */
   const connectByHeader = async (
     existing: string | null,
     bot: BotValues,
@@ -310,26 +350,46 @@ export function mountConnectPages(
   ): Promise<HeaderDone> => {
     let role = existing
     if (role === null) {
+      const fresh = await caught('起标识', null, async () => ok(await deps.principals.freshId()))
+      if (!fresh.result.ok) return { kind: 'rejected', error: fresh.result.error }
+      const id = fresh.result.data
       const { principal_kind, ...rest } = bot
-      const made = await deps.principals.add({
-        ...rest,
-        id: await deps.principals.freshId(),
-        kind: principal_kind,
-      })
-      if (!made.ok) return { kind: 'rejected', error: made.error }
-      role = made.data.role.id
+      const made = await caught('建角色', id, () =>
+        deps.principals.add({ ...rest, id, kind: principal_kind }),
+      )
+      if (!made.result.ok) {
+        const { error } = made.result
+        if (!made.threw) return { kind: 'rejected', error }
+        // 出错之前可能已经写下了：看一眼，确实没有才能让人原样再交。
+        const now = await caught('核对角色', id, () => deps.principals.show(id))
+        if (now.result.ok) {
+          return {
+            kind: 'no_key',
+            role: id,
+            error: {
+              kind: 'failure',
+              code: 'credential_not_issued',
+              message: '角色已经建好，凭据还没签发',
+            },
+            unsure: false,
+          }
+        }
+        return now.result.error.code === 'role_not_found'
+          ? { kind: 'rejected', error }
+          : { kind: 'unsure' }
+      }
+      role = id
     }
-    const before = await deps.principals.show(role)
-    const others = before.ok && otherLive(role, before.data.credentials, null)
-    const issued = await deps.principals.issueCredential(role, { note: '填请求头接入' })
-    if (!issued.ok) return { kind: 'no_key', role, error: issued.error }
+    const at = role
+    const { result: issued, threw } = await caught('签发凭据', at, () =>
+      deps.principals.issueCredential(at, { note: HEADER_NOTE }),
+    )
+    if (!issued.ok) return { kind: 'no_key', role, error: issued.error, unsure: threw }
     reveal(issued.data.secret)
-    // 它还有别的连接时，这一轮只给新的这份做：不然旧的先做完了，页面会说接好了，其实新的还没连上。
-    const trial = others
-      ? await deps.trials.start(role, issued.data.credential.id)
-      : await deps.trials.start(role)
-    await deps.settle?.()
-    return { kind: 'ready', role, trial: trial.ok ? trial.data : null }
+    const credential = issued.data.credential.id
+    const { result: trial } = await caught('开试一试', at, () => deps.trials.start(at, credential))
+    await caught('等提醒处理完', at, async () => ok(await deps.settle?.()))
+    return { kind: 'ready', role, credential, trial: trial.ok ? trial.data : null }
   }
 
   open('/connect/header', (c) => headerPage(c, c.req.query('role') || null))
@@ -387,9 +447,22 @@ export function mountConnectPages(
           problems: botProblems(done.error, hide),
         })
       }
-      const shown = await deps.principals.show(done.role)
-      if (!shown.ok) return missingRole(c)
-      const bot = { id: done.role, name: hide(shown.data.role.role?.name ?? done.role) }
+      if (done.kind === 'unsure')
+        return messagePage(c, 500, '不确定有没有建好', {
+          code: 'internal_error',
+          message:
+            '保存的时候出错了。请到“bot 和角色”看看它在不在：在就打开它，点“填请求头接入”接着做；不在再重新来一次。',
+          problems: [],
+        })
+      const { result: shown } = await caught('读角色', done.role, () =>
+        deps.principals.show(done.role),
+      )
+      // 钥匙只有这一次能给人看：角色读不出来也照样给。
+      if (!shown.ok && secret === null) return missingRole(c)
+      const bot = {
+        id: done.role,
+        name: hide((shown.ok ? shown.data.role.role?.name : values.name) || done.role),
+      }
       if (done.kind === 'no_key') {
         const left = (done.error.details as { files_not_removed?: unknown } | undefined)
           ?.files_not_removed
@@ -401,9 +474,13 @@ export function mountConnectPages(
             error={{
               ...pageError(done.error),
               // 通用的说法让人去点角色页上的按钮；这一页有自己的。
-              ...(done.error.code === 'credential_not_issued'
-                ? { message: '钥匙没有生成，也没有留下记录。' }
-                : {}),
+              ...(done.unsure
+                ? {
+                    message: `出错了，不确定钥匙有没有生成。请打开“${bot.name}”看凭据列表，多出来没用上的就撤销。`,
+                  }
+                : done.error.code === 'credential_not_issued'
+                  ? { message: '钥匙没有生成，也没有留下记录。' }
+                  : {}),
               problems: Array.isArray(left)
                 ? left.map((f) => `这个文件没能删掉，请手动删除：${hide(String(f))}`)
                 : [],
@@ -412,8 +489,17 @@ export function mountConnectPages(
           statusOf(done.error.code, done.error.kind),
         )
       }
-      const run = done.trial?.run_id ?? null
-      if (secret === null) return gate.page(c, <HeaderRepeatedPage role={bot} run={run} />)
+      if (secret === null) {
+        // 第一次没开成的，后来可能已经补开了：看这份凭据现在有没有。
+        const run = deps.ledger.credentialLatestTrialRun(done.credential)
+        return gate.page(
+          c,
+          <HeaderRepeatedPage
+            role={bot}
+            trial={run === null ? { once: deps.trialOnce(done.role, done.credential) } : { run }}
+          />,
+        )
+      }
       return gate.page(
         c,
         <HeaderValuesPage
@@ -422,7 +508,7 @@ export function mountConnectPages(
           secret={secret}
           trial={
             done.trial === null
-              ? null
+              ? { once: deps.trialOnce(done.role, done.credential) }
               : { run: done.trial.run_id, prompt: trialPrompt(done.trial.main_task_id) }
           }
         />,

@@ -122,10 +122,20 @@ test('填名字、选项目、点一次，拿到三样；只带固定请求头�
   const tools = (await bot.send('tools/list')).body.result.tools as { name: string }[]
   expect(tools.map((t) => t.name)).toContain('task_claim')
 
+  // 做通之前不给真正的任务，和登录接入的一样（D17）。
+  const real = (
+    await s.h.user('/v1/delivery-tasks', {
+      goal: '整理周报',
+      workspace: 'ws/demo',
+      assignee: got.role,
+    })
+  ).body.data.task.id as string
   // 四步：领取、查看、看不到没开放的、交结果。发给它的那句话里有任务编号。
   const id = /练习任务 (t-[\w-]+)/.exec(got.prompt)?.[1] ?? ''
-  const claimed = await bot.tool('task_claim', { id })
+  const claimed = await bot.tool('task_claim', {})
   expect(claimed.isError).toBe(false)
+  expect(claimed.text).toContain(id)
+  expect((await bot.tool('task_claim', {})).text).not.toContain(real)
   const shown = await bot.tool('task_show', { id })
   const decoy = /查看任务 (t-[\w-]+)/.exec(shown.text)?.[1] ?? ''
   expect((await bot.tool('task_show', { id: decoy })).isError).toBe(true)
@@ -138,6 +148,7 @@ test('填名字、选项目、点一次，拿到三样；只带固定请求头�
   })
   expect(sent.isError).toBe(false)
   expect((await s.get(got.result)).text).toContain('四步全部通过')
+  expect((await bot.tool('task_claim', {})).text).toContain(real)
 
   // 明文只在凭据文件里：账本、登记表、别的文件、日志、角色页都没有。
   const secret = got.value.slice('Bearer '.length)
@@ -195,4 +206,14 @@ test('没登录打不开、交不了；别的网站、没有来源的提交被�
     headers: { Authorization: value },
   })
   expect(await asBot.text()).not.toContain('data-form="connect-header"')
+  // 交也交不了：就算猜到了一张还没用过的表单。
+  const next = /name="_once"[^>]*value="([^"]+)"/.exec((await s.get(HEADER)).html)?.[1] ?? ''
+  const made = s.count()
+  const sent = await s.post(
+    HEADER,
+    { ...NEW, _once: next },
+    { handmade: true, cookie: null, headers: { Authorization: value } },
+  )
+  expect(shownIn(sent.html).value).toBe('')
+  expect(s.count()).toEqual(made)
 })

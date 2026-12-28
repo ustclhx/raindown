@@ -74,7 +74,7 @@ import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { BotsSectionModel } from './bot-views.tsx'
-import { clientName, connectHref, pendingItems } from './connect-parts.tsx'
+import { clientName, connectHref, HEADER_NOTE, pendingItems } from './connect-parts.tsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -91,6 +91,7 @@ import {
   type ConfigModel,
   type FieldProblems,
   HELD_STATUSES,
+  type HeaderTrial,
   type HeldTask,
   IssuedPage,
   IssuingPage,
@@ -139,6 +140,8 @@ export interface RolePagesDeps {
   ledger: Pick<
     LedgerStore,
     | 'roleLatestTrialRun'
+    | 'credentialLatestTrialRun'
+    | 'credentialPassedTrial'
     | 'automationDay'
     | 'roleExperienceRows'
     | 'taskSubmissions'
@@ -378,7 +381,7 @@ export function mountRolePages(
   type TrialOnce = {
     role: string
     seen: string | null
-    /** 登录接入的连接：这一轮只给它做（D17）；手填的为 null。 */
+    /** 登录或填请求头接入的：这一轮只给它做（D17）；四步手动填写的为 null。 */
     credential: string | null
     started: ReturnType<TrialService['start']> | null
   }
@@ -1026,6 +1029,47 @@ export function mountRolePages(
     )
   }
 
+  /**
+   * 填请求头接入、还没做通试一试的凭据，以及角色页的"试一试"一节该给谁开（D17）：最近一轮是给哪一份的就还给它，
+   * 不然给最新的一份。之后又手动签发过普通凭据的，那一节照旧谁都能做，这几份从自己那一行重跑。
+   */
+  const headerTrials = async (
+    id: string,
+    latestRun: string | null,
+    active: { id: string; note?: string | undefined }[],
+  ) => {
+    const rows = active.flatMap((k, at) => {
+      const run = deps.ledger.credentialLatestTrialRun(k.id)
+      return (run !== null || k.note === HEADER_NOTE) && !deps.ledger.credentialPassedTrial(k.id)
+        ? [{ id: k.id, at, run }]
+        : []
+    })
+    const newestPlain = active.findLastIndex(
+      (k) => k.note !== HEADER_NOTE && deps.ledger.credentialLatestTrialRun(k.id) === null,
+    )
+    const target =
+      rows.find((r) => r.run !== null && r.run === latestRun && r.at > newestPlain) ??
+      rows.findLast((r) => r.at > newestPlain)
+    return {
+      target: target?.id ?? null,
+      rows: await Promise.all(
+        rows.map(async (r): Promise<HeaderTrial> => {
+          const shown = r.run === null ? null : await deps.trials.show(id, r.run)
+          return {
+            credential_id: r.id,
+            state:
+              shown === null
+                ? 'none'
+                : shown.ok && trialEnded(shown.data)
+                  ? 'not_passed'
+                  : 'running',
+            once: r === target ? null : trialOnce(id, r.id),
+          }
+        }),
+      ),
+    }
+  }
+
   const detail = async (
     c: Context,
     id: string,
@@ -1077,6 +1121,7 @@ export function mountRolePages(
     // 登录接入的用不着配置，另列在"连接"里。
     const byLogin = new Set(deps.connect?.logins(id).map((l) => l.credential_id))
     const active = credentials.filter((cr) => cr.revoked_at === null && !byLogin.has(cr.id))
+    const byHeader = await headerTrials(id, latestRun, active)
     // 角色文件有问题时向导走不下去：出整张角色页，那里写着怎么改。
     const step = problems.length > 0 ? null : stepOf(c)
     const guide = trial
@@ -1164,9 +1209,10 @@ export function mountRolePages(
       trialOnce: issueOnce(trialOnces, {
         role: id,
         seen: latestRun,
-        credential: null,
+        credential: byHeader.target,
         started: null,
       }),
+      headerTrials: byHeader.rows,
       now: deps.now(),
     }
     return gate.page(c, <RoleDetailPage model={model} />, status)
@@ -1893,7 +1939,11 @@ export function mountRolePages(
     // 上面等过，另一次提交可能已经开始了：这里再看一眼，中间不再等。
     once.started ??=
       once.credential === null ? deps.trials.start(id) : deps.trials.start(id, once.credential)
-    const r = await once.started
+    const r = await once.started.catch((e: unknown) => {
+      // 抛了异常也是没开成：别让它一直留在这张表单上。
+      once.started = null
+      throw e
+    })
     if (!r.ok) {
       // 没开成：这张表单还能再交。
       once.started = null

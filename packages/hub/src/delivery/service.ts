@@ -940,7 +940,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       ...(hooks === undefined ? {} : { refuse: hooks.refuse }),
     })
 
-  /** 登录签发的凭据（有绑定它的试单）做通试单之前，只给试单（add-bot-connect D17）；手动签发的不受限。 */
+  /** 登录或填请求头接入的凭据（有绑定它的试单）做通试单之前，只给试单（add-bot-connect D17）；四步手动填写的不受限。 */
   const trialOnly = (caller: RoleCaller): boolean => trialPending(ledger, caller.credential.id)
 
   /** 此刻能给这份凭据的，按次序；绑定了别的凭据的试单不算。 */

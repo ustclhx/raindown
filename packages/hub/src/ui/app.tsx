@@ -31,6 +31,7 @@ import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
 import { respond, statusOf } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
+import type { HubLogger } from '../server/maintenance.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
 import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
 import { createBoard } from './board-routes.tsx'
@@ -95,6 +96,7 @@ export interface UiAppDeps {
   /** 操作完成后等收件箱反应器处理完，使随后的刷新看到最新状态。 */
   settle?: () => Promise<void>
   now?: () => number
+  logger?: Pick<HubLogger, 'warn'>
   /**
    * 看板、新建任务页与任务页（add-delivery-tasks 7B）：交付服务与写账同一份登记值名单。
    * 未提供时这些页面不挂载。账本、任务服务与数据目录沿用 `inbox` 里的同一份。
@@ -745,6 +747,8 @@ export function createUiApp(deps: UiAppDeps): Hono {
             connect: deps.connect,
             principals: deps.roles.principals,
             trials: deps.roles.trials,
+            ledger: deps.roles.ledger,
+            logger: deps.logger,
             trialOnce,
             port: deps.port,
             ...(deps.settle ? { settle: deps.settle } : {}),
