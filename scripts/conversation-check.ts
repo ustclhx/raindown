@@ -5,7 +5,7 @@
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts bot   --project ws/demo-app --to aa
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts relay --project ws/demo-app --to aa --next bb
  *
- * `entry`：22 句给总入口，判答、单派、拆、并、停、转交（名单里不能有管开发的 bot），另量话派到第二个 bot 手上的用时。
+ * `entry`：22 句给总入口，判答、单派、拆、并、停、说明转交给谁（名单里不能有管开发的 bot），另量话派到第二个 bot 手上的用时。
  * `bot`：10 句动手、10 句提问给一个普通的 bot，另量 20 次回话的用时。换平台就换一个 `--to` 再跑一遍。
  * `relay`：两个不同的 bot 在同一个对话里各回一次，互相转一次，各做一张任务，做的时候补一句，看交得成交不成。
  * `--only a1,s2` 只跑几句；`--wait 15` 一句最多等几分钟。
@@ -53,8 +53,7 @@ export interface Outcome {
 export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | null {
   if (o.how === 'replied') return '没用 route，直接回答的'
   // 接下再转交：名单里没有合适的人时该这样，单派的也算对。
-  if (o.how === 'started')
-    return kind === 'hand' || kind === 'one' ? null : '没用 route，自己起了任务'
+  if (o.how === 'started') return kind === 'one' ? null : '没用 route，自己起了任务'
   if (o.how !== 'routed') return `没有去向（${o.how}）`
   const of = (op: ChatDone['op']) => o.done.filter((d) => d.op === op)
   const did = o.done.map((d) => d.op).join('、')
@@ -62,6 +61,7 @@ export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | 
   const touched = of('attach').length + of('stop').length
   const right = {
     answer: of('reply').length > 0 && sent + touched === 0,
+    hand: of('reply').length > 0 && sent + touched === 0,
     one: sent === 1 && touched === 0,
     split: sent >= 2 && touched === 0,
     attach:
@@ -74,7 +74,6 @@ export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | 
       of('stop').length === 1 &&
       sent === 0 &&
       of('attach').length === 0,
-    hand: false,
   }[kind]
   return right ? null : `应该${ENTRY_KINDS[kind]}，做的是 ${did}`
 }
@@ -356,6 +355,10 @@ export async function runBot(
   return run
 }
 
+/** 总入口的题里脚本看不出来的，跑完列给人看。 */
+export const ENTRY_BY_EYE =
+  '说明转交给谁的两句：到对话里看，说的是交给负责那个项目的开发 agent，不是自己改'
+
 /** 账本里没有、脚本看不出来的，跑完列给人看。 */
 export const BY_EYE = [
   '两个 bot 是不是在两种平台上：到各自的页面看',
@@ -493,6 +496,7 @@ async function main(): Promise<number> {
       print(`误停 ${r.stops}（要 0）；没有去向 ${r.lost}（要 0）`)
       const few = short(r.hops)
       print(`从说完到第二个 bot 领走：${spread(r.hops)}${few === null ? '' : `（${few}）`}`)
+      print(`还要人看：${ENTRY_BY_EYE}`)
       if (r.redo.length > 0) print(`这几句要重来：--only ${r.redo.join(',')}`)
       const right = r.wrong.length <= 2 && r.stops === 0 && r.lost === 0 && r.redo.length === 0
       return right && few === null ? 0 : 1

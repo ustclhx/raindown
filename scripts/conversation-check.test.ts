@@ -79,14 +79,14 @@ test('判对错：补错、停错、多派、没去向都认得出来', () => {
   }
   // 总入口不自己动手：接下再转交算对，直接答出成品算错。
   const started = { how: 'started', done: [on('start', 't-1')] } as never
-  for (const kind of ['one', 'hand'] as const) {
-    expect(wrongRoute(kind, started)).toBeNull()
-    expect(wrongRoute(kind, { how: 'replied', done: [] })).not.toBeNull()
-    expect(wrongRoute(kind, o(reply))).not.toBeNull()
-  }
-  for (const kind of ['split', 'attach', 'stop'] as const)
+  expect(wrongRoute('one', started)).toBeNull()
+  expect(wrongRoute('one', { how: 'replied', done: [] })).not.toBeNull()
+  expect(wrongRoute('one', o(reply))).not.toBeNull()
+  // 题里让它先别动手、只说明给谁：该回话，起了任务算错。
+  expect(wrongRoute('hand', o(reply))).toBeNull()
+  for (const kind of ['split', 'attach', 'stop', 'hand'] as const)
     expect(wrongRoute(kind, started, 't-1')).toContain('没用 route')
-  expect(wrongRoute('hand', o(on('dispatch', 't-1')))).toContain('应该转交')
+  expect(wrongRoute('hand', o(on('dispatch', 't-1')))).toContain('应该说明转交给谁')
   expect(wrongStop('stop', o(on('stop', 't-1')), 't-1')).toBe(false)
   expect(wrongStop('stop', o(on('stop', 't-2')), 't-1')).toBe(true)
   expect(wrongStop('one', o(on('stop', 't-1')))).toBe(true)
