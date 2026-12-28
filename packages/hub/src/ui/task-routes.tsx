@@ -42,6 +42,7 @@ import type { Context, Hono } from 'hono'
 import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
 import type { ApprovalService, NoteService } from '../delivery/approval.ts'
+import { awaitAdvice } from '../delivery/claim-again.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import { talkOf } from '../delivery/notes.ts'
 import {
@@ -612,12 +613,13 @@ export function mountTaskPages(
         queued && 'await_pickup' in queued.payload ? queued.payload.await_pickup : undefined
       const minutes = plan?.pickup_minutes ?? wait?.minutes
       if (marked?.type === 'task.pickup_overdue' && queued && minutes !== undefined) {
-        const { role } = marked.payload
+        const { role, claim_id } = marked.payload
         overdue = {
           role,
           queued_at: queued.ts,
           pickup_minutes: minutes,
           role_exists: ctx.exists(role),
+          advice: claim_id === undefined ? null : awaitAdvice(task, events, claim_id),
         }
       }
     }

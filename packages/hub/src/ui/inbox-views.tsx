@@ -25,6 +25,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
+import { AWAIT_ADVICE } from '../delivery/claim-again.ts'
 import { chatHref, KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 
@@ -52,6 +53,7 @@ export interface UiItem {
     role: string
     awaiting: boolean
     role_exists: boolean
+    /** 链接上写的名字；工作流的带标识。 */
     role_name: string
   }
   /** 对话来的：是哪个对话；对话已经删掉的没有。 */
@@ -254,7 +256,7 @@ const pickLine =
       return (
         <span data-pick-role-gone>任务仍在待领。角色 {pick.role} 已经删除，不会再来领了。</span>
       )
-    if (text.startsWith('它要是已经在做') && !pick.role_exists)
+    if (Object.values<string>(AWAIT_ADVICE).includes(text) && !pick.role_exists)
       return <span data-pick-role-gone>角色 {pick.role} 已经删除，不会再来了。</span>
     return text
   }

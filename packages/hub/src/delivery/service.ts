@@ -116,12 +116,7 @@ import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
-import {
-  answeredSinceClaim,
-  approvalsOf,
-  unreadNotes,
-  waitingApproval,
-} from '../ledger/approvals.ts'
+import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
 import { talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
@@ -143,6 +138,7 @@ import {
   verdictBy,
 } from './approval.ts'
 import { awaitPickupOf } from './await-pickup.ts'
+import { mustClaimAgain } from './claim-again.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
@@ -607,17 +603,6 @@ function evidenceDetail(
   }
 }
 
-/** 使用者有没有在这次领取之后回答过。 */
-const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean => {
-  const got = events.findLastIndex(
-    (e) =>
-      ((e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
-        e.payload.claim_id === claimId) ||
-      (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claimId),
-  )
-  return events.slice(got + 1).some((e) => e.type === 'task.replied')
-}
-
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
 export const reportDigest = (report: Record<string, unknown>): string => {
   const { claim_id: _claim, idempotency_key: _key, ...content } = report
@@ -1073,10 +1058,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     fail('usage', 'invalid_arguments', message, [{ field, code: 'custom', message }])
 
   /** 使用者还没答、答了它还没重新领：这时除了报失败都不收；不在这两种情形为 null。 */
-  const approvalPause = (task: TaskView, events: readonly LedgerEvent[]): Result<never> | null =>
+  const approvalPause = (
+    task: TaskView,
+    events: readonly LedgerEvent[],
+    claimId: string,
+  ): Result<never> | null =>
     task.status === 'blocked' && task.blocked?.reason === 'approval'
       ? fail('failure', 'awaiting_approval', '还在等使用者点头：现在只能报失败')
-      : answeredSinceClaim(events)
+      : mustClaimAgain(task, events, claimId, false) === 'approval'
         ? fail(
             'failure',
             'awaiting_approval',
@@ -1119,7 +1108,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const actor = callerActor(caller)
     const key = reportKey(idempotency_key)
     const digest = reportDigest(report)
-    const answered = approvalPause(task, events)
+    const answered = approvalPause(task, events, claim.claim_id)
     if (answered !== null && task.status !== 'blocked') return answered
     const receipt = (id: string, duplicate: boolean): Result<DeliveryReportData> => {
       const a = approvalsOf(ledger.taskEvents(task.id)).find((x) => x.approval_id === id)
@@ -2238,7 +2227,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 等点头、答完还没重新领时，只收报失败；原样重发的那次申请在里面先认（add-conversation D11）。
       if (report.status === 'approval')
         return askApproval(caller, task, claim, report, events, at, late)
-      const paused = approvalPause(task, events)
+      const paused = approvalPause(task, events, claimId)
       if (paused !== null && report.status !== 'failed') return paused
 
       if (isUnsupportedDeliveryStatus(report.status)) {
@@ -2256,10 +2245,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 新的上报（不是重发）要用还有效的领取；等它来取时旧号能不能接着用，按任务的来源定。
       const active = () => claim.state === 'active'
-      // 不只看"等它来取"的记录：使用者在这次领取之后回答过，旧号就不能用（worker-report）。
       const stale = () =>
-        !rules.old_claim_continues &&
-        (ledger.taskRound(id) !== null || answeredSince(ledger.taskEvents(id), claimId))
+        mustClaimAgain(task, ledger.taskEvents(id), claimId, ledger.taskRound(id) !== null) ===
+        'old'
       const inactive = () =>
         active()
           ? fail('failure', 'claim_inactive', CLAIM_AGAIN)

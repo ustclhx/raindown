@@ -29,6 +29,7 @@ import {
   withoutReportOutcomes,
 } from '@raindown/core'
 import { chatItemId } from '../chat/expiry.ts'
+import { type AwaitAdvice, awaitAdvice } from '../delivery/claim-again.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import { approvalsOf, waitingApproval } from '../ledger/approvals.ts'
@@ -233,12 +234,13 @@ const AWAIT_STARTED: Readonly<Record<string, string>> = {
 
 /**
  * 没来取条目的正文（add-bot-connect D16）：哪个角色、等了多久、现在要不要使用者做什么。旧 bot 看到回答后可能直接
- * 接着做，不会重新领取，所以先说"已经在做就不用管"。
+ * 接着做，不会重新领取：旧领取编号还能交的，先说"已经在做就不用管"；交不了的，说它要重新领取（`awaitAdvice`）。
  */
 export function awaitBody(p: {
   role: string
   started: string
   since: string
+  advice: AwaitAdvice
   overdue_at: string
   flow?: FlowReminder | undefined
 }): string {
@@ -247,7 +249,7 @@ export function awaitBody(p: {
     [
       '来源：没来取',
       `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}，${p.flow ? `${p.flow.name} ` : `角色 ${p.role} `}等了 ${waited} 分钟还没来取。`,
-      '它要是已经在做，不用管，交了会自动关闭。',
+      p.advice,
       p.flow ? `不想等的话，${FLOW_WAYS}` : '不想等的话，可以在任务页转给别的角色，或者自己接管。',
       `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
       ...flowLink(p.flow),
@@ -597,13 +599,34 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   /** 没人来领、没来取条目的创建草稿；源事件所指的那一轮找不到时为 null（账本校验保证不会发生）。 */
   function pickDraft(task: TaskView, e: EventOf<'task.pickup_overdue'>): EventInput | null {
-    const queued = ledger.taskEvents(task.id).find((x) => x.seq === e.payload.queued_seq)
+    const events = ledger.taskEvents(task.id)
+    const queued = events.find((x) => x.seq === e.payload.queued_seq)
     if (queued === undefined) return null
     const plan = wakePlanOf(queued)
-    const waiting = e.payload.claim_id !== undefined
-    if (!waiting && plan === null) return null
-    const { role } = e.payload
+    const { role, claim_id } = e.payload
     const flow = flowOf(task, role)
+    const body =
+      claim_id !== undefined
+        ? awaitBody({
+            role,
+            started: queued.type,
+            since: queued.ts,
+            overdue_at: e.ts,
+            advice: awaitAdvice(task, events, claim_id),
+            flow,
+          })
+        : plan === null
+          ? null
+          : pickBody({
+              task_id: task.id,
+              role,
+              queued_at: queued.ts,
+              overdue_at: e.ts,
+              pickup_minutes: plan.pickup_minutes,
+              flow,
+            })
+    if (body === null) return null
+    const what = claim_id === undefined ? undefined : awaitOverdueText(queued.type)
     return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
@@ -611,18 +634,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         item_id: pickItemId(e.seq),
         source: 'pick',
         source_ref: task.id,
-        title: pickTitle(task.contract.goal, waiting ? awaitOverdueText(queued.type) : undefined),
-        body:
-          plan === null
-            ? awaitBody({ role, started: queued.type, since: queued.ts, overdue_at: e.ts, flow })
-            : pickBody({
-                task_id: task.id,
-                role,
-                queued_at: queued.ts,
-                overdue_at: e.ts,
-                pickup_minutes: plan.pickup_minutes,
-                flow,
-              }),
+        title: pickTitle(task.contract.goal, what),
+        body,
         // 换手、自己领、取消都在任务页做：条目上没有回复动作。
         actions: [],
         source_seq: e.seq,

@@ -4,6 +4,7 @@ import {
   ENDPOINTS,
   exitInboxItem,
   fail,
+  flowPersonTag,
   hideSecrets,
   INBOX_ACTIONS,
   INBOX_LEVELS,
@@ -343,12 +344,13 @@ async function boardModel(
       if (marked?.type === 'task.pickup_overdue') {
         const role = marked.payload.role
         const read = await readPrincipal(deps.home, role)
+        const name = read.state === 'ok' ? read.principal.name : null
         entry.pick = {
           task_id: item.task_id,
           role,
           awaiting: marked.payload.claim_id !== undefined,
           role_exists: read.state !== 'absent',
-          role_name: read.state === 'ok' ? read.principal.name : role,
+          role_name: onRun ? flowPersonTag(name, role) : (name ?? role),
         }
       }
     }
