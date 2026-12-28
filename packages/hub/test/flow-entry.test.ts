@@ -1,12 +1,27 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BRIEF_MAX_BYTES, jsonBytes, loadPrincipal } from '@raindown/core'
+import {
+  BRIEF_MAX_BYTES,
+  jsonBytes,
+  loadPrincipal,
+  openDatabase,
+  raindownPaths,
+} from '@raindown/core'
+import { writeWorkspace } from '../../core/test/helpers.ts'
 import { callJson, connect } from '../../mcp/test/helpers.ts'
+import { SESSION_COOKIE } from '../src/ui/app.tsx'
+import { DO } from '../src/ui/flow-form.ts'
 import type { Json, Reply } from './flow-hub-fixtures.ts'
 import { type FlowLive, flowLive, LIVE_PEOPLE, SHEET } from './flow-live.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
-import { cleanRoots, commitPrincipals, roleRecord } from './roles-fixtures.ts'
+import {
+  cleanRoots,
+  commitPrincipals,
+  roleRecord,
+  roleSecret,
+  writePrincipal,
+} from './roles-fixtures.ts'
 import { FakeClock, sseReader } from './server-fixtures.ts'
 
 /**
@@ -331,4 +346,78 @@ test('没绑定角色的旧工具：列表、详情、历史、事件、收件�
   ])
   expect(old).toContain(plain)
   await f.decide(run, 'stop')
+}, 60_000)
+
+test('角色的凭据保存、删除、开跑、在运行页上点，都不成：文件和账本不变', async () => {
+  const run = await f.start(flow, '写一份方案戊')
+  await f.page(flow)
+  await f.runPage(run)
+  const dir = join(h.home, 'config', 'flows')
+  const files = () =>
+    readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((name) => name.endsWith('.yaml'))
+      .sort()
+      .map((name) => [name, readFileSync(join(dir, name), 'utf8')])
+  const db = await openDatabase(raindownPaths(h.home).ledgerDb)
+  const seq = () => db.prepare('SELECT max(seq) AS seq FROM events').get()
+  const before = [files(), seq()]
+  expect(files().length).toBeGreaterThan(0)
+  const secret = roleSecret(1)
+  const adding = '/ui/projects/demo/new-flow?template=make-and-check'
+  // 凭据放在请求头里、当成网页的登录放，都一样。
+  for (const path of [
+    adding,
+    flow,
+    `${flow}/remove`,
+    `${flow}/start`,
+    `/ui/runs/${run}/decide?op=stop`,
+  ])
+    for (const headers of [
+      { Authorization: `Bearer ${secret}` },
+      { Cookie: `${SESSION_COOKIE}=${secret}` },
+    ]) {
+      const form = new FormData()
+      for (const [k, v] of Object.entries({ do: 'save', ask: '写一份', seen: '1' })) form.set(k, v)
+      const r = await fetch(`${h.hub.url}${path}`, {
+        method: 'POST',
+        headers: { ...headers, Origin: h.hub.url },
+        body: form,
+        redirect: 'manual',
+      })
+      expect([path, r.status]).toEqual([path, 401])
+    }
+  expect([files(), seq()]).toEqual(before)
+  db.close()
+  await f.decide(run, 'stop')
+}, 60_000)
+
+test('项目里只有两个 bot 能选：写明哪个位置还缺几个、去哪里接，存不了', async () => {
+  writeWorkspace(h.home, 'demo-small', {
+    id: 'demo-small',
+    kind: 'product',
+    name: '小项目',
+    description: '示例',
+    repos: [],
+  })
+  for (const id of ['aa', 'bb'])
+    writePrincipal(h.home, id, {
+      kind: 'automated',
+      workspaces: [WS, 'ws/demo-small'],
+      max_active: 20,
+      claim_minutes: 10_080,
+      ...LIVE_PEOPLE[id],
+    })
+  commitPrincipals(h.home)
+  const at = '/ui/projects/demo-small/new-flow?template=three-drafts'
+  const { html, text } = await f.page(at)
+  expect(text).toContain('能选的 bot 不够，现在存不了')
+  expect(text).toContain('“各写一份”还缺 1 个能选的 bot')
+  expect(html).toMatch(/href="\/ui\/connect[^"]*"[^>]*>接入 bot/)
+  const picked = { 'who.writer.1': 'aa', 'who.writer.2': 'bb', 'who.lead.1': 'aa' }
+  // 保存按钮点不了；绕过它直接交，也什么都不写。
+  expect(html).toMatch(
+    /<button[^>]*value="save"[^>]*disabled|<button[^>]*disabled[^>]*value="save"/,
+  )
+  expect([400, 422]).toContain((await f.post(at, { do: DO.save, ...picked })).status)
+  expect(existsSync(join(h.home, 'config', 'flows', 'demo-small'))).toBe(false)
 }, 60_000)

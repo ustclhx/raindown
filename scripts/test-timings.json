@@ -268,7 +268,7 @@
     "packages/hub/test/flow-daily.test.ts": 1885,
     "packages/hub/test/flow-definition.test.ts": 4880,
     "packages/hub/test/flow-drive.test.ts": 9512,
-    "packages/hub/test/flow-entry.test.ts": 5000,
+    "packages/hub/test/flow-entry.test.ts": 6000,
     "packages/hub/test/flow-fake.test.ts": 1052,
     "packages/hub/test/flow-inbox.test.ts": 4786,
     "packages/hub/test/flow-isolation.test.ts": 7935,
