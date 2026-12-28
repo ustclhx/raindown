@@ -129,6 +129,13 @@ describe('领取和回话', () => {
     )
     const { turn_id } = await s.say('aa', '在吗')
     expect((await s.next('aa')).brief.id).toBe('t-m1')
+    // 清单里也一样：没做通的这份不提示，做得通的那份照常看到。
+    const waiting = async (nth: 0 | 1) => {
+      const path = '/v1/tasks?mine=true&chats=true'
+      return (await s.env.roleCall(credsOf('aa')[nth], 'GET', path)).body.data.chats
+    }
+    expect(await waiting(0)).toBeUndefined()
+    expect(await waiting(1)).toContain('有 1 轮')
     const early = await s.call('aa', `/v1/tasks/${turn_id}/claim`)
     expect([early.status, code(early)]).toEqual([409, 'not_claimable'])
     // 另一份凭据没有练习要做，照常领到。
@@ -247,6 +254,23 @@ describe('冒充不了使用者', () => {
     // 离开了那个项目，那几轮领不到，也不提。
     writePrincipal(s.env.home, 'aa', { ...FILES.aa, workspaces: [CHAT_FAKE.workspaces.entry] })
     expect((await list('aa')).chats).toBeUndefined()
+  })
+
+  test('清单说有就领得到：上一轮到期还没清扫的照样提示，差一毫秒到期的不提示', async () => {
+    const s = await start()
+    const list = async () =>
+      (await s.env.roleCall(credsOf('aa')[0], 'GET', '/v1/tasks?mine=true&chats=true')).body.data
+    await s.say('aa', '在吗')
+    await s.next('aa')
+    await s.say('aa', '另一件')
+    s.advance(CHAT_CLAIM_MINUTES * 60_000 - 1)
+    expect((await list()).chats).toBeUndefined()
+    s.advance(1)
+    const seq = s.env.store.seq()
+    expect((await list()).chats).toContain('有 1 轮')
+    // 读清单不写账本，到期由领取和清扫记。
+    expect(s.env.store.seq()).toBe(seq)
+    expect((await s.next('aa')).owner).toEqual([[1, '另一件']])
   })
 
   test('没绑定角色的旧工具：任务、事件、收件箱、日报里都没有对话的内容', async () => {
@@ -450,9 +474,9 @@ describe('同时来', () => {
     }
     const entry: EntryService = {
       ...base,
-      async pack(turn, p) {
+      async pack(turn, p, rule) {
         await wait()
-        return base.pack(turn, p)
+        return base.pack(turn, p, rule)
       },
       async route(caller, turn, actions) {
         await wait()
@@ -611,8 +635,8 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
       const s = await start({
         entry: {
           ...base,
-          async pack(turn, p) {
-            const made = await base.pack(turn, p)
+          async pack(turn, p, rule) {
+            const made = await base.pack(turn, p, rule)
             await during?.()
             return made
           },

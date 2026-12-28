@@ -18,6 +18,7 @@ import {
   briefHistoryPageSchema,
   briefListItemSchema,
   flowDocPage,
+  handedContract,
   taskBriefSchema,
   titleNote,
 } from './brief.ts'
@@ -230,7 +231,7 @@ export function roleContractOf(
   knowledge: TaskKnowledge | undefined,
   seen: { external: boolean; reads: boolean } = { external: false, reads: true },
 ): RoleTaskContract {
-  const c = task.contract
+  const c = handedContract(task.basis, task.contract)
   const note = titleNote(task, seen)
   return {
     id: task.id,

@@ -15,6 +15,8 @@ import {
   layoutChatPack,
 } from '@raindown/core'
 import type { EntryService } from '../src/chat/types.ts'
+import { talkBrief } from '../src/delivery/notes.ts'
+import { talkTask } from '../src/ledger/brief-room.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
 import { credsOf, FILES } from './chat-real.ts'
 import { codeIn, DAY, entryRig, HERE, OTHER, send, sends, whichIn } from './entry-rig.ts'
@@ -158,8 +160,8 @@ describe('那一包', () => {
       const s = await start({
         wrap: (real): EntryService => ({
           ...real,
-          async pack(turn, base) {
-            const made = await real.pack(turn, base)
+          async pack(turn, base, rule) {
+            const made = await real.pack(turn, base, rule)
             await during?.()
             return made
           },
@@ -182,8 +184,8 @@ describe('那一包', () => {
       const s = await start({
         wrap: (real): EntryService => ({
           ...real,
-          async pack(turn, base) {
-            const made = await real.pack(turn, base)
+          async pack(turn, base, rule) {
+            const made = await real.pack(turn, base, rule)
             await during?.()
             return made
           },
@@ -421,6 +423,83 @@ describe('接活的看得出只做哪一份', () => {
   })
 })
 
+describe('别的 bot 写的字先遮蔽再给', () => {
+  /** 按键名认出来的疑似密码：写的时候收下，给别人看之前遮住。运行时拼，免得被当成真的。 */
+  const raw = ['password', 'exampleOnly123'].join('=')
+  const masked = (text: string) => {
+    expect(text).toContain('[REDACTED:assignment]')
+    expect(text).not.toContain('exampleOnly123')
+  }
+  const reads = async (s: Awaited<ReturnType<typeof start>>, who: string, id: string) => {
+    const get = async (query: string) =>
+      (await s.env.roleCall(credsOf(who)[0], 'GET', `/v1/tasks/${query}`)).text
+    masked(await get(id))
+    masked(await get(`${id}?section=contract`))
+  }
+
+  test('派活的标题：领取、重读、读合同都遮住，试排用的也是遮住的', async () => {
+    const s = await start()
+    const { pack, chat_id } = await s.taken('登录一下看看')
+    must2(await s.route(pack, [send([1], 'aa', { title: `登录 ${raw}` })]))
+    masked(JSON.stringify(await s.next('aa')))
+    const id = s.view(chat_id).cards[0]?.task.id as string
+    await reads(s, 'aa', id)
+    masked(String(talkTask(s.store.taskEvents(id)).title_note))
+  })
+
+  test('在别处转告的要求和补充：领取、重读、合同、清单都遮住；使用者自己写的一字不动', async () => {
+    const s = await start()
+    const relayed = await s.relay({ goal: `登录 ${raw}`, context: [`旧的 ${raw}`] })
+    const id = relayed.body.data.task.id as string
+    const task = talkTask(s.store.taskEvents(id))
+    masked(task.goal)
+    masked(String(task.context?.[0]))
+    masked(JSON.stringify(await s.next('aa')))
+    await reads(s, 'aa', id)
+    masked((await s.env.roleCall(credsOf('aa')[0], 'GET', '/v1/tasks?mine=true')).text)
+
+    const own = await s.env.create({ workspace: HERE, assignee: 'dd', goal: `登录 ${raw}` })
+    const show = await s.env.roleCall(credsOf('dd')[0], 'GET', `/v1/tasks/${own.id}`)
+    expect(show.body.data.goal).toBe(`登录 ${raw}`)
+  })
+
+  test('转给另一个 bot 看的回话：领取和翻看都遮住；使用者说的、它自己说的不动', async () => {
+    const s = await start()
+    const { chat_id } = await s.say(`我的 ${raw}`, undefined, 'aa')
+    must2(await s.report(await s.next('aa'), { status: 'reply', summary: `用 ${raw}` }, 'aa'))
+    const move = async (to: string, refs: number[]) =>
+      must(await s.chat.send({ workspace: HERE, to, chat_id, text: '你看呢', key: s.key(), refs }))
+    await move('dd', [1, 2])
+    const pack = await s.next('dd')
+    const lines = pack.material as [string, string][]
+    expect(lines[0]).toEqual(['owner', `我的 ${raw}`])
+    masked(String(lines[1]?.[1]))
+    const page = await s.env.roleCall(credsOf('dd')[0], 'GET', `/v1/tasks/${pack.id}?part=1`)
+    masked(JSON.stringify(page.body.data.material[1]))
+    await move('aa', [2])
+    expect((await s.next('aa')).material).toEqual([['me', `用 ${raw}`]])
+  })
+
+  test('转手以后，前一个 bot 申请点头时写的遮住；申请的那个自己看到的是原样', async () => {
+    const s = await start()
+    const { id } = await s.env.create({ workspace: HERE, assignee: 'aa' })
+    const { claim } = (await s.call('aa', `/v1/tasks/${id}/claim`)).body.data
+    const did = [{ action: 'publish', target: 'demo-app', detail: `用 ${raw}` }]
+    must2(
+      await s.report(
+        { id, claim_id: claim.claim_id },
+        { status: 'approval', summary: '要发布', did, idempotency_key: 'ap' },
+        'aa',
+      ),
+    )
+    const events = s.store.taskEvents(id)
+    const seen = (claimant: string) =>
+      JSON.stringify(talkBrief({ claim_id: claim.claim_id, claimant }, events, 8000))
+    expect(seen('role:aa')).toContain(raw)
+    masked(seen('role:dd'))
+  })
+})
+
 describe('名单', () => {
   test('写出谁收不到通知，登记了就不写；点名给它的照派', async () => {
     const s = await start()
@@ -455,6 +534,38 @@ describe('名单', () => {
 })
 
 describe('不自己动手', () => {
+  test('没写明收得懂的客户端：排版时就没有这一段，前文和名单说明不为它让位', async () => {
+    const s = await start()
+    for (let i = 0; i < 15; i++) {
+      const id = `helper-with-long-name-${i}`
+      writePrincipal(s.env.home, id, {
+        name: `负责很多很多事情的第 ${i} 个帮手，名字长得很`,
+        kind: 'automated',
+        workspaces: [HERE],
+      })
+      must(
+        await (s.env.tokens as HubTokenStore).exclusive((tx) =>
+          tx.issueRole({ role: id, kind: 'automated' }),
+        ),
+      )
+    }
+    const { chat_id, pack } = await s.taken('前文')
+    must2(await s.report(pack, { status: 'reply', summary: '收到' }))
+    await s.say(`${'话'.repeat(1600)}${'😀'.repeat(400)}`, chat_id)
+    const old = await s.next()
+    expect('rule' in old).toBe(false)
+    expect(old.before).toEqual([
+      ['owner', '前文'],
+      ['me', '收到'],
+    ])
+    expect(old.roster.every((line) => line.length === 3)).toBe(true)
+    expect(jsonBytes(old)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+    // 同一轮带上这一段就放不下了：正好验到让位。
+    const again = await s.call('demo-bot', `/v1/tasks/${old.id}/claim`, { rule: true })
+    expect(again.body.data.rule).toBe(entryRule(60))
+    expect(again.body.data.before).toBeUndefined()
+  })
+
   test('新客户端的每一包都写着这条规矩，带着它自己的领取时长；旧会话、普通 bot、暂停了的都没有', async () => {
     const s = await start()
     const claim = async (

@@ -90,6 +90,8 @@ export interface ChatService {
 
   // ---------- 给 bot 用 ----------
 
+  /** 这份凭据此刻不带编号领得到几轮；和 `claimNext` 同一个判断，只读不写。 */
+  waiting(caller: RoleCaller, at: number): number
   /** 同步，接在 `DeliveryHooks.beforeTasks` 上；没有等着的返回 null。 */
   claimNext(caller: RoleCaller, at: number): Result<TurnClaim> | null
   /**
@@ -97,14 +99,14 @@ export interface ChatService {
    * 中间被另一份会话接手了，只回 `claim_inactive`，不给别人那一次的编号。
    * 整包由 `layoutChatPack` 收到 8192 字节以内，使用者的话一字不缩。
    */
-  pack(caller: RoleCaller, i: TurnClaim & ChatSeen): Promise<Result<ChatClaimData>>
+  pack(caller: RoleCaller, i: TurnClaim & ChatAsked): Promise<Result<ChatClaimData>>
   /**
    * 带编号再领：接手，换新的领取编号；返回的就是这一次的。手上另有一轮没回时是 `claim_limit`，
    * 每个角色同时只回一轮。
    */
   claim(
     caller: RoleCaller,
-    i: { turn_id: string; at: number } & ChatSeen,
+    i: { turn_id: string; at: number } & ChatAsked,
   ): Promise<Result<ChatClaimData>>
   /**
    * 次序：状态和写法 → 是不是这一次领取、是不是领走它的那份凭据，不是就只回 `claim_inactive`，不带任何编号
@@ -123,9 +125,10 @@ export interface TurnClaim {
   turn_id: string
   claim_id: string
 }
-/** 上次回执里的 `seen`；要是给这个角色、这份凭据的才算数，别的当没带。 */
-export interface ChatSeen {
+/** 领取时带的。`seen` 是上次回执里的，要是给这个角色、这份凭据的才算数，别的当没带；`rule` 是收得懂总入口的规矩。 */
+export interface ChatAsked {
   seen?: string | undefined
+  rule?: true | undefined
 }
 
 /** 发给谁：页面在发送前就要写清楚它收不收得到通知。 */
@@ -327,9 +330,9 @@ export interface EntryService {
   save(workspace: string, i: EntryInput, seen: string): Promise<Result<EntrySaved>>
   /**
    * `base` 是没缩过的普通那一包；加上名单和任务，用 `layoutChatPack` 把整包收到 8192 字节以内。
-   * 返回的函数在最后一次等待之后才调用，名单和任务都按那一刻的算：给出去的不会是旧名单。
+   * `rule` 为假时排版之前就不放那段规矩，其余一字不差。返回的函数在最后一次等待之后才调用，名单和任务都按那一刻的算：给出去的不会是旧名单。
    */
-  pack(turn: ChatTurn, base: ChatPack): Promise<() => Result<EntryPack>>
+  pack(turn: ChatTurn, base: ChatPack, rule: boolean): Promise<() => Result<EntryPack>>
   /**
    * 先异步读好文件，返回的函数在写入那个同步段里再核一遍，算出要一起写的。
    * 按次序一项项试：前面的派出、补进、停掉以后，后面的还成不成立。任何一项不成立就整批不成立，

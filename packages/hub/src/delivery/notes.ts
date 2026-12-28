@@ -15,6 +15,7 @@ import {
   ok,
   type Result,
   type RoomLeft,
+  redactSecrets,
   roleActor,
   type TaskView,
   taskAssignee,
@@ -235,9 +236,14 @@ export function talkBrief(
   room: number,
   missed: readonly string[] = [],
 ): BriefExtra | null {
+  /** 换过人的，前一个 bot 写的先遮蔽；自己写的照原样，差一个字就不是同意的那件事。 */
+  const written = (a: Approval): Approval =>
+    events.find((e) => e.seq === a.asked_seq)?.actor === claim.claimant
+      ? a
+      : { ...a, target: redactSecrets(a.target), detail: redactSecrets(a.detail) }
   const approvals = approvalsOf(events).map(
     (a): Approval =>
-      missed.includes(a.approval_id) ? { ...a, state: 'void', why: 'disconnected' } : a,
+      written(missed.includes(a.approval_id) ? { ...a, state: 'void', why: 'disconnected' } : a),
   )
   const notes = events.filter((e): e is Noted => e.type === 'task.noted')
   if (approvals.length === 0 && notes.length === 0) return null

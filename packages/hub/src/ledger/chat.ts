@@ -7,7 +7,6 @@ import {
   fail,
   type LedgerEvent,
   mergeMsgs,
-  type Principal,
   type Result,
   roleActor,
   type SqlValue,
@@ -102,20 +101,6 @@ export interface ChatReader {
   pendingCleanup(): boolean
   /** 再清一次：清掉了或没有要清的返回 true，没清掉返回 false。不抛错，不等超过几百毫秒。 */
   retryCleanup(): boolean
-}
-
-/**
- * 这个角色此刻领得到的几轮，先来的在前：它进得去的项目里在等的；正在回一轮时，别的都要等它回完，所以是空的。
- * 领取和任务清单里那一句都用它。
- */
-export function waitingTurns(
-  ledger: { chats: Pick<ChatReader, 'turns'> },
-  p: Pick<Principal, 'id' | 'workspaces'>,
-): ChatTurnRow[] {
-  if (ledger.chats.turns({ role: p.id, state: 'claimed' }).length > 0) return []
-  return ledger.chats
-    .turns({ role: p.id, state: 'waiting' })
-    .filter((t) => p.workspaces.includes(t.workspace))
 }
 
 interface Query {

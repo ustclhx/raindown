@@ -8,6 +8,7 @@ import {
   briefExtraLeft,
   codePoints,
   type EventOf,
+  handedContract,
   type LedgerEvent,
   leastBriefApproval,
   NOTES_UNREAD_CHARS_MAX,
@@ -65,7 +66,10 @@ export interface RoomTask {
 /** 原话、标题、上下文、是不是只读，都在建单那条事件里。 */
 export function talkTask(events: readonly LedgerEvent[]): RoomTask {
   const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
-  const { goal = '', context } = created?.payload.contract ?? {}
+  const { goal, context } =
+    created === undefined
+      ? { goal: '', context: undefined }
+      : handedContract(created.payload.basis, created.payload.contract)
   return {
     id: created?.task_id ?? '',
     workspace: created?.workspace ?? '',

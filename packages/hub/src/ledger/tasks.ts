@@ -83,7 +83,6 @@ import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CatalogueReader } from './catalogue-brief.ts'
-import { waitingTurns } from './chat.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
@@ -212,8 +211,15 @@ export interface TaskService {
    * 不是本人的，只给经手人看的在分页之前排除（add-task-sharing-rules D4）。
    */
   listTasks(filter?: unknown, opts?: GetTaskOptions): Result<ListTasksData>
-  /** 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。 */
-  roleListTasks(principal: Principal, filter?: unknown): Result<RoleTaskListData>
+  /**
+   * 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。
+   * `waiting` 答有几轮对话领得到（`ChatService.waiting`），请求里写明收得懂才问。
+   */
+  roleListTasks(
+    principal: Principal,
+    filter: unknown,
+    waiting: () => number,
+  ): Result<RoleTaskListData>
   /**
    * 角色读一张**已判为可见**的任务（D6、D8）：不带 section 是任务说明，`history` 是净化后的历史分页，
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
@@ -678,7 +684,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       return ok({ tasks: shown([...head, ...rest]) })
     },
 
-    roleListTasks(principal, filter = {}) {
+    roleListTasks(principal, filter, chatsWaiting) {
       const parsed = roleListTasksRequest.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
       const { offset, limit, mine, workspace, status, chats } = parsed.data
@@ -697,7 +703,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         items.push(item.data)
       }
       const has_more = offset + items.length < total
-      const waiting = chats === true ? waitingTurns(ledger, principal).length : 0
+      const waiting = chats === true ? chatsWaiting() : 0
       return ok({
         tasks: items,
         total,

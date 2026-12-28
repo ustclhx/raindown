@@ -238,7 +238,7 @@ export function createEntryService(d: EntryDeps): EntryService {
       })
     },
 
-    async pack(turn, base) {
+    async pack(turn, base, rule) {
       return () => {
         const now = d.now()
         const me = read(turn.role)
@@ -258,7 +258,7 @@ export function createEntryService(d: EntryDeps): EntryService {
           layoutChatPack({
             ...base,
             kind: 'entry',
-            ...(me.state === 'ok' ? { rule: entryRule(me.principal.claim_minutes) } : {}),
+            ...(rule && me.state === 'ok' ? { rule: entryRule(me.principal.claim_minutes) } : {}),
             roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
               const { used, max } = queue.slots(r.id)
               const name = cut(r.name, ENTRY_WHAT_MAX)

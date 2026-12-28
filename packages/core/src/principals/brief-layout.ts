@@ -56,6 +56,7 @@ import {
   type BriefTask,
   fitPrefix,
   fitString,
+  handedContract,
   jsonBytes,
   questionText,
   READONLY_TASK_NOTE,
@@ -1001,11 +1002,12 @@ const tooLarge = (message: string) => fail('failure', 'validation_failed', messa
  *   `more` 开头写明还有几条没列全、去哪里读。没有另加的一段就不会让位。
  */
 export function layoutTaskBrief(
-  task: BriefTask,
+  given: BriefTask,
   events: readonly TaskEventOut[],
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
+  const task = { ...given, contract: handedContract(given.basis, given.contract) }
   const plain = layoutWith(task, events, principal, options, null)
   if (!plain.ok || options.extra === undefined) return plain.ok ? ok(plain.data.brief) : plain
   // 多出的 1 个字节：并进来时去掉一对花括号、加一个逗号。

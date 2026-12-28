@@ -88,6 +88,7 @@ import {
 import { PINNED_GENERAL } from '../../core/test/helpers.ts'
 import { ENTRY_UNRECORDED, entryProblem } from '../src/chat/entry.ts'
 import type {
+  ChatAsked,
   ChatCard,
   ChatMessage,
   ChatRecipient,
@@ -1010,7 +1011,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       leftovers.delete(workspace)
       return ok({ setting: settingOf(workspace), note: noteNow() })
     },
-    pack: async (turn, base) => () => {
+    pack: async (turn, base, rule) => () => {
       const s = usableEntry(turn.workspace)
       if (s?.role !== turn.role) return notEntry()
       const names = canSendTo(turn.workspace, s)
@@ -1025,7 +1026,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const pack: EntryPack = {
         ...base,
         kind: 'entry',
-        rule: entryRule(60),
+        ...(rule ? { rule: entryRule(60) } : {}),
         roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
           const name = short(r.name, ENTRY_WHAT_MAX)
           return [r.id, `${heldBy(r.id)}/1`, r.notifiable ? name : `${name}，${ENTRY_NO_NOTICE}`]
@@ -1170,7 +1171,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       .sort((a, b) => a.wait_seq - b.wait_seq)
   const packNow = async (
     caller: RoleCaller,
-    i: TurnClaim & { seen?: string | undefined },
+    i: TurnClaim & ChatAsked,
   ): Promise<Result<ChatClaimData>> => {
     /** 还是这一次、还是这份凭据领的，它也还能进这个项目。 */
     const mine = (): Result<{ chat: FakeChat; turn: FakeTurn }> => {
@@ -1190,7 +1191,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const { chat, turn } = before.data
     const base = packOf(chat, turn, caller, i.claim_id, i.seen)
     const pack = turn.entry
-      ? (await entry.pack(turn, base))()
+      ? (await entry.pack(turn, base, i.rule === true))()
       : await Promise.resolve(ok(layoutChatPack(base)))
     const after = mine()
     return after.ok ? pack : after
@@ -1540,6 +1541,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         entry: settingOf(workspace),
       })
     },
+    waiting(caller, at) {
+      sweep(at)
+      const me = caller.principal.id
+      return offline.has(me) || answering(me) ? 0 : waitingFor(me).length
+    },
     claimNext(caller, at) {
       sweep(at)
       const me = caller.principal.id
@@ -1550,7 +1556,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       return ok(take(chats.get(turn.chat_id) as FakeChat, turn, caller))
     },
     pack: packNow,
-    async claim(caller, { turn_id, at, seen }) {
+    async claim(caller, { turn_id, at, ...asked }) {
       const hit = findTurn(turn_id, at)
       if (hit?.turn.role !== caller.principal.id) return gone()
       const { chat, turn } = hit
@@ -1563,7 +1569,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
             ? `你手上还有一轮没回，先回了再领：${busy.turn_id}`
             : '你手上还有一轮没结束，暂时不能领，过一会儿再来',
         )
-      return packNow(caller, { ...take(chat, turn, caller), seen })
+      return packNow(caller, { ...take(chat, turn, caller), ...asked })
     },
     async report(caller, { turn_id, at, body }) {
       const hit = findTurn(turn_id, at)

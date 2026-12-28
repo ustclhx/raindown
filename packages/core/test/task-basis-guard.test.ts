@@ -32,6 +32,10 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     [1, '总入口的包里只列它自己从这个对话派出去的'],
   "core/src/principals/brief.ts: const byEntry = basis?.kind === 'relayed' || (basis?.kind === 'chat' && basis.via === 'entry')":
     [1, '总入口派的，说明里写明只做标题那一份'],
+  "core/src/principals/brief.ts: if (basis?.kind !== 'relayed') return contract": [
+    1,
+    '总入口转告的要求给别人看之前先遮蔽',
+  ],
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
