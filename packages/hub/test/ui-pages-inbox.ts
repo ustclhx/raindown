@@ -1,4 +1,5 @@
 import { WS } from './delivery-fixtures.ts'
+import { FLOW_FAKE } from './flow-fake.ts'
 import { approveFields, type UiEnv } from './ui-fixtures.ts'
 import type { PageWorld, UiPage } from './ui-pages.ts'
 
@@ -84,6 +85,14 @@ async function prepare({ o, u }: PageWorld): Promise<Ready> {
         { actor: 'hub' },
       ),
     )
+  // 工作流停下来等使用者定：按钮去那次运行，正文里不留地址。
+  remind('flow.demo', {
+    source: 'flow',
+    source_ref: FLOW_FAKE.runs.two_pauses,
+    level: 'interrupt',
+    title: '等你定：写一份方案',
+    body: `示例甲（aa） 报失败：额度用完\n去处理：/ui/runs/${FLOW_FAKE.runs.two_pauses}`,
+  })
   // 以前的隔离检查留下的提醒：只能看、能收起。
   remind('demo.isolation', {
     source: 'isolation',
