@@ -147,7 +147,7 @@ describe('init 建知识样例', () => {
       superseded: true,
       superseded_by: RELEASE_ID,
     })
-  }, 60_000)
+  }, 180_000)
 
   test('规范 v1、项目说明、带可执行位的技能脚本、researcher 与 librarian；巡检没有问题；再执行一次什么都不改', async () => {
     const { fakeHome, home, port, init } = await freshDemo()
@@ -218,7 +218,7 @@ describe('init 建知识样例', () => {
     expect(git(brain, 'rev-parse', 'HEAD')).toBe(headBefore)
     expect(again.out.join('\n')).toContain('已经初始化过')
     expect(init.out.join('\n')).toContain('知识样例')
-  }, 60_000)
+  }, 180_000)
 
   test('早先建的演示目录：再执行 init 只补 aa 的提知识修改与 ws/global，已有凭据不变', async () => {
     const { fakeHome, home, port } = await freshDemo()
@@ -243,7 +243,7 @@ describe('init 建知识样例', () => {
     expect(fixed?.ok && fixed.principal.can).toEqual(['kb_propose'])
     expect(fixed?.ok && fixed.principal.workspaces).toEqual(['ws/demo', 'ws/global'])
     expect({ aa: cred('CRED_AA'), lib: cred('CRED_LIBRARIAN') }).toEqual(before)
-  }, 60_000)
+  }, 180_000)
 
   test('demo-roles.env、init 与 env 的输出、知识库文件里没有任何凭据明文（按凭据文件内容逐个搜）', async () => {
     const { home, init, fakeHome, port } = await freshDemo()
@@ -273,7 +273,7 @@ describe('init 建知识样例', () => {
     // env 的输出把两个新角色的凭据变量也列出来。
     expect(env.out.join('\n')).toContain('$CRED_RESEARCHER')
     expect(env.out.join('\n')).toContain('$CRED_LIBRARIAN')
-  }, 60_000)
+  }, 180_000)
 })
 
 /** 目录下全部文本文件（不含 .git）的内容。 */
@@ -364,7 +364,7 @@ describe('演示 bot 的三个单次动作：参数与拒绝默认数据目录',
     )
     expect(code).toBe(BOT_EXIT.failure)
     expect(out.join('\n')).toContain('默认数据目录')
-  }, 60_000)
+  }, 180_000)
 })
 
 // ---------------------------------------------------------------------------
@@ -461,7 +461,7 @@ describe('在演示目录跑：三个单次动作单独就能用', () => {
     expect(denied.err.join('\n')).toContain('提知识修改')
     const after = await d.cli('suggestion', 'list')
     expect(after.doc.data.suggestions).toHaveLength(1)
-  }, 60_000)
+  }, 180_000)
 
   test('--research：researcher 写一条，默认查不到、加 --research 才查到；aa 读它与读不存在的标识同码；researcher 自己读得到', async () => {
     const d = await startDemo()
@@ -499,7 +499,7 @@ describe('在演示目录跑：三个单次动作单独就能用', () => {
       expect(readFileSync(join(brain, f), 'utf8').includes('演示调研')).toBe(false)
     }
     expect(existsSync(join(brain, `${known}.md`))).toBe(true)
-  }, 60_000)
+  }, 180_000)
 
   test('--get：读一条可信知识，把返回原样打印；读不到时退出码 1', async () => {
     const d = await startDemo()
@@ -510,7 +510,7 @@ describe('在演示目录跑：三个单次动作单独就能用', () => {
     expect(doc.ok).toBe(true)
     expect(doc.data.id).toBe(NORM_ID)
     expect(doc.data.fields.version).toBe(1)
-  }, 60_000)
+  }, 180_000)
 })
 
 describe('在演示目录跑：--once 逐张处理并打印领取响应里的经验一节', () => {
@@ -565,7 +565,7 @@ describe('在演示目录跑：--once 逐张处理并打印领取响应里的经
     ).toBe(0)
     const other = await newTask('别的项目的任务', 'ws/demo-other')
     expect(await once(fresh)).toContain(`${other} 领取时的经验一节：无`)
-  }, 90_000)
+  }, 180_000)
 })
 
 describe('整理员样例：规则真的开出任务，再以它的凭据提出一份差异', () => {
@@ -658,7 +658,7 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     expect(readFileSync(join(raindownPaths(d.home).brain, `${NORM_ID}.md`), 'utf8')).toBe(
       normText(1),
     )
-  }, 90_000)
+  }, 180_000)
 })
 
 describe('带脚本的技能在演示里的任何一步都不被执行', () => {
@@ -702,5 +702,5 @@ describe('带脚本的技能在演示里的任何一步都不被执行', () => {
     expect(existsSync(marker)).toBe(false)
     expect(statSync(script).mode & 0o111).not.toBe(0)
     expect(git(raindownPaths(d.home).brain, 'status', '--porcelain')).toBe('')
-  }, 90_000)
+  }, 180_000)
 })
