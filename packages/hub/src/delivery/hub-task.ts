@@ -18,7 +18,7 @@ import type { EventInput } from '../ledger/store.ts'
  * 中枢建的交付任务：都由中枢写入（写入者 `hub`），只读、负责人是使用者本人、指给一个角色。分两种：
  * - 按规则开的 `hubTaskCreated`（add-observations-and-triage D14）：分诊、定时、审查，指给规则主人，必带自动化来源；
  *   外部数据源引出的带来源标记，审查任务带 `review_of`。
- * - 按来源开的 `basisTaskCreated`（add-task-sharing-rules D1）：工作流的步骤，带 `basis`。
+ * - 按来源开的 `basisTaskCreated`（add-task-sharing-rules D1）：工作流的步骤、规范复核，带 `basis`。
  *
  * 只生成事件，不写账本：调用方用 `ledger.append(draft, { actor: 'hub' })` 写入，写入收口照常核对分组、
  * 指派、审查对象等约束（`hub/src/ledger/observation-checks.ts`）。
@@ -132,11 +132,11 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
 }
 
 /**
- * 按来源开的任务（add-task-sharing-rules D1）：中枢只为工作流的步骤这样开，指给位置上的人，不带自动化来源。
- * 上游带外部标记的，调用方把推出来的标记一起给。
+ * 按来源开的任务（add-task-sharing-rules D1）：中枢为工作流的步骤和规范复核这样开，指给位置上的人、复核的角色，
+ * 不带自动化来源。上游或被核的带外部标记的，调用方把推出来的标记一起给。
  */
 export interface BasisTaskInput extends CommonInput {
-  basis: Extract<TaskBasis, { kind: 'flow' }>
+  basis: Extract<TaskBasis, { kind: 'flow' | 'norm_review' }>
   provenance?: Provenance
 }
 

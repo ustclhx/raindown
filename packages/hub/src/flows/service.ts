@@ -20,8 +20,10 @@ import {
   flowSeats,
   flowTemplates,
   hasActCapability,
+  isOwnerStep,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
+  localDate,
   type Moves,
   nextMoves,
   ok,
@@ -40,7 +42,9 @@ import {
   type SeatState,
   samePause,
   seatUnfit,
+  stepDeliverable,
   type TaskView,
+  taskKnowledgeOf,
   USER_ACTOR,
 } from '@raindown/core'
 import { z } from 'zod'
@@ -48,6 +52,7 @@ import { isClaimDue } from '../delivery/expiry.ts'
 import type { DeliveryHooks, HookRefusal, SettleFn } from '../delivery/hooks.ts'
 import { startOfLocalDay } from '../inbox/cadence.ts'
 import type { FlowPending } from '../ledger/flow.ts'
+import { roleNorms } from '../ledger/norm-reviews.ts'
 import { spokenSecret } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
@@ -299,6 +304,40 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const hasSecret = (field: string) =>
     fail('failure', 'secret_detected', `「${field}」里有密钥，没有收。请删掉密钥再写`, { field })
 
+  /** 哪一步适用要由角色核的规范，或者规范说不清：步骤之间不能复核，开始前就说（add-playbook-pages P8）。 */
+  function normsProblem(
+    def: FlowDefinition,
+    workspace: string,
+    made: FlowMaterials,
+    at: number,
+  ): Result<never> | null {
+    const found: string[] = []
+    for (const step of def.steps) {
+      if (isOwnerStep(step)) continue
+      const fixed = taskKnowledgeOf(made.knowledge, {
+        workspace,
+        deliverable: stepDeliverable(def.id, step),
+        today: localDate(new Date(at)),
+        creator: { kind: 'user' },
+      })
+      if (!fixed.ok) {
+        const { error } = fixed
+        return error.code === 'norms_unclear'
+          ? { ok: false, error: { ...error, message: `「${step.goal}」这一步：${error.message}` } }
+          : fixed
+      }
+      for (const { pin, role } of roleNorms(fixed.data))
+        found.push(`「${step.goal}」这一步适用规范 ${pin.id}，要由 ${role} 核`)
+    }
+    return found.length === 0
+      ? null
+      : fail(
+          'failure',
+          'invalid_flow',
+          `${found.join('；')}。这一版工作流还不能让角色复核，没有开跑`,
+        )
+  }
+
   const start: FlowService['start'] = async (input) => {
     const { workspace, flow, version } = input
     // 照原样存、照原样比：不先遮，不然两段不同的话遮完一样，会当成同一次。
@@ -348,6 +387,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           `这个项目已经有 ${FLOW_RUNS_PER_WORKSPACE} 次在跑，等一次结束再开`,
         )
       const at = snap.now
+      const unready = normsProblem(definition, workspace, made, at)
+      if (unready !== null) return unready
       const day = (n: number) => new Date(startOfLocalDay(at, n)).toISOString()
       const used = ledger.flowSeatsBetween(workspace, day(0), day(1))
       const seats = flowSeats(definition)

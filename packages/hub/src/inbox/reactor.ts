@@ -239,16 +239,21 @@ const AWAIT_STARTED: Readonly<Record<string, string>> = {
 export function awaitBody(p: {
   role: string
   started: string
+  /** 是中枢退回的（规范没做到），不是使用者。 */
+  by_hub: boolean
   since: string
   advice: AwaitAdvice
   overdue_at: string
   flow?: FlowReminder | undefined
 }): string {
   const waited = Math.floor((Date.parse(p.overdue_at) - Date.parse(p.since)) / 60_000)
+  const began = p.by_hub
+    ? `${localMinute(p.since)}，它交的结果有规范没做到，自动退回了`
+    : `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}`
   return clipText(
     [
       '来源：没来取',
-      `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}，${p.flow ? `${p.flow.name} ` : `角色 ${p.role} `}等了 ${waited} 分钟还没来取。`,
+      `${began}，${p.flow ? `${p.flow.name} ` : `角色 ${p.role} `}等了 ${waited} 分钟还没来取。`,
       p.advice,
       p.flow ? `不想等的话，${FLOW_WAYS}` : '不想等的话，可以在任务页转给别的角色，或者自己接管。',
       `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
@@ -610,6 +615,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         ? awaitBody({
             role,
             started: queued.type,
+            by_hub: queued.actor === 'hub',
             since: queued.ts,
             overdue_at: e.ts,
             advice: awaitAdvice(task, events, claim_id),

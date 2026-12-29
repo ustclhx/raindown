@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { type SubmissionActs, signOffReason } from './auto-accept.ts'
-import type { LedgerEvent } from './events.ts'
-import type { EvidenceStatus } from './observation-events.ts'
+import type { EventPayload, LedgerEvent } from './events.ts'
+import { type EvidenceStatus, HUB_PROBE_CHECKER } from './observation-events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
@@ -103,6 +103,18 @@ export const PICKUP_OVERDUE_STAGE_NOTE = '通知后没人来领'
 /** 等它来取、还没提醒使用者时"工作中"的说明（add-bot-connect D16）。 */
 export const AWAITING_PICKUP_STAGE_NOTE = '等它来取'
 
+/** 建单时固定的规范由哪几个角色核；约定里有中枢取证的不算。 */
+function reviewersIn(events: readonly StageEvent[]): string[] {
+  const created = events.find((e) => e.type === 'task.created')?.payload as
+    | Partial<EventPayload<'task.created'>>
+    | undefined
+  if (created?.deliverable?.spec.checks.some((c) => c.checker === HUB_PROBE_CHECKER)) return []
+  const roles = (created?.knowledge?.norms ?? []).flatMap((n) =>
+    n.check.kind === 'reviewer' ? [n.check.role] : [],
+  )
+  return [...new Set(roles)]
+}
+
 /** 没来取的说法，按这一轮是怎么来的（add-bot-connect D16）：阶段说明、任务页和收件箱标题共用。 */
 export function awaitOverdueText(roundType: string | undefined): string {
   switch (roundType) {
@@ -117,8 +129,14 @@ export function awaitOverdueText(roundType: string | undefined): string {
   }
 }
 
+/** 等规范复核时"工作中"的说明（add-playbook-pages P7）：写在等哪几个角色。 */
+export const reviewingStageNote = (reviewers: readonly string[]): string =>
+  `在等 ${reviewers.join('、')} 核规范`
+
 /**
  * 阶段的补充说明，没有为 null（领取到期、其余阶段都没有）：
+ * - 等规范复核：在等哪几个角色。`reviewers` 是还没核完的；手上没有的（命令行）从 `events` 里建单时固定的规范取，
+ *   这时另有取证在查的分不清是在等哪个，不写；
  * - 待领且"等你安排"只可能是没人来领，按状态和阶段即可判断；
  * - 等它来取（进行中而计时暂停着）：还没提醒时是"等它来取"，提醒之后按这一轮是回答、退回还是转给它来写。
  *   这一项要 `events`（这张任务的事件，按序号升序）；列表里没有事件，写"没见它来取"。
@@ -127,7 +145,10 @@ export function taskStageNote(
   task: Pick<TaskView, 'status' | 'claim'>,
   stage: TaskStage | null | undefined,
   events: readonly StageEvent[] = [],
+  reviewers: readonly string[] = reviewersIn(events),
 ): string | null {
+  if (task.status === 'verifying')
+    return stage === 'working' && reviewers.length > 0 ? reviewingStageNote(reviewers) : null
   if (awaitingPickup(task)) {
     if (stage === 'working') return AWAITING_PICKUP_STAGE_NOTE
     return stage === 'waiting-human-reassign'
@@ -145,13 +166,15 @@ export function taskStageNote(
  * 2. 提问与其他卡住都由使用者解开，一律算等人回答；
  * 3. 待领且这一轮记下了没人来领，也是"等你安排"（说明写"通知后没人来领"）；其余待领是"待领"；
  * 4. 等它来取、已经提醒过使用者的，也是"等你安排"（说明按这一轮怎么来的写）；还没提醒的是"工作中"；
- * 5. 等验收一律等使用者，除非这张任务没要求亲自看、只在等中枢查完（`evidence` 是当前取证状态）。
+ * 5. 等验收一律等使用者，除非还有角色在核规范（`reviewing`），或这张任务没要求亲自看、只在等中枢查完
+ *    （`evidence` 是当前取证状态）：这两种是"工作中"。
  */
 function deliveryStage(
   task: TaskView,
   events: readonly LedgerEvent[],
   evidence: Pick<EvidenceStatus, 'outcome'> | null,
   acts: SubmissionActs | undefined,
+  reviewing: boolean,
 ): TaskStage {
   if (task.status === 'blocked' && task.blocked?.reason === 'claim_expired') {
     return 'waiting-human-reassign'
@@ -161,6 +184,7 @@ function deliveryStage(
     return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'unclaimed'
   }
   if (task.status === 'verifying') {
+    if (reviewing) return 'working'
     // 等验收的结果单已过当场检查；没要求亲自看、只差中枢查完的不找使用者（add-auto-accept D1）。
     const onlyEvidence =
       signOffReason(task.contract, task.deliverable, acts) === null &&
@@ -181,11 +205,19 @@ export function taskStage(
     evidence?: Pick<EvidenceStatus, 'outcome'> | null
     /** 等验收的那一份里写的重要的事对下来怎样；没有不写。 */
     acts?: SubmissionActs | undefined
+    /** 等验收的那一份还有没有角色在核规范。 */
+    reviewing?: boolean
   } = {},
 ): TaskStage | null {
   if (isTerminalStatus(task.status)) return null
   const events = (options.events ?? [])
     .filter((event) => event.task_id === task.id)
     .sort((a, b) => a.seq - b.seq)
-  return deliveryStage(task, events, options.evidence ?? null, options.acts)
+  return deliveryStage(
+    task,
+    events,
+    options.evidence ?? null,
+    options.acts,
+    options.reviewing === true,
+  )
 }

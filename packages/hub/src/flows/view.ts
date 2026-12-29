@@ -242,8 +242,19 @@ export function runReader(v: ViewInput) {
       }
       case 'back_exhausted': {
         const { backs, seats } = stateAt(pause.step)
+        const unchecked = new Set(seats.flatMap((s) => sheetOf(s.submission_id)?.unchecked ?? []))
         const sheet = sheetOf(seats[0]?.submission_id ?? null)
-        return `已经退回改过 ${backs} 次，${called(sheet?.who ?? '')} 还是说要改：${wordsOf(sheet)}`
+        const said = [
+          ...(unchecked.size === 0
+            ? []
+            : [`${goalAt(pause.step)}交了，有规范没核过：${[...unchecked].join('；')}`]),
+          ...(problemOf({ op: 'once_more', step: pause.step }) === null || unchecked.size === 0
+            ? [
+                `已经退回改过 ${backs} 次，${called(sheet?.who ?? '')} 还是说要改：${wordsOf(sheet)}`,
+              ]
+            : []),
+        ]
+        return said.join('。')
       }
       case 'deadline': {
         const left = state.steps
@@ -288,11 +299,11 @@ export function runReader(v: ViewInput) {
         return shortOf(pause.step).lost.map((l) => swap(l.step, l.seat))
       case 'back_exhausted': {
         const { step } = pause
-        return (['once_more', 'use_as_is'] as const).map((op) => ({
-          op,
-          step,
-          blocked: problemOf({ op, step }),
-        }))
+        return (['once_more', 'use_as_is'] as const).flatMap((op) => {
+          const blocked = problemOf({ op, step })
+          // 没说要改的，"再改一次"用不上：退回重做在那一份自己的按钮里。
+          return op === 'once_more' && blocked !== null ? [] : [{ op, step, blocked }]
+        })
       }
       case 'deadline':
         return [{ op: 'more_time', blocked: problemOf({ op: 'more_time', hours: 1 }) }]

@@ -33,22 +33,32 @@ export function autoAcceptedMark(
     : {}
 }
 
-/** 阶段要看的取证状态：只有等验收的任务用得上（add-auto-accept D1），其余不查。 */
+/** 等验收的这一份还在等什么：中枢取证的状态，和还没核完规范的角色。 */
+export interface StageEvidence {
+  evidence: Pick<EvidenceStatus, 'outcome'> | null
+  reviewers: string[]
+}
+/** 只有等验收的任务用得上（add-auto-accept D1），其余不查。 */
 export function stageEvidence(
   ledger: Pick<LedgerStore, 'taskObservation'>,
   task: TaskView,
-): Pick<EvidenceStatus, 'outcome'> | null {
+): StageEvidence | null {
   if (task.status !== 'verifying') return null
-  return ledger.taskObservation(task.id)?.evidence ?? null
+  return ledger.taskObservation(task.id)
 }
 
 /** 已持有该任务全部事件（按 seq 升序）时直接派生，不再读账本。 */
 export function stageFromEvents(
   task: TaskView,
   events: readonly LedgerEvent[],
-  evidence: Pick<EvidenceStatus, 'outcome'> | null,
+  waiting: StageEvidence | null,
 ) {
   // 交的时候写的重要的事对下来怎样：都点过头的不再等使用者看，有对不上的要看。
   const acts = task.status === 'verifying' ? actsOf(submittedVerdict(events)) : undefined
-  return taskStage(task, { events, evidence, acts })
+  return taskStage(task, {
+    events,
+    evidence: waiting?.evidence ?? null,
+    acts,
+    reviewing: (waiting?.reviewers.length ?? 0) > 0,
+  })
 }

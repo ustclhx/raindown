@@ -29,6 +29,7 @@ import {
   type ListTasksData,
   layoutTaskBrief,
   listTasksQuery,
+  loadPrincipalSync,
   loadWorkspaces,
   mustRead,
   ok,
@@ -76,7 +77,8 @@ import {
 } from '@raindown/core'
 import { awaitPickupFallback, awaitPickupOf } from '../delivery/await-pickup.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
-import { rulesOf, runPageOnly } from '../delivery/run-page.ts'
+import { afterReview, dropReviews } from '../delivery/norm-review.ts'
+import { fixedRoleOnly, rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
@@ -547,6 +549,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       )
     const elsewhere = runPageOnly(task)
     if (elsewhere) return elsewhere
+    const fixed = fixedRoleOnly(task)
+    if (fixed !== null)
+      return fail('failure', 'invalid_transition', fixed, {
+        from: task.status,
+        type: 'task.requeued',
+      })
     if (task.status !== 'failed') return notFailed(task)
     // 叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这次失败的事件序号，本人重试时异步读原合同
     // 指派的角色文件，读完在同一个写事务里重取任务、核对仍是同一次失败再写入。读文件期间被别人重试、
@@ -833,10 +841,16 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           },
         )
       }
-      const r = ledger.append(
-        { ...base, type: 'task.cancelled', payload: reason },
-        { actor: opts.actor },
-      )
+      // 取消的是规范复核，接着看原任务；取消的是原任务，把它没结束的复核一起收掉（add-playbook-pages P7）。
+      const roleNow = (role: string) => loadPrincipalSync(o.home, role)
+      const more = [
+        ...afterReview(ledger, roleNow, id, { how: 'cancelled' }),
+        ...dropReviews(ledger, task),
+      ]
+      const r = ledger.appendMany([{ ...base, type: 'task.cancelled', payload: reason }, ...more], {
+        actor: opts.actor,
+        actors: [opts.actor, ...more.map(() => 'hub')],
+      })
       if (!r.ok) return r
       const after = ledger.getTask(id)
       return after ? ok({ task: after }) : notFound(id)

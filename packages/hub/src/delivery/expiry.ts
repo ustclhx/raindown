@@ -1,8 +1,9 @@
-import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
+import { type ClaimView, loadPrincipalSync, ok, type Result, type TaskView } from '@raindown/core'
 import { expireTurns, remindUnclaimed } from '../chat/expiry.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
+import { lapseReview, NO_ROLE_FILES, type ReviewLedger, type RoleNow } from './norm-review.ts'
 import { sweepAwaitPickup, sweepPickupOverdue, type WaitedMs } from './pickup-overdue.ts'
 
 /**
@@ -26,22 +27,26 @@ export const isClaimDue = (claim: ClaimView, nowMs: number): boolean =>
   Date.parse(claim.due_at) <= nowMs
 
 /**
- * 写一条 `task.claim_expired`：写入者 `hub`，事件时间就是这次裁决的 `at`。
+ * 写一条 `task.claim_expired`：写入者 `hub`，事件时间就是这次裁决的 `at`；是规范复核的，同批取消它。
  * 调用方已在同一次同步裁决里判定这条有效领取到期。
  */
 export function writeClaimExpiry(
-  ledger: Pick<LedgerStore, 'append'>,
+  ledger: Pick<LedgerStore, 'appendMany'> & ReviewLedger,
+  roleNow: RoleNow,
   task: Pick<TaskView, 'id' | 'workspace'>,
   claim: ClaimView,
   at: number,
 ): Result<null> {
-  const written = ledger.append(
-    {
-      type: 'task.claim_expired',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: { claim_id: claim.claim_id, due_at: claim.due_at as string },
-    },
+  const written = ledger.appendMany(
+    [
+      {
+        type: 'task.claim_expired',
+        task_id: task.id,
+        workspace: task.workspace,
+        payload: { claim_id: claim.claim_id, due_at: claim.due_at as string },
+      },
+      ...lapseReview(ledger, roleNow, task, 'expired'),
+    ],
     { actor: 'hub', at },
   )
   return written.ok ? ok(null) : written
@@ -52,16 +57,17 @@ export function writeClaimExpiry(
  * 某一张写失败时记下任务编号与错误码，继续下一张；它仍是有效领取，下一轮照常重试。
  */
 export function sweepExpiredClaims(
-  ledger: Pick<LedgerStore, 'append' | 'listTasks'>,
+  ledger: Pick<LedgerStore, 'appendMany' | 'listTasks'> & ReviewLedger,
   now: () => number,
   logger?: { warn(message: string, detail?: unknown): void },
+  roleNow: RoleNow = NO_ROLE_FILES,
 ): number {
   const at = now()
   let written = 0
   for (const task of ledger.listTasks({ status: 'running', limit: -1 })) {
     const claim = task.claim
     if (!claim || !isClaimDue(claim, at)) continue
-    const r = writeClaimExpiry(ledger, task, claim, at)
+    const r = writeClaimExpiry(ledger, roleNow, task, claim, at)
     if (r.ok) written++
     else logger?.warn('领取到期写入失败', { task_id: task.id, code: r.error.code })
   }
@@ -102,13 +108,16 @@ function chatSteps(
 export function startClaimExpiry(o: {
   ledger: Pick<
     LedgerStore,
-    | 'append'
+    | 'appendMany'
     | 'listTasks'
     | 'pickupOverdueCandidates'
     | 'awaitPickupCandidates'
     | 'taskRound'
     | 'withTaskSnapshot'
-  >
+  > &
+    ReviewLedger
+  /** 数据目录：规范复核到时间了要退回原任务的，等它来取多久看角色文件。 */
+  home: string
   clock: Pick<HubClock, 'now' | 'setTimeout'>
   logger?: { warn(message: string, detail?: unknown): void }
   /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */
@@ -134,6 +143,7 @@ export function startClaimExpiry(o: {
   } | null
 }): () => Promise<void> {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
+  const roleNow: RoleNow = (id) => loadPrincipalSync(o.home, id)
   const { flows } = o
   let advancing: Promise<void> | null = null
   const advance = (run: () => Promise<void>) => {
@@ -145,11 +155,11 @@ export function startClaimExpiry(o: {
   }
   const steps: [string, () => unknown][] = [
     ...(o.approvals ? [['补关点头', () => o.approvals?.sweep()] as [string, () => unknown]] : []),
-    ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
+    ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger, roleNow)],
     ...(flows ? [['工作流的推进', () => advance(flows)] as [string, () => unknown]] : []),
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
-    ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],
-    ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited)],
+    ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited, roleNow)],
+    ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited, roleNow)],
     ...(o.chat ? chatSteps(o.chat, () => o.clock.now(), o.logger) : []),
     ...(o.configSync ? [['配置核对', o.configSync] as [string, () => unknown]] : []),
   ]

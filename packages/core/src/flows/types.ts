@@ -67,11 +67,12 @@ export type FlowFact =
   /**
    * `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。`external` 是交的那一刻这张任务累计的
    * 标记，不只是这条事件带的：提问时、重做的上游带来的都在内。给下游用；核这张任务自己换给谁，看
-   * `RunFacts.external`。
+   * `RunFacts.external`。`unchecked` 是这张任务的规范里没有核过的，一条一句，给使用者看；没有时不写。
    */
   | TaskFact<
       'submitted',
       {
+        unchecked?: readonly string[]
         role: string
         submission_id: string
         choices: Record<string, string>

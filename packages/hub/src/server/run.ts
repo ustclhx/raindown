@@ -930,6 +930,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
       // 同一次清扫里接着检查没人来领、没来取（add-bot-access D13、add-bot-connect D16）。
       stopClaimExpiry = startClaimExpiry({
+        home: options.home,
         ledger,
         clock,
         logger,

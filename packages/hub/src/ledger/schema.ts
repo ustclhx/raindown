@@ -353,6 +353,11 @@ CREATE INDEX IF NOT EXISTS events_review_of ON events
   (json_extract(payload_json, '$.review_of.task'), seq)
   WHERE type = 'task.created';
 
+-- 规范复核按原任务查（add-playbook-pages P7）：每次看一张等验收的任务都要问它的复核完了没有。
+CREATE INDEX IF NOT EXISTS events_norm_review_of ON events
+  (json_extract(payload_json, '$.basis.task'), seq)
+  WHERE type = 'task.created';
+
 -- 监测状态（add-observations-and-triage D10）：状态键（主人，规则，条件摘要，对象摘要）→ 正常或越线。
 -- 只由 observation.crossed / recovered 派生；n 是最近一次越线用的条数（恢复要用同一个 n）。
 CREATE TABLE IF NOT EXISTS monitor_states (
