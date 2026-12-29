@@ -26,6 +26,7 @@ import {
 } from '../packages/core/src/kb/schema.ts'
 import { SKILLS_PER_TASK_MAX } from '../packages/core/src/kb/skills.ts'
 import { CAPABILITIES } from '../packages/core/src/principals/types.ts'
+import { OPENED } from '../packages/hub/test/web-wording.ts'
 import { LIBRARIAN_RULES, PLAYBOOK_SAMPLES } from './demo-knowledge.ts'
 import { DEMO_ROLES } from './demo-observations.ts'
 
@@ -140,13 +141,8 @@ test('做法、规范、资料库页的样例：文档里的就是演示环境�
   expect(absent.map((x) => x.id)).toEqual([])
 })
 
-/** 应写“建任务”。不算的：打开任务页、开了“建任务”能力、开一张申请、开一次工作流。 */
-const OPENED =
-  /(?<!打)开(?:了|过|过的|的|了哪些)?任务|开了 ?.{0,24}张任务|开单|开不了单|开(?:分诊|定时|审查)|自动化开的|自动开的|由别的触发开|最多开几张|只开 ?[1一] ?张|开一?张[^申]{0,12}任务/
 /** 别的旧叫法。现在写：按哪几页做、只提醒／由程序核／由角色核、要你签收、按建任务时的版本。 */
 const RENAMED = /规范与技能|需要人核对|人工确认|按(?:建立|开单)时的版本|左侧的\*\*对话/
-/** 照抄网页上的字：网页改了，文档跟着改。 */
-const PAGE_WORDS = ['这次重交没有开审查：今天的审查额度用完了']
 
 test('文档里没有改掉的旧叫法', () => {
   const dir = new URL('../docs/', import.meta.url)
@@ -156,20 +152,19 @@ test('文档里没有改掉的旧叫法', () => {
       read(f)
         .split('\n')
         .flatMap((line, i) => {
-          const own = PAGE_WORDS.reduce((s, w) => s.replaceAll(w, ''), line)
-          const hit = OPENED.exec(own) ?? RENAMED.exec(own)
+          const hit = OPENED.exec(line) ?? RENAMED.exec(line)
           return hit ? [`${f}:${i + 1} ${hit[0]}`] : []
         }),
     )
   expect(found).toEqual([])
 })
 
-test('命令行、接口、日报、推送给人看的文字都写建任务，不写开任务', () => {
-  // 网页的字在 hub/src/ui，由网页自己的检查管；注释不是给人看的，不查。
+test('网页、命令行、接口、日报、推送给人看的文字都写建任务，不写开任务', () => {
+  // 注释不是给人看的，不查。
   const root = join(import.meta.dir, '..', 'packages')
-  const found = ['core', 'cli', 'mcp', 'hub'].flatMap((pkg) =>
+  const found = ['core', 'cli', 'mcp', 'hub', 'ui'].flatMap((pkg) =>
     readdirSync(join(root, pkg, 'src'), { recursive: true, encoding: 'utf8' })
-      .filter((f) => /\.tsx?$/.test(f) && !(pkg === 'hub' && f.startsWith('ui/')))
+      .filter((f) => /\.tsx?$/.test(f))
       .flatMap((f) =>
         readFileSync(join(root, pkg, 'src', f), 'utf8')
           .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ''))

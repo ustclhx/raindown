@@ -764,11 +764,11 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
     )
   const view = async () => (await page(e, '/ui/roles/watcher')).text
   fire()
-  expect((await view()).includes('今天有满足条件却没开成的')).toBe(true)
+  expect((await view()).includes('今天有满足条件却没建成的')).toBe(true)
   ready = true
   clock.advance(1000)
   fire()
-  expect((await view()).includes('今天已开满 1 张')).toBe(true)
+  expect((await view()).includes('今天已建满 1 张')).toBe(true)
   const task = e.store.listTasks({ limit: -1 })[0]
   if (!task) throw new Error('没有开任务')
   expect((await e.post(`/ui/tasks/${task.id}/cancel`, {})).status).toBe(303)
@@ -776,11 +776,11 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
   fire()
   set(2)
   const raised = await view()
-  expect(raised.includes('今天已开满')).toBe(false)
+  expect(raised.includes('今天已建满')).toBe(false)
   expect(raised.includes('当时已到每天的上限')).toBe(true)
   clock.advance(60000)
   const next = await page(e, '/ui/roles/watcher')
-  expect(next.html.includes('data-rule-today="0"') && !next.text.includes('没开成的')).toBe(true)
+  expect(next.html.includes('data-rule-today="0"') && !next.text.includes('没建成的')).toBe(true)
 })
 
 test('预览后角色权限和交付约定变更，批准显示两项变化，不建任务', async () => {

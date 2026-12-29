@@ -105,7 +105,7 @@ describe('知识页的"自动生效"', () => {
     const trial = await open(HOME)
     expect(trial.text).toContain('已经攒了 49 条，其中 1 条内容有误，还差 1 条')
     expect(has(trial.html, 'data-form="auto-on"')).toEqual([false])
-    expect(trial.text).toContain('只有新笔记、在笔记或普通资料末尾补的一段，才可能')
+    expect(trial.text).toContain('只有新笔记、在笔记或普通资源末尾补的一段，才可能')
     expect(trial.text).toContain('决策、规范、账号类始终要你批')
     const early = await u.post(`${HOME}/auto-apply`, { state: 'on' }, { handmade: true })
     expect([early.status, early.html.includes('还没到能开启的时候，这次没有开启')]).toEqual([

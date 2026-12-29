@@ -869,7 +869,7 @@ describe('原任务页与审查任务页', () => {
     })
   })
 
-  test('到了上限：重交不开新审查，原任务页写"这次重交没有开审查：今天的审查额度用完了"；从没有过审查记录的任务不显示审查一节', async () => {
+  test('到了上限：重交不开新审查，原任务页写"这次重交没有建审查任务：今天的审查额度用完了"；从没有过审查记录的任务不显示审查一节', async () => {
     const env = await start()
     setRules(env.h, SPECS.reviewer as WakeRoleSpec, [reviewRule({ per_day: 1 })])
     const { t, s, r } = await reviewed(env)
@@ -898,7 +898,7 @@ describe('原任务页与审查任务页', () => {
     const get = await browser(env.h)
     const page = await get(`/ui/tasks/${t}`)
     checks({
-      写明上限: page.text.includes('这次重交没有开审查：今天的审查额度用完了'),
+      写明上限: page.text.includes('这次重交没有建审查任务：今天的审查额度用完了'),
       被取代: page.text.includes('已被新的结果单取代'),
     })
     // 本人交的任务从没有审查记录：不显示审查一节。
