@@ -41,7 +41,7 @@ import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { demoChats, REAL_CHAT_PAGES, REAL_ENTRY_PAGES } from './ui-pages-chat.ts'
-import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES } from './ui-pages-inbox.ts'
+import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES, SCOUT } from './ui-pages-inbox.ts'
 
 /**
  * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
@@ -649,15 +649,74 @@ export async function pageWorld(port?: number) {
   const reading = await byBook('写十二月的月报')
   await readPage(reading.id, KB_BOOK)
   const written = await byBook('写十一月的月报', { owner_sign_off: true })
-  for (const id of [KB_BOOK, KB_GUIDE]) await readPage(written.id, id)
-  const wrote = await o.roleCall(2, 'POST', `/v1/tasks/${written.id}/report`, {
-    claim_id: written.claim_id,
-    status: 'ready',
-    summary: '十一月的月报写好了。',
-    fields: { report: '做成了三件事，一件没做到。', mood: '一般' },
-    idempotency_key: 'k-book',
-  })
-  if (wrote.status >= 300) throw new Error(`交月报：${wrote.text}`)
+  let keys = 0
+  const report = async (cred: number, id: string, claim_id: string, body: object) => {
+    const r = await o.roleCall(cred, 'POST', `/v1/tasks/${id}/report`, {
+      claim_id,
+      idempotency_key: `k-book-${++keys}`,
+      ...body,
+    })
+    if (r.status >= 300) throw new Error(`交结果：${r.text}`)
+  }
+  const hand = async (t: { id: string; claim_id: string }, text = '做成了三件事，一件没做到。') => {
+    for (const id of [KB_BOOK, KB_GUIDE]) await readPage(t.id, id)
+    await report(2, t.id, t.claim_id, {
+      status: 'ready',
+      summary: '这个月的月报写好了。',
+      fields: { report: text, mood: '一般' },
+    })
+  }
+  /** 复核角色领走它那张、交结论；返回复核任务的编号。 */
+  const judge = async (
+    cred: number,
+    role: string,
+    task: string,
+    result: string,
+    reason: string,
+  ) => {
+    const review = o.store.openNormReviews(task).find((r) => r.role === role)?.id
+    if (review === undefined) throw new Error(`没有给 ${role} 的复核`)
+    const got = await o.roleCall(cred, 'POST', `/v1/tasks/${review}/claim`, {})
+    if (got.status !== 200) throw new Error(`领复核：${got.text}`)
+    await report(cred, review, got.body.data.claim.claim_id, {
+      status: 'ready',
+      summary: '核过了。',
+      fields: { n1_result: result, n1_reason: reason },
+    })
+    return review
+  }
+  await hand(written)
+  const reviewing = o.store.openNormReviews(written.id)[0]?.id
+  if (reviewing === undefined) throw new Error('演示环境没有开出规范复核')
+  // 规范复核的几种结果：做到了自动完成、退了两次还没做到、没核成、刚退回。
+  const metNorms = await byBook('写十月的月报')
+  await hand(metNorms)
+  const reviewed = await judge(3, 'bot2', metNorms.id, '做到了', '每个数字后面都写了出处。')
+  const unmetNorms = await byBook('写九月的月报')
+  await hand(unmetNorms)
+  for (const again of ['第二段补了出处。', '第三段也补了出处。']) {
+    await judge(3, 'bot2', unmetNorms.id, '没做到', '收入那一段的数字没写出处。')
+    await hand(unmetNorms, again)
+  }
+  await judge(3, 'bot2', unmetNorms.id, '没做到', '退款那个数字还是没写出处。')
+  const unknownNorms = await byBook('写八月的月报')
+  await hand(unknownNorms)
+  await judge(3, 'bot2', unknownNorms.id, '核不了', '链接要登录，看不到原始数据。')
+  // 另一条由能读外部内容的角色核：它写的理由要折起来。
+  put(
+    o,
+    'norms/links-open.md',
+    normDoc(1, '链接都能打开，说的和正文一致。\n', {
+      title: '链接能打开',
+      deliverables: ['monthly-report'],
+      check: { reviewer: 'scout' },
+    }),
+  )
+  await o.commit()
+  const returnedNorms = await byBook('写七月的月报')
+  await hand(returnedNorms)
+  await judge(3, 'bot2', returnedNorms.id, '没做到', '收入那一段的数字没写出处。')
+  await judge(SCOUT, 'scout', returnedNorms.id, '没做到', '第二个链接的页面写的是另一个月。')
   put(
     o,
     `${KB_BOOK}/SKILL.md`,
@@ -724,6 +783,12 @@ export async function pageWorld(port?: number) {
       flowDone,
       reading: reading.id,
       written: written.id,
+      reviewing,
+      reviewed,
+      metNorms: metNorms.id,
+      unmetNorms: unmetNorms.id,
+      unknownNorms: unknownNorms.id,
+      returnedNorms: returnedNorms.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       kbExternal,
@@ -793,6 +858,12 @@ export const PAGES: UiPage[] = [
     ],
     ['task-playbook', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.reading}`)],
     ['task-playbook-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.written}`)],
+    ['task-norm-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.reviewing}`)],
+    ['task-norm-review-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.reviewed}`)],
+    ['task-norms-met', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.metNorms}`)],
+    ['task-norms-unmet', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.unmetNorms}`)],
+    ['task-norms-unknown', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.unknownNorms}`)],
+    ['task-norms-returned', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.returnedNorms}`)],
     ['task-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.todo}`)],
     ['task-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.review}`)],
     ['task-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.done}`)],

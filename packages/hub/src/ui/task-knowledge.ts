@@ -2,11 +2,14 @@ import {
   isTerminalStatus,
   type KnowledgeSnapshot,
   type LedgerEvent,
+  type NormVerdict,
   type PinnedPage,
   sanitizeExternal,
   type TaskKnowledge,
   type TaskView,
+  unwrapFenced,
 } from '@raindown/core'
+import { reviewedNorms } from '../ledger/norm-reviews.ts'
 import { knowledgeIn, pageRead } from '../ledger/page-reads.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { normWords } from './kb-words.ts'
@@ -30,23 +33,25 @@ export interface TaskPageView {
 }
 
 /**
- * 一条规范核得怎么样。`why` 是角色写的（复核的理由、没做成的说明），清洗过，外部来的任务里要折起来；
- * `note` 是 Raindown 自己写的原因。
+ * 一条规范核得怎么样；由角色核的，结论和原因都取账本给的那一份（`CheckedNorm`），这里只多几种还没有结论的：
+ * `before` 还没交，`flow`、`skip` 是工作流的步骤和审查任务，不开复核。
  */
 export type NormOutcome =
   | { kind: 'remind' }
   | { kind: 'program'; done: boolean }
-  /** `none`：交了却没有安排谁核。 */
-  | { kind: 'review'; role: string; state: 'before' | 'waiting' | 'none' }
-  | ({ kind: 'review'; role: string } & Verdict)
+  | {
+      kind: 'review'
+      role: string
+      state: NormVerdict | 'before' | 'flow' | 'skip'
+      /** 角色写的理由，或为什么没核成；都清洗过。 */
+      why: string | null
+      /** 理由来自能读外部内容的角色，要折起来。 */
+      external: boolean
+      /** 复核任务的编号；没开出来为 null。 */
+      review: string | null
+    }
   /** 升级前的任务，照它当时固定的标注：由哪项程序检查，或需要人核对（null）。 */
   | { kind: 'old'; label: string | null }
-
-interface Verdict {
-  state: 'met' | 'unmet' | 'unable' | 'missed'
-  why: string | null
-  note?: string
-}
 
 /** 以前的一份结果，当时各条规范核得怎么样。 */
 export interface EarlierNorms {
@@ -129,63 +134,13 @@ function readState(
 
 // ---------- 规范核得怎么样 ----------
 
-export type NormReviewLedger = Pick<LedgerStore, 'eventsBetween' | 'taskEvents'>
-
-/** 复核一条规范的三种结论。 */
-const VERDICTS = { 做到了: 'met', 没做到: 'unmet', 核不了: 'unable' } as const
-
-/** 核这份结果的复核任务：和结果单同一批写进账本，时刻相同，只读那一刻的。 */
-function reviewsOf(ledger: NormReviewLedger, task: string, submission: LedgerEvent) {
-  if (submission.type !== 'task.submitted') return []
-  return ledger
-    .eventsBetween('task.created', submission.ts, `${submission.ts}~`, 1000, submission.seq)
-    .flatMap((e) => {
-      const basis = e.type === 'task.created' ? e.payload.basis : undefined
-      return basis?.kind === 'norm_review' &&
-        basis.task === task &&
-        basis.submission_id === submission.payload.submission_id &&
-        e.task_id !== undefined
-        ? [ledger.taskEvents(e.task_id)]
-        : []
-    })
-}
-
-/** 角色写的字，和结果正文走同一处清洗；空的当没写。 */
-const cleaner =
-  (hide: Hide) =>
-  (text: string): string | null =>
-    hide(sanitizeExternal(text)).trim() || null
+export type NormReviewLedger = Pick<LedgerStore, 'submissionSettlement'>
 type Hide = (text: string) => string
-
-/** 一张复核任务对这一条的结论；这张不核它为 null。每条规范两项，先结论后理由，次序和它固定的规范相同。 */
-function verdictIn(
-  events: readonly LedgerEvent[],
-  norm: string,
-  hide: Hide,
-): Verdict | 'waiting' | null {
-  const written = cleaner(hide)
-  const k = knowledgeIn(events)
-  const at = k?.state === 'ok' ? k.norms.findIndex((n) => n.id === norm) : -1
-  if (at === -1) return null
-  const last = events.findLast((e) =>
-    ['task.submitted', 'task.failed', 'task.cancelled'].includes(e.type),
-  )
-  if (last?.type === 'task.failed') return { state: 'missed', why: written(last.payload.message) }
-  if (last?.type === 'task.cancelled')
-    return { state: 'missed', why: null, note: last.payload.reason ?? '复核取消了' }
-  if (last?.type !== 'task.submitted') return 'waiting'
-  const verdicts = last.payload.fields.filter((f) => f.type === 'choice')
-  const reasons = last.payload.fields.filter((f) => f.type === 'text')
-  const word = verdicts[at]?.choice ?? ''
-  const why = written(reasons[at]?.text ?? '')
-  return Object.hasOwn(VERDICTS, word)
-    ? { state: VERDICTS[word as keyof typeof VERDICTS], why }
-    : { state: 'missed', why, note: '复核没有写结论' }
-}
 
 type PinnedNorm = Extract<TaskKnowledge, { state: 'ok' }>['norms'][number]
 
 type Submitted = Extract<LedgerEvent, { type: 'task.submitted' }>
+type Created = Extract<LedgerEvent, { type: 'task.created' }>
 
 /** 交过的几份，新的在后；`live` 是现在还算数的那一份：退回、重新排队、换手之后就没有了。 */
 function submissionsIn(events: readonly LedgerEvent[]): { all: Submitted[]; live?: Submitted } {
@@ -203,15 +158,20 @@ function submissionsIn(events: readonly LedgerEvent[]): { all: Submitted[]; live
 
 function outcomesOf(
   ledger: NormReviewLedger,
-  task: TaskView,
+  task: string,
+  created: Created,
   submission: Submitted | undefined,
   norms: readonly PinnedNorm[],
   hide: Hide,
 ): NormOutcome[] {
-  const reviews =
-    submission !== undefined && norms.some((n) => n.check.kind === 'reviewer')
-      ? reviewsOf(ledger, task.id, submission)
-      : []
+  const reviewed = new Set(reviewedNorms(created.payload).map((n) => n.pin.id))
+  const checked = new Map(
+    submission === undefined || reviewed.size === 0
+      ? []
+      : ledger
+          .submissionSettlement(task, submission.payload.submission_id)
+          ?.norms?.map((n) => [n.id, n] as const),
+  )
   return norms.map(({ id, check }): NormOutcome => {
     switch (check.kind) {
       case 'fields':
@@ -221,11 +181,19 @@ function outcomesOf(
       case 'checker':
         return { kind: 'old', label: webWording(check.label) }
       case 'reviewer': {
+        const n = checked.get(id)
+        const none = { why: null, external: false, review: null }
         const { role } = check
-        if (submission === undefined) return { kind: 'review', role, state: 'before' }
-        const verdict = reviews.map((r) => verdictIn(r, id, hide)).find((v) => v !== null)
-        if (verdict === 'waiting') return { kind: 'review', role, state: 'waiting' }
-        return { kind: 'review', role, ...(verdict ?? { state: 'none' }) }
+        if (n === undefined) {
+          const flow = created.payload.basis?.kind === 'flow'
+          const state = reviewed.has(id) ? 'before' : flow ? 'flow' : 'skip'
+          return { kind: 'review', role, state, ...none }
+        }
+        const { verdict: state, external, review } = n
+        // 整段都按外部内容折起来，里面的标记就不用露出来了；不是外部的，碰巧有同样的符号也原样显示。
+        const said = external ? unwrapFenced(n.why ?? '') : (n.why ?? '')
+        const why = hide(sanitizeExternal(said)).trim() || null
+        return { kind: 'review', role, state, why, external, review }
       }
       default:
         return { kind: 'remind' }
@@ -250,10 +218,6 @@ export const notChecked = (n: Pick<TaskNormView, 'outcome'>): boolean =>
 export const outcomeKey = (o: NormOutcome): string =>
   o.kind === 'review' ? o.state : o.kind === 'program' && !o.done ? 'before' : o.kind
 
-/** 角色写的理由，显示时和结论分开；没有为 null。 */
-export const outcomeWhy = (o: NormOutcome | null): string | null =>
-  o !== null && 'why' in o ? o.why : null
-
 export function outcomeText(o: NormOutcome, nameOf: (role: string) => string): string {
   if (o.kind === 'remind') return NORM_CHECK_CHOICES.remind
   if (o.kind === 'program') return o.done ? '由程序核过，已通过' : '交的时候由程序核'
@@ -262,18 +226,18 @@ export function outcomeText(o: NormOutcome, nameOf: (role: string) => string): s
   switch (o.state) {
     case 'before':
       return `交了以后由 ${who} 核`
-    case 'waiting':
+    case 'pending':
       return `等 ${who} 核`
     case 'met':
       return `由 ${who} 核过，做到了`
     case 'unmet':
       return `由 ${who} 核过，没做到`
-    case 'unable':
-      return `${who} 核不了`
-    case 'missed':
-      return o.note === undefined ? `${who} 没核成` : `${who} 没核成：${o.note}`
-    case 'none':
-      return `没有安排 ${who} 核`
+    case 'unknown':
+      return o.review === null ? `没有安排 ${who} 核` : `${who} 没核成`
+    case 'flow':
+      return `要由 ${who} 核，工作流里还不能复核`
+    case 'skip':
+      return `要由 ${who} 核，审查任务不再另外复核`
   }
 }
 
@@ -290,7 +254,8 @@ export function taskKnowledgeView(o: {
 }): TaskKnowledgeView {
   const { task, events, know } = o
   const fixed = knowledgeIn(events)
-  if (fixed === undefined) return { state: 'missing' }
+  const created = events.find((e) => e.type === 'task.created')
+  if (fixed === undefined || created === undefined) return { state: 'missing' }
   if (fixed.state === 'unavailable') return { state: 'unavailable' }
   const claim = claimToShow(task, o.claims)
   const page = (p: PinnedPage): TaskPageView => ({
@@ -302,7 +267,9 @@ export function taskKnowledgeView(o: {
   })
   const reviewing = task.basis?.kind === 'norm_review'
   const { all, live } = submissionsIn(events)
-  const outcomes = reviewing ? [] : outcomesOf(o.ledger, task, live, fixed.norms, o.hide)
+  const outcomes = reviewing
+    ? []
+    : outcomesOf(o.ledger, task.id, created, live, fixed.norms, o.hide)
   const pinNow = (n: PinnedNorm): PinNow =>
     compare(
       n.digest,
@@ -339,12 +306,15 @@ export function taskKnowledgeView(o: {
           .filter((e) => e !== live)
           .map((e) => ({
             submission_id: e.payload.submission_id,
-            norms: outcomesOf(o.ledger, task, e, fixed.norms, o.hide).flatMap((outcome, i) => {
-              const n = fixed.norms[i] as PinnedNorm
-              return outcome.kind === 'review' && 'why' in outcome
-                ? [{ id: n.id, title: o.titleOf(n.id), outcome, now: pinNow(n) }]
-                : []
-            }),
+            norms: outcomesOf(o.ledger, task.id, created, e, fixed.norms, o.hide).flatMap(
+              (outcome, i) => {
+                const n = fixed.norms[i] as PinnedNorm
+                return outcome.kind === 'review' &&
+                  !['before', 'flow', 'skip'].includes(outcome.state)
+                  ? [{ id: n.id, title: o.titleOf(n.id), outcome, now: pinNow(n) }]
+                  : []
+              },
+            ),
           }))
           .filter((e) => e.norms.length > 0),
   }

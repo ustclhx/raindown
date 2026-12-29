@@ -127,14 +127,7 @@ const NONE = {
   earlier: [],
 }
 const section = (k: TaskKnowledgeView) =>
-  html(
-    <TaskKnowledge
-      k={k}
-      names={new Map()}
-      now={Date.parse('2026-12-02T00:00:00.000Z')}
-      external={false}
-    />,
-  )
+  html(<TaskKnowledge k={k} names={new Map()} now={Date.parse('2026-12-02T00:00:00.000Z')} />)
 
 describe('任务页"按哪几页做"的三种来路', () => {
   const view = (k: TaskKnowledgeView) => text(section(k))

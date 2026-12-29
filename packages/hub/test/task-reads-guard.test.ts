@@ -376,7 +376,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       latestDecision: 1,
       pendingSubmission: 1,
-      submissionSettlement: 1,
+      submissionSettlement: 2,
       taskEvents: 1,
       taskObservation: 1,
     },
@@ -503,7 +503,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     OWNER,
     { getTask: 1, latestTaskEvent: 1, taskObservation: 1, tasksPinning: 1 },
   ],
-  'hub/src/ui/task-knowledge.ts': [OWNER, { eventsBetween: 1, taskEvents: 1 }],
+  'hub/src/ui/task-knowledge.ts': [OWNER, { submissionSettlement: 1 }],
   'hub/src/ui/task-routes.tsx': [
     OWNER,
     {
@@ -515,9 +515,9 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       reviewRecords: 1,
       taskClaims: 1,
       taskEvents: 2,
-      taskObservation: 3,
+      taskObservation: 4,
       taskObservations: 1,
-      taskSubmissions: 2,
+      taskSubmissions: 3,
     },
   ],
   'hub/src/wake/flow-turns.ts': [

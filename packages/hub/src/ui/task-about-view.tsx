@@ -270,8 +270,7 @@ export const TaskKnowledge: FC<{
   k: TaskKnowledgeView
   names: RoleNames
   now: number
-  external: boolean
-}> = ({ k, names, now, external }) =>
+}> = ({ k, names, now }) =>
   k.state === 'ok' &&
   k.playbook === null &&
   k.norms.length + k.skills.length + k.omitted + k.broken.length === 0 ? null : (
@@ -308,9 +307,7 @@ export const TaskKnowledge: FC<{
                       <Pinned id={n.id} label={n.title ?? n.id} now={n.now} /> · 第 {n.version} 版
                     </p>
                     <p className="whitespace-pre-wrap">{n.text}</p>
-                    {n.outcome ? (
-                      <NormVerdict outcome={n.outcome} names={names} external={external} />
-                    ) : null}
+                    {n.outcome ? <NormVerdict outcome={n.outcome} names={names} /> : null}
                     <PinnedNow now={n.now} />
                   </li>
                 ))}
@@ -376,6 +373,28 @@ export const Decision: FC<{ model: TaskPageModel; sub: SubmissionView }> = ({ mo
       </>
     )
   if (sub.state !== 'returned') return null
+  // 自动退回的说明是拼给做的人看的，里面的外部内容带着标记；这里直接列账本里的结论。
+  if (d.by === 'hub') {
+    const norms =
+      model.knowledge?.state === 'ok'
+        ? (model.knowledge.earlier.find((e) => e.submission_id === sub.submission_id)?.norms ?? [])
+        : []
+    return (
+      <div className="flex flex-col gap-1" data-decision="returned-by-norms">
+        <p>有规范没做到，自动退回给做的人改：</p>
+        <ul className="flex list-disc flex-col gap-1 pl-4">
+          {norms
+            .filter((n) => n.outcome?.kind === 'review' && n.outcome.state === 'unmet')
+            .map((n) => (
+              <li key={n.id} data-returned-norm={n.id}>
+                <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
+              </li>
+            ))}
+        </ul>
+      </div>
+    )
+  }
   return (
     <p data-decision="returned">
       {withdrawn ? (
@@ -433,7 +452,7 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   expired: '已到期',
   handed_off: '已换手',
   trial_finished: '试一试结束',
-  auto_closed: '审查交了就结束',
+  auto_closed: '交了就自动结束',
   superseded: '被新的结果单取代',
   reclaimed: '同一个 bot 的另一个会话接手',
 }
@@ -470,7 +489,7 @@ const Record3: FC<{ model: TaskPageModel }> = ({ model }) => {
             ? subs.length > 0
               ? '无需签收'
               : null
-            : expectsOwner(model.task, model.stage)
+            : model.why !== null || expectsOwner(model.task, model.stage)
               ? null
               : NO_SIGN_OFF_TEXT
   if (handled === null && submitted === null && signed === null) return null
@@ -584,7 +603,12 @@ export const Details: FC<{ model: TaskPageModel }> = ({ model }) => {
       ),
     })),
     ...(model.review_task
-      ? [{ label: '审的结果单', value: <Code>{model.review_task.submission_id}</Code> }]
+      ? [
+          {
+            label: model.review_task.norms ? '核的结果单' : '审的结果单',
+            value: <Code>{model.review_task.submission_id}</Code>,
+          },
+        ]
       : []),
   ]
   return (

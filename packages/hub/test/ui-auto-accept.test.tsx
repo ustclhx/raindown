@@ -157,7 +157,7 @@ describe('自动完成的任务', () => {
     expect(list.filter((x) => x.auto_accepted).map((x) => x.id)).toEqual([auto.id])
   })
 
-  test('任务带的规范没核对的分开说：只作提醒的，和没核成的；能点到“按哪几页做”', () => {
+  test('任务带的规范没核对的分开说：只作提醒的，和没核过的；能点到“按哪几页做”', () => {
     const norm = (id: string, outcome: NormOutcome): TaskNormView => ({
       id: `norms/${id}`,
       title: null,
@@ -168,7 +168,14 @@ describe('自动完成的任务', () => {
       now: 'same',
     })
     const remind = norm('a', { kind: 'remind' })
-    const missed = norm('b', { kind: 'review', role: 'editor', state: 'none' })
+    const missed = norm('b', {
+      kind: 'review',
+      role: 'editor',
+      state: 'unknown',
+      why: null,
+      external: false,
+      review: null,
+    })
     const passed = norm('c', { kind: 'program', done: true })
     const said = (norms: TaskNormView[]) => {
       const model = {
@@ -194,9 +201,9 @@ describe('自动完成的任务', () => {
     expect(visibleText(said([passed, remind]))).toMatch(
       /有 1 条规范只作提醒，没有核对 *，具体见 *按哪几页做/,
     )
-    expect(visibleText(said([missed]))).toMatch(/有 1 条规范没核成 *，具体见/)
+    expect(visibleText(said([missed]))).toMatch(/有 1 条规范没核过 *，具体见/)
     expect(visibleText(said([remind, missed]))).toContain(
-      '有 1 条规范没核成，另有 1 条只作提醒，没有核对',
+      '有 1 条规范没核过，另有 1 条只作提醒，没有核对',
     )
     expect(said([remind])).toContain('href="#knowledge"')
   })

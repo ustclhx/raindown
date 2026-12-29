@@ -78,6 +78,8 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
           tasksPinning: () => [],
           latestTaskEvent: () => null,
           taskObservation: () => null,
+          pendingSubmission: () => null,
+          submissionSettlement: () => null,
         },
       },
       {
@@ -141,6 +143,8 @@ test('未登录时条目是否存在不影响任何知识路由的响应', async
         tasksPinning: () => [],
         latestTaskEvent: () => null,
         taskObservation: () => null,
+        pendingSubmission: () => null,
+        submissionSettlement: () => null,
       },
     },
     {

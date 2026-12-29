@@ -241,6 +241,8 @@ export interface ChatCard {
   block_seq: number | null
   /** 等使用者看的那份结果。 */
   submission: SubmissionView | null
+  /** 这份结果的规范：还在等哪几个角色核，有没有没核过、要使用者自己看的；没有这回事时不写。 */
+  norms?: { reviewers: string[]; unchecked: boolean }
   /** 和任务页同一份，都从 `ApprovalsOf` 来；`task.blocked` 里只有原因，不写是哪一件。 */
   approvals: Approval[]
   /** 等使用者看是因为重要动作：每条一个原因。 */

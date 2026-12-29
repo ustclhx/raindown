@@ -39,6 +39,7 @@ import {
   sanitizeExternal,
   type TaskView,
   taskNotFound,
+  type UncheckedNorm,
   visibilityOfTask,
 } from '@raindown/core'
 import { isClaimDue } from '../delivery/expiry.ts'
@@ -67,8 +68,8 @@ export interface Sheet {
   model: SubmissionModel | null
   external: boolean
   seq: number
-  /** 没核过的规范，一条一句。 */
-  unchecked: readonly string[]
+  /** 没核过的规范。 */
+  unchecked: readonly UncheckedNorm[]
 }
 
 /** 从旧到新。 */

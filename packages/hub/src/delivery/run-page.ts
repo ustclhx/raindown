@@ -5,9 +5,12 @@ export const rulesOf = (task: Pick<TaskView, 'basis'>): BasisRules =>
   basisRules(task.basis?.kind ?? null)
 
 /** 只能由指给的那个角色做的（规范复核）：使用者领、转、重试时回这一句；别的任务为 null。 */
-export const fixedRoleOnly = (task: Pick<TaskView, 'basis' | 'contract'>): string | null =>
+export const fixedRoleOnly = (
+  task: Pick<TaskView, 'basis' | 'contract'>,
+  nameOf: (role: string) => string = (role) => role,
+): string | null =>
   rulesOf(task).fixed_role
-    ? `这张任务只能由 ${task.contract.assignee} 核；你可以取消它，或直接处理原任务`
+    ? `这张任务只能由 ${nameOf(task.contract.assignee ?? '')} 核；你可以取消它，或直接处理原任务`
     : null
 
 /**

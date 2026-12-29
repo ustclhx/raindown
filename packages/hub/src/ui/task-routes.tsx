@@ -52,6 +52,7 @@ import {
 import { awaitAdvice } from '../delivery/claim-again.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import { talkOf } from '../delivery/notes.ts'
+import { fixedRoleOnly } from '../delivery/run-page.ts'
 import {
   type DeliveryService,
   deliveryDetail,
@@ -60,9 +61,10 @@ import {
   type RejectionLog,
 } from '../delivery/service.ts'
 import type { FlowService } from '../flows/types.ts'
+import { knowledgeIn } from '../ledger/page-reads.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import { autoAcceptedMark, stageEvidence, stageFromEvents } from '../ledger/task-stage.ts'
+import { autoAcceptedMark, settlingOf, stageFromEvents } from '../ledger/task-stage.ts'
 import type { PlatformSignOffReader, TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
@@ -100,7 +102,7 @@ import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { type TaskKnowledgeView, taskKnowledgeView } from './task-knowledge.ts'
 import { nameOf as personName, seenAt } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
-import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
+import { MessagePage, type PageError, type RoleNames, taskHref } from './task-shared.tsx'
 import {
   type BlockedInfo,
   type ContextRef,
@@ -539,14 +541,18 @@ export function mountTaskPages(
     }))
   }
 
-  /** 这张任务是审查任务时：审的是哪一份结果单、怎么结束的（D15）。 */
-  const reviewTaskInfo = (taskId: string): ReviewTaskInfo | null => {
-    const of = ledger.reviewOf(taskId)
+  /** 这张任务是审查任务或规范复核时：看的是哪一份结果单、怎么结束的（D15）。 */
+  const reviewTaskInfo = (task: TaskView, names: RoleNames): ReviewTaskInfo | null => {
+    const of = ledger.reviewOf(task.id)
     if (!of) return null
-    const closed = ledger.latestTaskEvent(taskId, 'task.auto_closed')
+    const closed = ledger.latestTaskEvent(task.id, 'task.auto_closed')
+    const only = fixedRoleOnly(task, (id) => names.get(id) || id)
+    const nth = (id: string) =>
+      ledger.taskSubmissions(of.task).findIndex((s) => s.submission_id === id) + 1
     return {
       task: of.task,
       submission_id: of.submission_id,
+      norms: only === null ? null : { nth: nth(of.submission_id), only: `${only}。` },
       closed: closed?.type === 'task.auto_closed' ? closed.payload.reason : null,
     }
   }
@@ -566,7 +572,13 @@ export function mountTaskPages(
     // 写了没交、那张表单又已经不在或换了一次的字。
     const lost = [...(extra.lost ?? [])]
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
-    const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
+    const names = namesOf(ctx.roles)
+    const pendingId =
+      task.status === 'verifying'
+        ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
+        : null
+    const settling = settlingOf(ledger, task, pendingId, knowledgeIn(events))
+    const stage = terminal ? null : stageFromEvents(task, events, settling?.outcome ?? null)
     let blocked: BlockedInfo | null = null
     if (task.status === 'blocked') {
       const latest = events.findLast((e) => e.type === 'task.blocked')
@@ -623,7 +635,11 @@ export function mountTaskPages(
       extra.handoff?.seen ===
         seenAt(detail.handoff.latest_claim_id, detail.handoff.pending_submission_id)
     const handoff: HandoffModel | null =
-      detail.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
+      detail.handoff &&
+      !isTrial &&
+      fixedRoleOnly(task) === null &&
+      !isTerminalStatus(task.status) &&
+      modes.length > 0
         ? {
             modes,
             latest_claim_id: detail.handoff.latest_claim_id,
@@ -649,7 +665,13 @@ export function mountTaskPages(
         : null
     // 通知后没人来领（D13、D15）、回答等之后没来取（add-bot-connect D16）：这一轮的提醒事件与它所指的那条事件上
     // 记下的角色、时长和起算时间。
-    const note = taskStageNote(task, stage, events)
+    const reviewers = ledger.taskObservation(task.id)?.reviewers ?? []
+    const note = taskStageNote(
+      task,
+      stage,
+      events,
+      reviewers.map((id) => names.get(id) || id),
+    )
     let overdue: TaskPageModel['overdue'] = null
     if (note !== null && stage === 'waiting-human-reassign') {
       const marked = events.findLast((e) => e.type === 'task.pickup_overdue')
@@ -782,10 +804,6 @@ export function mountTaskPages(
       extra.reply?.block === String(blocked.seq)
     if (!replyOpen) lost.push(reply)
     if (handoff === null || !sameHandoff) lost.push(extra.handoff?.note ?? '')
-    const pendingId =
-      task.status === 'verifying'
-        ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
-        : null
     const model: Omit<
       TaskPageModel,
       | 'submit'
@@ -832,6 +850,7 @@ export function mountTaskPages(
         latestSubmission.decision?.platform_answer
           ? latestSubmission.submission_id
           : null,
+      settling,
       why: signOffReason(
         task.contract,
         task.deliverable,
@@ -849,7 +868,7 @@ export function mountTaskPages(
               hasReviewRule(deps.home, task.workspace, task.deliverable?.name ?? ''),
             )
           : null,
-      review_task: reviewTaskInfo(task.id),
+      review_task: reviewTaskInfo(task, names),
       readonly: permitTask.readonly,
       automation:
         created?.type === 'task.created' && created.payload.automation

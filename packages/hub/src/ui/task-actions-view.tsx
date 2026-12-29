@@ -828,7 +828,7 @@ export const Unclaimed: FC<{ model: TaskPageModel }> = ({ model }) => {
       data-section={overdue ? 'pickup-overdue' : 'actions'}
     >
       <PickupOverdue model={model} />
-      {onRunPage(task) ? null : (
+      {onRunPage(task) || model.review_task?.norms ? null : (
         <ActionButton
           task={task}
           action="claim"
@@ -847,6 +847,13 @@ export const Retry: FC<{ model: TaskPageModel }> = ({ model }) =>
   onRunPage(model.task) ? (
     <Section title="没做成" id="actions" data-section="actions">
       <RunPageNote run={model.run} />
+    </Section>
+  ) : model.review_task?.norms ? (
+    <Section title="没核成" id="actions" data-section="actions">
+      <p data-no-retry>
+        这张不能重试，要不要通过由你在
+        <TextLink href={taskHref(model.review_task.task)}>原任务</TextLink>里定。
+      </p>
     </Section>
   ) : (
     <Section title="重试" id="actions" data-section="actions">
@@ -942,7 +949,7 @@ export const AutoAccepted: FC<{ model: TaskPageModel }> = ({ model }) => {
       {unchecked + reminds > 0 ? (
         <p data-norms-unchecked>
           {unchecked > 0
-            ? `有 ${unchecked} 条规范没核成${reminds > 0 ? `，另有 ${reminds} 条只作提醒，没有核对` : ''}`
+            ? `有 ${unchecked} 条规范没核过${reminds > 0 ? `，另有 ${reminds} 条只作提醒，没有核对` : ''}`
             : `有 ${reminds} 条规范只作提醒，没有核对`}
           ，具体见<TextLink href="#knowledge">按哪几页做</TextLink>。
         </p>

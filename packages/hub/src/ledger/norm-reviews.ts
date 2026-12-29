@@ -8,6 +8,7 @@ import {
   type TaskKnowledge,
   type TaskStatus,
   TERMINAL_STATUSES,
+  type UncheckedNorm,
 } from '@raindown/core'
 
 /**
@@ -66,14 +67,10 @@ export const unclearNorms = (
 /** 有没有说不清的，所以不能自动完成。工作流的步骤照常完成，由运行停下来等使用者（P8）。 */
 export const blockedByUnclear = (p: Pick<Created, 'knowledge' | 'basis'>): boolean =>
   p.basis?.kind !== 'flow' && unclearNorms(p.knowledge).length > 0
-/** 工作流的一步里没核过的规范，一条一句。 */
-export const uncheckedInStep = (knowledge: TaskKnowledge | undefined): string[] => [
-  ...roleNorms(knowledge).map(
-    ({ pin, role }) => `规范 ${pin.id} 要由 ${role} 核，这一版工作流还不能复核`,
-  ),
-  ...unclearNorms(knowledge).map(({ id, problem }) =>
-    id === null ? `${problem}，不知道有没有漏掉的规范` : `规范 ${id} 没带上：${problem}`,
-  ),
+/** 工作流的一步里没核过的规范。 */
+export const uncheckedInStep = (knowledge: TaskKnowledge | undefined): UncheckedNorm[] => [
+  ...roleNorms(knowledge).map(({ pin, role }) => ({ id: pin.id, role })),
+  ...unclearNorms(knowledge),
 ]
 
 const NOT_DONE: Readonly<Record<'expired' | 'overdue' | 'cancelled', string>> = {

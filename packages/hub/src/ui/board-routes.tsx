@@ -174,11 +174,12 @@ export function createBoard(deps: BoardDeps) {
       project: projects.of(task.workspace),
       status: task.status,
       stage,
-      // 没人来领、等它来取、没来取时补一句说明（add-bot-access D13、add-bot-connect D16）。
+      // 没人来领、等它来取、没来取、等规范复核时补一句说明（add-bot-access D13、add-bot-connect D16）。
       note: taskStageNote(
         task,
         stage,
         task.status === 'running' ? ledger.taskEvents(task.id, 'stage') : [],
+        (marks?.reviewers ?? []).map((id) => names.get(id) || id),
       ),
       column: boardColumn(task, stage),
       who,

@@ -345,7 +345,13 @@ export interface UsedBy {
 }
 export type UsedByLedger = Pick<
   LedgerStore,
-  'tasksPinning' | 'latestTaskEvent' | 'getTask' | 'taskEvents' | 'taskObservation'
+  | 'tasksPinning'
+  | 'latestTaskEvent'
+  | 'getTask'
+  | 'taskEvents'
+  | 'taskObservation'
+  | 'pendingSubmission'
+  | 'submissionSettlement'
 >
 
 const shownStatus = (ledger: UsedByLedger, task: TaskView): Status => {

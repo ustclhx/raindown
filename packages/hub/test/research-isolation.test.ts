@@ -693,6 +693,8 @@ function webApp(home: string): Hono {
         tasksPinning: () => [],
         latestTaskEvent: () => null,
         taskObservation: () => null,
+        pendingSubmission: () => null,
+        submissionSettlement: () => null,
       },
       registeredSecrets: (t) => t,
       now: () => Date.parse('2026-12-21T00:00:00Z'),

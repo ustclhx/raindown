@@ -30,6 +30,7 @@ import {
 import type { FC } from 'react'
 import type { ChatCard } from '../chat/types.ts'
 import type { AwaitAdvice } from '../delivery/claim-again.ts'
+import type { Settling } from '../ledger/task-stage.ts'
 import { EXTERNAL_TASK, type FoldedTask } from './chat-shown.ts'
 import type { TaskRun } from './flow-words.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
@@ -246,7 +247,7 @@ export interface TaskPageModel {
    * 这张任务的结果单被自动审查的情况（add-observations-and-triage D15），按结果单列出；不参与审查的任务为 null。
    */
   reviews: ReviewSection[] | null
-  /** 这张任务本身是自动化开的审查任务时：审的是哪张任务的哪一份结果单、怎么结束的；其余为 null。 */
+  /** 这张任务本身是自动化开的审查或规范复核时：看的是哪张任务的哪一份结果单、怎么结束的；其余为 null。 */
   review_task: ReviewTaskInfo | null
   /** 只读任务（D14）：领它的只能读和记录。 */
   readonly: boolean
@@ -271,6 +272,8 @@ export interface TaskPageModel {
   }[]
   /** 按哪几页做；试单为 null。 */
   knowledge: TaskKnowledgeView | null
+  /** 等签收的这一份走到哪一步；没有在等的为 null。 */
+  settling: Settling | null
   /** 为什么要你签收，不用你看为 null：等你签收的那一份按它写的重要的事算，没有就按约定算。 */
   why: SignOffReason | null
   /** 结果单里写到的知识条目的标题；查不到的没有。 */
@@ -312,6 +315,8 @@ export interface ReviewSection {
 export interface ReviewTaskInfo {
   task: string
   submission_id: string
+  /** 是规范复核：核的是第几份结果单，和不能领、不能转的原因。自动化开的审查为 null。 */
+  norms: { nth: number; only: string } | null
   closed: 'review_submitted' | 'superseded' | null
 }
 
@@ -347,7 +352,7 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (stage === 'unclaimed') return badge('todo')
   return badge(
     'doing',
-    task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : (model.stage_note ?? undefined),
+    model.stage_note ?? (task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : undefined),
   )
 }
 
@@ -363,7 +368,9 @@ const holder = (model: TaskPageModel): string => {
 
 /** 标题下面的提示：发生过什么、要留意什么。一条也没有时不显示。 */
 const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
-  const { task, names, returned: r, resumed, review_task: review } = model
+  const { task, names, returned: r, resumed, review_task } = model
+  const review = review_task?.norms ? null : review_task
+  const norms = review_task?.norms ?? null
   return (
     <>
       {r ? (
@@ -401,6 +408,8 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <RunLink run={model.run} />
                 换一个。
               </>
+            ) : norms ? (
+              norms.only
             ) : (
               '请在下方接管或转给别的角色。'
             )}
@@ -431,6 +440,23 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
         <div data-relayed={task.basis.entry}>
           <Alert title={relayedText(nameOf(`role:${task.basis.entry}`, names))}>
             不对的话，可以在下面换人或取消。
+          </Alert>
+        </div>
+      ) : null}
+      {review_task && norms ? (
+        <div data-norm-review-task={task.status}>
+          <Alert
+            title={
+              task.status === 'done'
+                ? '规范核完了，任务自动结束，无需签收'
+                : isTerminalStatus(task.status)
+                  ? '这张规范复核没有核完就结束了'
+                  : '这是一张规范复核，交了就自动结束，无需签收'
+            }
+          >
+            核的是<TextLink href={taskHref(review_task.task)}>这张任务</TextLink>的第 {norms.nth}{' '}
+            份结果单，看它有没有做到下面几条规范。
+            {isTerminalStatus(task.status) ? null : norms.only}
           </Alert>
         </div>
       ) : null}
@@ -581,12 +607,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <About model={model} goal={folded || title === goal.trim() ? null : goal} />
           {arranged ? null : <Arrange model={model} />}
           {model.knowledge ? (
-            <TaskKnowledge
-              k={model.knowledge}
-              names={model.names}
-              now={now}
-              external={model.external}
-            />
+            <TaskKnowledge k={model.knowledge} names={model.names} now={now} />
           ) : null}
           <History model={model} shown={shown} />
           <Details model={model} />

@@ -6,17 +6,20 @@ import {
   type TaskKnowledge,
   type TaskView,
 } from '@raindown/core'
+import type { CheckedNorm } from '../src/ledger/norm-reviews.ts'
 import {
   type NormReviewLedger,
   notChecked,
   onlyReminds,
   outcomeText,
-  outcomeWhy,
   type TaskNormView,
   taskKnowledgeView,
 } from '../src/ui/task-knowledge.ts'
 
-/** 任务页"按哪几页做"的取值（add-playbook-pages P7、P10）：复核任务用账本里真实的形状写。 */
+/**
+ * 任务页"按哪几页做"的取值（add-playbook-pages P7、P10）。
+ * 复核怎么得出结论见 `norm-review*.test.ts`，经真实中枢看页面见 `ui-norm-review.test.ts`；这里只看结论怎么写到页面上。
+ */
 
 const SUB = 's-1'
 const event = (seq: number, type: string, task_id: string, payload: object): LedgerEvent =>
@@ -45,31 +48,26 @@ const task = (over: Partial<TaskView> = {}) =>
   ({ id: 't-1', status: 'verifying', claim: null, ...over }) as unknown as TaskView
 const submitted = event(5, 'task.submitted', 't-1', { submission_id: SUB, fields: [] })
 
-/** 一张复核任务：核哪几条，最后怎么样。 */
-const review = (id: string, seq: number, norms: string[], end: [string, object] | null) => {
-  const created = event(seq, 'task.created', id, {
-    basis: { kind: 'norm_review', task: 't-1', submission_id: SUB },
-    knowledge: fixed(norms.map((n) => pin(n, { kind: 'reviewer', role: 'editor' }))),
-  })
-  return [created, ...(end === null ? [] : [event(seq + 20, end[0], id, end[1])])]
-}
-const answers = (...list: [string, string][]): [string, object] => [
-  'task.submitted',
-  {
-    submission_id: 's-r',
-    fields: list.flatMap(([choice, text], i) => [
-      { name: `n${i + 1}`, type: 'choice', choice },
-      { name: `n${i + 1}_why`, type: 'text', text },
-    ]),
+/** 账本对某一份结果给的结论；没列的那几份没有。 */
+const ledgerOf = (by: Record<string, Partial<CheckedNorm>[]> = {}): NormReviewLedger => ({
+  submissionSettlement: (_task, submission) => {
+    const norms = by[submission]?.map(
+      (n): CheckedNorm => ({
+        id: 'norms/a',
+        role: 'editor',
+        verdict: 'pending',
+        why: null,
+        external: false,
+        review: 't-r',
+        ...n,
+      }),
+    )
+    return norms ? { outcome: 'owner', norms } : { outcome: 'owner' }
   },
-]
-const ledgerOf = (...reviews: LedgerEvent[][]): NormReviewLedger => ({
-  eventsBetween: (_type, _from, _to, _limit, after = 0) =>
-    reviews.map((r) => r[0] as LedgerEvent).filter((e) => e.seq > after),
-  taskEvents: (id) => reviews.find((r) => r[0]?.task_id === id) ?? [],
 })
 
 interface Given {
+  created?: LedgerEvent[]
   events?: LedgerEvent[]
   ledger?: NormReviewLedger
   know?: KnowledgeSnapshot
@@ -79,7 +77,14 @@ function viewOf(knowledge: TaskKnowledge | undefined, o: Given = {}) {
   const view = taskKnowledgeView({
     task: o.task ?? task(),
     events: [
-      event(1, 'task.created', 't-1', knowledge === undefined ? {} : { knowledge }),
+      ...(o.created ?? [
+        event(
+          1,
+          'task.created',
+          't-1',
+          knowledge === undefined ? { contract: {} } : { knowledge, contract: {} },
+        ),
+      ]),
       ...(o.events ?? [submitted]),
     ],
     claims: [],
@@ -99,45 +104,44 @@ const said = (list: readonly Pick<TaskNormView, 'outcome'>[]) =>
 const REVIEWED = (id: string) => pin(id, { kind: 'reviewer', role: 'editor' })
 
 describe('每条规范核得怎么样', () => {
-  test('自动完成的任务：角色核过的写谁核的和理由，提醒的写不核对', () => {
+  test('结论照账本给的写；没核过的单独算，做到了的和只提醒的不算', () => {
+    const why = (n: TaskNormView | undefined) => (n?.outcome?.kind === 'review' ? n.outcome.why : 0)
     const list = norms(
       fixed([
-        REVIEWED('a'),
-        pin('b', { kind: 'hint' }),
-        pin('c', { kind: 'fields', fields: ['report'] }),
+        ...['a', 'b', 'c', 'd', 'e'].map(REVIEWED),
+        pin('f', { kind: 'hint' }),
+        pin('g', { kind: 'fields', fields: ['report'] }),
       ]),
-      { ledger: ledgerOf(review('t-r', 6, ['a'], answers(['做到了', '第二段写了出处']))) },
+      {
+        ledger: ledgerOf({
+          [SUB]: [
+            { id: 'norms/a', verdict: 'met', why: '第二段写了出处' },
+            { id: 'norms/b', verdict: 'unmet', why: '第三段\u202e没写\u0007' },
+            { id: 'norms/c' },
+            { id: 'norms/d', verdict: 'unknown', why: '到时间没来领' },
+            { id: 'norms/e', verdict: 'unknown', why: '交结果的就是它自己', review: null },
+          ],
+        }),
+      },
     )
-    expect(said(list)).toEqual(['由 编辑 核过，做到了', '只提醒，不核对', '由程序核过，已通过'])
-    expect(outcomeWhy(list[0]?.outcome ?? null)).toBe('第二段写了出处')
-    expect(list.filter(onlyReminds).map((n) => n.id)).toEqual(['norms/b'])
-    expect(list.filter(notChecked)).toEqual([])
-  })
-
-  test('一张复核核几条时各对各的；没做到、核不了、还没核的说法不同', () => {
-    const list = norms(fixed(['a', 'b', 'c', 'd'].map(REVIEWED)), {
-      ledger: ledgerOf(
-        review('t-r', 6, ['b', 'a'], answers(['没做到', '少了一处'], ['核不了', '看不到原文'])),
-        review('t-s', 7, ['c'], null),
-        review('t-u', 8, ['d'], ['task.cancelled', { reason: '到时间没有人来核' }]),
-      ),
-    })
     expect(said(list)).toEqual([
-      '编辑 核不了',
+      '由 编辑 核过，做到了',
       '由 编辑 核过，没做到',
       '等 编辑 核',
-      '编辑 没核成：到时间没有人来核',
+      '编辑 没核成',
+      '没有安排 编辑 核',
+      '只提醒，不核对',
+      '由程序核过，已通过',
     ])
-    expect(list.filter(notChecked).map((n) => n.id)).toEqual(['norms/a', 'norms/c', 'norms/d'])
-  })
-
-  test('只看核这一份结果的：以前那份的结论不算', () => {
-    const again = event(30, 'task.submitted', 't-1', { submission_id: 's-2', fields: [] })
-    const list = norms(fixed([REVIEWED('a')]), {
-      events: [submitted, again],
-      ledger: ledgerOf(review('t-r', 6, ['a'], answers(['做到了', '有']))),
-    })
-    expect(said(list)).toEqual(['没有安排 编辑 核'])
+    expect(list.slice(0, 5).map(why)).toEqual([
+      '第二段写了出处',
+      '第三段没写',
+      null,
+      '到时间没来领',
+      '交结果的就是它自己',
+    ])
+    expect(list.filter(onlyReminds).map((n) => n.id)).toEqual(['norms/f'])
+    expect(list.filter(notChecked).map((n) => n.id)).toEqual(['norms/c', 'norms/d', 'norms/e'])
   })
 
   test('退回、重新排队、换手之后还没重交：回到交之前的说法；旧结论只跟着旧的那一份', () => {
@@ -146,7 +150,7 @@ describe('每条规范核得怎么样', () => {
       pin('b', { kind: 'hint' }),
       pin('c', { kind: 'fields', fields: ['report'] }),
     ])
-    const ledger = ledgerOf(review('t-r', 6, ['a'], answers(['没做到', '第三段没写'])))
+    const ledger = ledgerOf({ [SUB]: [{ verdict: 'unmet', why: '第三段没写' }], 's-2': [{}] })
     for (const type of ['task.returned', 'task.requeued', 'task.handed_off']) {
       const events = [submitted, event(30, type, 't-1', { submission_id: SUB })]
       const view = viewOf(pages, { events, ledger })
@@ -165,21 +169,20 @@ describe('每条规范核得怎么样', () => {
       event(31, 'task.submitted', 't-1', { submission_id: 's-2', fields: [] }),
     ]
     const view = viewOf(pages, { events: again, ledger })
-    expect(said(view.norms)).toEqual(['没有安排 编辑 核', '只提醒，不核对', '由程序核过，已通过'])
+    expect(said(view.norms)).toEqual(['等 编辑 核', '只提醒，不核对', '由程序核过，已通过'])
     expect(view.earlier.map((x) => x.submission_id)).toEqual([SUB])
   })
 
-  test('角色写的理由和失败说明去掉控制符，和系统写的原因分开', () => {
-    const dirty = '第三段\u202e没写\u0007'
-    const list = norms(fixed(['a', 'b', 'c'].map(REVIEWED)), {
-      ledger: ledgerOf(
-        review('t-r', 6, ['a'], answers(['没做到', dirty])),
-        review('t-s', 7, ['b'], ['task.failed', { message: dirty }]),
-        review('t-u', 8, ['c'], ['task.cancelled', { reason: '到时间没有人来核' }]),
-      ),
-    })
-    expect(list.map((n) => outcomeWhy(n.outcome))).toEqual(['第三段没写', '第三段没写', null])
-    expect(said(list)[2]).toBe('编辑 没核成：到时间没有人来核')
+  test('工作流的步骤和审查任务不开复核：写明要由谁核、为什么没核', () => {
+    const k = fixed([REVIEWED('a')])
+    const from = (over: object) =>
+      said(
+        norms(k, {
+          created: [event(1, 'task.created', 't-1', { knowledge: k, contract: {}, ...over })],
+        }),
+      )
+    expect(from({ basis: { kind: 'flow' } })).toEqual(['要由 编辑 核，工作流里还不能复核'])
+    expect(from({ review_of: 't-0' })).toEqual(['要由 编辑 核，审查任务不再另外复核'])
   })
 
   test('还没交的时候只写交了以后怎么核；复核任务自己的页面不写', () => {
@@ -195,6 +198,7 @@ test('升级前的任务照当时的标注，没有做法就没有读没读', ()
     task: task(),
     events: [
       event(1, 'task.created', 't-1', {
+        contract: {},
         knowledge: fixed([
           pin('a', { kind: 'human' }),
           pin('b', { kind: 'checker', id: 'required_fields', label: '必填项' }),
@@ -218,6 +222,7 @@ test('写坏了没带上的规范：哪一条、哪一处都给出来', () => {
     task: task(),
     events: [
       event(1, 'task.created', 't-1', {
+        contract: {},
         knowledge: fixed([], { norms_broken: [{ id: 'norms/bad', problem: '少了生效日期' }] }),
       }),
     ],

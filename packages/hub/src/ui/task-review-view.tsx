@@ -4,6 +4,7 @@ import {
   type CheckResult,
   DECISION_TEXT_MAX,
   KNOWLEDGE_PROBLEM_TEXT,
+  NORM_RETURNS_MAX,
   type NormalizedField,
   PLATFORM_SIGN_OFF_TEXT,
   type PlatformSignOffStatus,
@@ -30,7 +31,7 @@ import { fieldText, fieldValue } from './flow-words.ts'
 import { kbEntryHref, NORMS_HREF } from './page.tsx'
 import { textareaValue } from './render.ts'
 import { Concerns } from './task-actions-view.tsx'
-import { needsLook } from './task-knowledge.ts'
+import { type NormOutcome, needsLook } from './task-knowledge.ts'
 import { NormVerdict, onRunPage, Pinned, taskDraft } from './task-parts.tsx'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
@@ -46,6 +47,8 @@ export type TaskReviewModel = Pick<
   TaskPageModel,
   | 'task'
   | 'stage'
+  | 'stage_note'
+  | 'settling'
   | 'submissions'
   | 'pending'
   | 'evidence'
@@ -67,7 +70,7 @@ export const currentSubmission = (
 ): SubmissionView | undefined =>
   model.submissions.find((s) => s.submission_id === model.pending) ?? model.submissions.at(-1)
 
-/** 交了就自动结束的（试单、自动开的审查）：没有人要签收。 */
+/** 交了就自动结束的（试单、自动开的审查、规范复核）：没有人要签收。 */
 const selfClosing = ({ task, review_task }: TaskReviewModel) =>
   review_task !== null || task.contract.trial !== undefined
 
@@ -236,19 +239,43 @@ const EVIDENCE_STATUS: Record<EvidenceModel['outcome'], Status> = {
   pending: 'pending',
 }
 
+const NORM_STATUS: Partial<Record<string, Status>> = {
+  met: 'passed',
+  unmet: 'not_passed',
+  pending: 'pending',
+}
+const normStatus = (o: NormOutcome | null): Status =>
+  (o?.kind === 'review' ? NORM_STATUS[o.state] : undefined) ?? 'unchecked'
+
+const HELD_TEXT = {
+  unchecked: '有规范没核过，要你看一下。',
+  unmet: `规范没做到，已经自动退回改过 ${NORM_RETURNS_MAX} 次，这次由你决定。`,
+} as const
+
 /** 为什么要你看；不用你看的写明不用管。已经在平台上同意了的，只说到哪一步了。 */
 const WhyYou: FC<{ model: TaskReviewModel; evidence: EvidenceModel | null }> = ({
   model,
   evidence,
 }) => {
   const reason = model.why
+  const signs = reason === null ? '' : `${webWording(signOffText(reason))}。`
+  const { outcome, held = null } = model.settling ?? {}
+  if (outcome === 'review')
+    return (
+      <p data-why="review">
+        现在不用操作：{model.stage_note}，核完再看下一步。{signs === '' ? '' : `核完以后${signs}`}
+        你也可以不等，现在就签收或退回。
+      </p>
+    )
   return (
-    <p data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
-      {reason !== null
-        ? `${webWording(signOffText(reason))}。`
-        : model.stage === 'working'
-          ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
-          : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成，要你看一下。`}
+    <p data-why={held ?? reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
+      {held !== null
+        ? `${HELD_TEXT[held]}${signs}`
+        : reason !== null
+          ? signs
+          : model.stage === 'working'
+            ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
+            : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成，要你看一下。`}
     </p>
   )
 }
@@ -369,49 +396,25 @@ export const Checks: FC<{
             </CheckRow>
           ) : null}
           {norms.map((n) => (
-            <CheckRow
-              key={n.id}
-              status={
-                n.outcome?.kind === 'review' && n.outcome.state === 'unmet'
-                  ? 'not_passed'
-                  : 'unchecked'
-              }
-              data={{ 'data-norm': n.id }}
-            >
+            <CheckRow key={n.id} status={normStatus(n.outcome)} data={{ 'data-norm': n.id }}>
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p>
                   规范：
                   <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
                 </p>
                 <p className="whitespace-pre-wrap">{n.text}</p>
-                {n.outcome ? (
-                  <NormVerdict outcome={n.outcome} names={model.names} external={model.external} />
-                ) : null}
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
               </div>
             </CheckRow>
           ))}
           {then.map((n) => (
-            <CheckRow
-              key={n.id}
-              status={
-                n.outcome?.kind !== 'review'
-                  ? 'unchecked'
-                  : n.outcome.state === 'met'
-                    ? 'passed'
-                    : n.outcome.state === 'unmet'
-                      ? 'not_passed'
-                      : 'unchecked'
-              }
-              data={{ 'data-norm': n.id }}
-            >
+            <CheckRow key={n.id} status={normStatus(n.outcome)} data={{ 'data-norm': n.id }}>
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p>
                   规范：
                   <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
                 </p>
-                {n.outcome ? (
-                  <NormVerdict outcome={n.outcome} names={model.names} external={model.external} />
-                ) : null}
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
               </div>
             </CheckRow>
           ))}

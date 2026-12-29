@@ -401,7 +401,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   returned: '已退回',
   void: '已作废（任务已取消或换人接手）',
   trial_closed: '试一试自动结束，无需签收',
-  auto_closed: '审查交了就结束，无需签收',
+  auto_closed: '交了就自动结束，无需签收',
   auto_accepted: AUTO_ACCEPTED_TEXT,
 }
 /** 结果单状态的说法：当前这份只在等中枢查完时跟任务写同一句，不写"待验收"。命令行与网页共用。 */
@@ -416,7 +416,7 @@ const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   expired: '领取到期，交还给你安排',
   handed_off: '已换人接手',
   trial_finished: '试一试结束',
-  auto_closed: '审查交了就结束',
+  auto_closed: '交了就自动结束',
   superseded: '原任务有了新的结果单，这份审查被取代',
   reclaimed: '同一个角色的另一个会话接手，换了新的领取编号',
 }

@@ -53,6 +53,8 @@ const model = (o: Partial<TaskReviewModel> = {}): TaskReviewModel => ({
     deliverable: { spec: { fields: [{ name: 'output', label: '产出' }], checks: [] } },
   } as unknown as TaskView,
   stage: 'waiting-human-review',
+  stage_note: null,
+  settling: { outcome: 'owner', held: null },
   submissions: [sub('s-1', { state: 'returned' }), sub('s-2')],
   pending: 's-2',
   evidence: null,
@@ -130,6 +132,12 @@ describe('交了什么、检查', () => {
     skills: [],
     earlier: [],
   }
+  /** 由"编辑"核的一条，结论和理由照账本给的样子。 */
+  const checked = (
+    state: Extract<NormOutcome, { kind: 'review' }>['state'],
+    why: string | null = null,
+    external = false,
+  ): NormOutcome => ({ kind: 'review', role: 'editor', state, why, external, review: 't_n' })
   const norm = (id: string, text: string, outcome: NormOutcome): TaskNormView => ({
     id,
     title: null,
@@ -179,14 +187,9 @@ describe('交了什么、检查', () => {
         norms: [
           norm('norms/a', '写明来源', { kind: 'remind' }),
           norm('norms/b', '程序查的', { kind: 'program', done: true }),
-          norm('norms/c', '核过的', { kind: 'review', role: 'editor', state: 'met', why: '有' }),
-          norm('norms/d', '还在等的', { kind: 'review', role: 'editor', state: 'waiting' }),
-          norm('norms/e', '没做到的', {
-            kind: 'review',
-            role: 'editor',
-            state: 'unmet',
-            why: '第三段没写',
-          }),
+          norm('norms/c', '核过的', checked('met', '有')),
+          norm('norms/d', '还在等的', checked('pending')),
+          norm('norms/e', '没做到的', checked('unmet', '第三段没写')),
         ],
       },
       reviews: [
@@ -200,7 +203,7 @@ describe('交了什么、检查', () => {
     expect(html).toContain('action="/ui/tasks/t_a/evidence"')
     for (const said of ['写明来源', '只提醒，不核对', '还在等的', '等 编辑 核'])
       expect(text).toContain(said)
-    expect(text).toMatch(/由 编辑 核过，没做到\s*第三段没写/)
+    expect(text).toMatch(/由 编辑 核过，没做到 · *看这张复核 *第三段没写/)
     for (const checked of ['程序查的', '核过的']) expect(text).not.toContain(checked)
     expect(text).toContain('审查还没交，你可以现在签收')
 
@@ -209,41 +212,32 @@ describe('交了什么、检查', () => {
       expect(done).not.toContain(gone)
   })
 
-  test('复核的角色写的理由：来自外部的任务里标明来源、收起来，和结果正文一样', () => {
-    const unmet = norm('norms/e', '写明来源', {
-      kind: 'review',
-      role: 'editor',
-      state: 'unmet',
-      why: '第三段没写',
-    })
-    const k = { ...KNOWLEDGE, norms: [unmet] }
+  test('复核的理由：外部的收起来，和任务来自哪里无关；内部的直接写', () => {
     const names = new Map([['editor', '编辑']])
     const inside = /data-external="true"(?:(?!<\/details>)[\s\S])*第三段没写/
-    for (const html of [
-      review(model({ external: true, knowledge: k, names })),
-      tidyHtml(fragment(<TaskKnowledge k={k} names={names} now={0} external />)),
-    ]) {
-      expect(html).toMatch(inside)
-      expect(visibleText(html)).toContain('由 编辑 核过，没做到')
-    }
-    for (const html of [
-      review(model({ knowledge: k, names })),
-      tidyHtml(fragment(<TaskKnowledge k={k} names={names} now={0} external={false} />)),
-    ]) {
-      expect(html).not.toMatch(inside)
-      expect(visibleText(html)).toContain('第三段没写')
+    for (const outside of [true, false]) {
+      const unmet = norm('norms/e', '写明来源', checked('unmet', '第三段没写', outside))
+      const k = { ...KNOWLEDGE, norms: [unmet] }
+      for (const html of [
+        review(model({ knowledge: k, names })),
+        tidyHtml(fragment(<TaskKnowledge k={k} names={names} now={0} />)),
+      ]) {
+        expect(inside.test(html)).toBe(outside)
+        expect(visibleText(html)).toContain('由 编辑 核过，没做到')
+        expect(html).toContain('href="/ui/tasks/t_n"')
+      }
     }
   })
 
   test('以前那份结果带着它自己的复核结论，不带现在的', () => {
-    const unmet: NormOutcome = { kind: 'review', role: 'editor', state: 'unmet', why: '第三段没写' }
+    const unmet: NormOutcome = checked('unmet', '第三段没写')
     const html = review(
       model({
         submissions: [sub('s-1', { state: 'returned' })],
         pending: null,
         knowledge: {
           ...KNOWLEDGE,
-          norms: [norm('norms/e', '写明来源', { kind: 'review', role: 'editor', state: 'before' })],
+          norms: [norm('norms/e', '写明来源', checked('before'))],
           earlier: [
             { submission_id: 's-1', norms: [norm('norms/e', '写明来源', unmet)] },
             { submission_id: 's-0', norms: [norm('norms/f', '更早的', unmet)] },
@@ -270,7 +264,9 @@ describe('交了什么、检查', () => {
   })
 
   test('审查任务交了就结束：不列要人确认的，也没有签收条', () => {
-    const m = model({ review_task: { task: 't_o', submission_id: 's-0', closed: null } })
+    const m = model({
+      review_task: { task: 't_o', submission_id: 's-0', norms: null, closed: null },
+    })
     expect(review(m)).not.toContain('needs_human')
     expect(taskSignOff(m)).toBeNull()
   })

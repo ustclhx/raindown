@@ -29,7 +29,7 @@ export function remind(e: UiEnv, id: string, over: Record<string, unknown> = {})
 }
 
 /** 能读外部内容、又能提任务建议的角色：它的建议要展开才看得到全文和批准按钮。 */
-const SCOUT = 11
+export const SCOUT = 11
 export const INBOX_ROLES = {
   scout: {
     file: {

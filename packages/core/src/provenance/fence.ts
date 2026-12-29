@@ -88,6 +88,8 @@ export function closeFence(cut: string): string {
     : `${text}${fenceClose(tag)}`
 }
 
-const FENCED_RE = /⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g
+const FENCED_RE = /⟦外部内容 (RD-[0-9a-f]{16})⟧([\s\S]*?)⟦\/外部内容 \1⟧/g
 /** 中枢写的文字里包住的外部原文，各自换成别的话；没有包住的原样。 */
 export const replaceFenced = (text: string, by: string): string => text.replace(FENCED_RE, () => by)
+/** 去掉标记、留下原文：只用在整段已经按外部内容显示的地方。 */
+export const unwrapFenced = (text: string): string => text.replace(FENCED_RE, '$2')

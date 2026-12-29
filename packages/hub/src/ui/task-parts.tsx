@@ -10,14 +10,8 @@ import type { FC, ReactNode } from 'react'
 import { rulesOf } from '../delivery/run-page.ts'
 import type { TaskRun } from './flow-words.ts'
 import { AbsoluteTime, kbEntryHref } from './page.tsx'
-import {
-  type NormOutcome,
-  outcomeKey,
-  outcomeText,
-  outcomeWhy,
-  type PinNow,
-} from './task-knowledge.ts'
-import { external, type RoleNames } from './task-shared.tsx'
+import { type NormOutcome, outcomeKey, outcomeText, type PinNow } from './task-knowledge.ts'
+import { external, type RoleNames, taskHref } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
 
 /** 任务页几个文件共用的小块。 */
@@ -56,7 +50,7 @@ export const roleHref = (id: string) => `/ui/roles/${encodeURIComponent(id)}`
 
 export const isTrialTask = ({ contract }: TaskPageModel['task']) => contract.trial !== undefined
 
-/** 交了就自动结束的：试单，或自动开的审查（按建单标记，见 `reviewTaskInfo`）。 */
+/** 交了就自动结束的：试单、自动开的审查、规范复核（按建单标记，见 `reviewTaskInfo`）。 */
 export const selfClosing = (model: TaskPageModel) =>
   isTrialTask(model.task) || model.review_task !== null
 
@@ -123,7 +117,9 @@ export const submissionState = (model: TaskPageModel, sub: SubmissionView): stri
     ? model.voided_by_handoff.includes(sub.submission_id)
       ? '已作废（换手）'
       : '已作废（任务取消）'
-    : submissionStateText(sub.state, { status: model.task.status, stage: model.stage })
+    : sub.state === 'pending' && model.stage === 'working' && model.stage_note !== null
+      ? model.stage_note
+      : submissionStateText(sub.state, { status: model.task.status, stage: model.stage })
 
 /** 签收、退回后面补一句：哪个时候、在哪个平台上作的决定。 */
 export const OnPlatform: FC<{ platform: string; at: string }> = ({ platform, at }) => (
@@ -136,17 +132,25 @@ export const OnPlatform: FC<{ platform: string; at: string }> = ({ platform, at 
 export const fieldError = (list: readonly string[] | undefined): ReactNode =>
   list && list.length > 0 ? <span data-problems="">{list.join('；')}</span> : undefined
 
-/** 一条规范核得怎么样：结论是 Raindown 写的；角色写的理由另起一行，外部来的任务里收起来。 */
-export const NormVerdict: FC<{ outcome: NormOutcome; names: RoleNames; external: boolean }> = ({
-  outcome,
-  names,
-  external: outside,
-}) => {
-  const why = outcomeWhy(outcome)
+/** 一条规范核得怎么样：结论是 Raindown 写的，后面能点到那张复核；理由另起一行，外部来的收起来。 */
+export const NormVerdict: FC<{ outcome: NormOutcome; names: RoleNames }> = ({ outcome, names }) => {
+  const {
+    why,
+    external: outside,
+    review,
+  } = outcome.kind === 'review' ? outcome : { why: null, external: false, review: null }
   return (
     <>
       <p className={mutedNote} data-norm-outcome={outcomeKey(outcome)}>
         {outcomeText(outcome, (role) => names.get(role) || role)}
+        {review === null ? null : (
+          <>
+            {' · '}
+            <TextLink href={taskHref(review)} data-norm-review={review}>
+              看这张复核
+            </TextLink>
+          </>
+        )}
       </p>
       {why === null
         ? null

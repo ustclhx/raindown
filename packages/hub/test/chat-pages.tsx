@@ -398,6 +398,7 @@ function taskPageOf(
     task,
     project: o.projects.of(task.workspace),
     stage: card?.stage ?? 'unclaimed',
+    settling: null,
     stage_note: card?.stage_note ?? null,
     overdue: null,
     role_created: null,

@@ -7,6 +7,7 @@ import {
   isTerminalStatus,
   isWaitingHumanStage,
   parseRoleActor,
+  reviewingStageNote,
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
@@ -664,8 +665,12 @@ export function stillOpen(card: ChatCard, { kind, on }: Pick<CardDraft, 'kind' |
 const cardHolder = (task: TaskView) => holderOf(task, () => task.last_claimant)
 
 /** 到哪一步了，和看板、任务页同一套说法。 */
-const CardStatus: FC<{ card: ChatCard }> = ({ card }) => {
-  const { task, stage, stage_note } = card
+const CardStatus: FC<{ card: ChatCard; names: RoleNames }> = ({ card, names }) => {
+  const { task, stage, norms } = card
+  const stage_note =
+    stage === 'working' && norms
+      ? reviewingStageNote(norms.reviewers.map((id) => names.get(id) || id))
+      : card.stage_note
   if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled')
     return <StatusBadge status={task.status} />
   if (task.blocked?.reason === 'approval' && !awaitsApproval(card))
@@ -775,6 +780,7 @@ const CardReview: FC<CardProps> = ({ model, card }) => {
       {external(card.external, <p className="whitespace-pre-wrap wrap-anywhere">{sub.summary}</p>)}
       <p>
         <TextLink href={`${taskHref(card.task.id)}#actions`}>看整份结果</TextLink>
+        {card.norms ? '。有规范还没核过，签收前先去看是哪几条。' : null}
       </p>
       <form
         method="post"
@@ -937,7 +943,7 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
               {card.external ? EXTERNAL_TASK : cardTitle(task)}
             </TextLink>
           }
-          action={<CardStatus card={card} />}
+          action={<CardStatus card={card} names={names} />}
         />
         <CardContent className="flex flex-col gap-3">
           <MetaLine who={who} time={<Time iso={task.updated_at} now={now} />} />

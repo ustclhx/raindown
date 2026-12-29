@@ -73,7 +73,7 @@ test('途中才批准：下一步没有开始，“等你”里写明哪一步�
   const goal = h.stepOf(run, 'merge').goal
   expect(pause?.pause).toEqual({ reason: 'back_exhausted', step: 'merge' })
   expect(pause?.message).toBe(
-    `「${goal}」交了，有规范没核过：规范 norms/tidy 要由 cc 核，这一版工作流还不能复核`,
+    `「${goal}」交了，有规范没核过：规范 norms/tidy 要由 示例丙 核，工作流里还不能复核`,
   )
   expect(pause?.offers).toEqual([{ op: 'use_as_is', step: 'merge', blocked: null }])
   expect(h.seatOf(run, 'merge').offers).toEqual([{ op: 'rework', blocked: null }])
@@ -164,7 +164,7 @@ test('几份同时做的：前两份交了不停，最后一份交了才停一�
   }
   await h.submit(run, 'draft', 3)
   expect(paused(h, run).map((p) => p.pause)).toEqual([{ reason: 'back_exhausted', step: 'draft' }])
-  expect(paused(h, run)[0]?.message).toContain('规范 norms/tidy 要由 cc 核')
+  expect(paused(h, run)[0]?.message).toContain('规范 norms/tidy 要由 示例丙 核')
   expect(createdSteps(h, run)).toEqual({ open: 1, draft: 3 })
   expect(await waiting(h)).toHaveLength(1)
 })
