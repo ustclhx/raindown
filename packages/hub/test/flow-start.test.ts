@@ -79,7 +79,8 @@ test('总入口开始：没打开、重建过的不开；打开了才开，记�
   const go = () =>
     h.runtime.startRun({
       ...{ workspace: APP, page: page.id, ask: '做一份' },
-      ...{ by: { kind: 'entry', role: 'entry-bot' }, key: 'e-1', allow: () => ok(null) },
+      ...{ by: { kind: 'entry', role: 'entry-bot' }, key: 'e-1' },
+      ...{ still: () => ok(null), allow: () => ok(null) },
     })
   for (const next of [null, { auto: OPEN }, { entry: STALE }]) {
     turn(h, next, page.id)

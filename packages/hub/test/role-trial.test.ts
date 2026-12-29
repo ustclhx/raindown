@@ -989,6 +989,7 @@ async function countingWorld(
   })
   const unreachable = () => fail('failure', 'user_only', '不应走到这里')
   const delivery: DeliveryService = {
+    entryCanCreate: () => false,
     createTask: async () => unreachable(),
     prepareClaim: async () => unreachable(),
     claimTask: unreachable,

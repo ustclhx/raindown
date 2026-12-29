@@ -29,13 +29,15 @@ const TOOL_SIZES: Record<string, number> = {
   raindown_report: 1676,
   kb_search: 505,
   kb_get: 244,
-  task_create: 1227,
+  task_create: 1272,
   task_propose: 953,
   data_put: 807,
   data_query: 484,
   kb_propose: 1158,
   kb_research: 537,
 }
+/** 六个基本工具的整份清单：每个会话都读，多一个字符都要有理由。 */
+const BASIC_LIST = 3593
 /** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */
 const LIST_SHELL = 46
 /** 启用了平台签收、又要本人签收时，回执里多出来的题面（add-platform-signoff D3）；没启用时一个字不多。 */
@@ -110,11 +112,11 @@ afterAll(async () => {
 })
 
 for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
-  test(`${role} 的工具清单不超过上限`, async () => {
+  test(`${role} 的工具清单不超过上限，六个基本工具一个字符不多`, async () => {
     const { total, tools } = await measureTools(h, role)
     const problem = listProblem(role, total, tools)
     if (problem !== null) throw new Error(problem)
-    if (role === 'bot-min') expect(total).toBeLessThanOrEqual(HARD_MAX.list)
+    if (role === 'bot-min') expect(total).toBe(BASIC_LIST)
     if (role === 'bot-entry') expect(total).toBeLessThanOrEqual(HARD_MAX.entry)
   })
 }

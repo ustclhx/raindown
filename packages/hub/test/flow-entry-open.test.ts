@@ -130,15 +130,15 @@ describe('次数和重发', () => {
       for (const more of [
         { goal: '做两份' },
         { context: ['还有这个'] },
+        { assignee: 'aa' },
         { workspace: MORE },
         { playbook: playbook === runs.id ? 'one-step' : runs.id },
         { playbook: undefined, assignee: 'aa' },
       ]) {
         const r = await h.nothing(() => h.ask({ ...first, ...more }))
-        // 运行带不了的先说带不了，不因为开过就当成功。
-        const cannot = playbook === runs.id && 'context' in more
-        const why = cannot ? 'invalid_arguments' : 'idempotency_conflict'
-        expect([more, code(r)]).toEqual([more, why])
+        expect([more, code(r)]).toEqual([more, 'idempotency_conflict'])
+        expect(r.text).not.toContain(APP)
+        if ('workspace' in more) expect(r.text).not.toContain('r-')
       }
       h.set({ paused: true })
       expect(code(await h.nothing(() => h.ask(first)))).toBe('not_entry')

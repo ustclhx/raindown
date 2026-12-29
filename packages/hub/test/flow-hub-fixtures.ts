@@ -262,6 +262,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     registeredSecrets,
     now,
     refuse,
+    knowledge,
   })
   const chat = createChatService({
     ledger: store,
@@ -356,7 +357,9 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
         path: '/',
         app: createTaskRoutes({
           ...{ ledger: store, tasks, chat, now },
-          runs: createEntryView({ ledger: store, home, flows: runtime, entry, knowledge, now }),
+          runs: createEntryView({
+            ...{ ledger: store, home, flows: runtime, tasks: delivery, entry, knowledge, now },
+          }),
         }),
       },
       {
@@ -566,6 +569,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     runtime,
     service: runtime.service,
     app,
+    credentials,
     reactor,
     wake,
     tasks,

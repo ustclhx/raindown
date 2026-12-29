@@ -92,6 +92,7 @@ function deliveryStub(hits: string[]): DeliveryService {
     return fail('failure', 'user_only', '只给本人')
   }
   return {
+    entryCanCreate: () => false,
     createTask: async () => reached('createTask'),
     prepareClaim: async () => ok(null),
     claimTask: () => reached('claimTask'),

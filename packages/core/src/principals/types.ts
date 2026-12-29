@@ -86,7 +86,7 @@ export const CAPABILITY_TOOLS = {
   task_create: {
     tool: 'task_create',
     description:
-      '只有总入口能用：使用者在别处交代的活，照原话写进 goal。task_list 的 playbooks 里有合适的做法就填 playbook，由岗位定谁做；没有合适的才用 assignee 指给名单里别的 bot。要使用者看过才算完成的写 owner_sign_off: true。' +
+      '只有总入口能用：使用者在别处交代的活，照原话写进 goal。task_list 的 playbooks 里有合适做法就填 playbook，由岗位定人。否则用 assignee 指给名单里的其他 bot。被叫来却没活领，看 task_list 的 runs。要使用者看过才算完成的写 owner_sign_off: true。' +
       '对话里的活不用它，用 raindown_report 的 route，actions 每项带 msgs（owner 里的编号，每句都有去向，问回的句子不可再派、补、停）：' +
       '{op:"reply",msgs,text} 回答；{op:"ask",msgs,text} 问回来；{op:"dispatch",msgs,to,title} 派活，to 写你自己就是接下、到自己平台转交，可加 readonly、sign_off；{op:"attach",msgs,task} 补进；{op:"stop",msgs,task} 停掉；{op:"ignore",msgs} 不处理。' +
       '有先后的活交给一个 bot 做完，或把没派的用 ask 问回来。名单里写着收不到通知的要等它自己来：急的、没说给谁的，先派别人；使用者点名的照派',

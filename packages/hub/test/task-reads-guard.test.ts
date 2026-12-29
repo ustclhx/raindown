@@ -246,7 +246,6 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       activeClaim: 6,
       claimReport: 1,
-      eventsByPayload: 1,
       evidenceAttempts: 2,
       findTaskByIdempotencyKey: 1,
       getTask: 13,
@@ -280,6 +279,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '按页读先过 canSeeTask，再核领取是不是它此刻的，读的是不是给它的那几份；说明里只写这一轮给它的',
     { activeClaim: 1, getTask: 1, taskObservation: 1, taskSubmissions: 1 },
   ],
+  'hub/src/flows/basis.ts': ['只看一次运行是不是本人开的，不给出内容', { eventsAfter: 1 }],
   'hub/src/flows/entry-view.ts': [
     '先核此刻是不是这个项目的总入口、是不是本人开的，不给的一律当没有这个编号；外部内容逐处换掉',
     { eventsAfter: 1, eventsBetween: 1, flowFacts: 2, flowRun: 2, flowRuns: 1 },
@@ -535,7 +535,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/wake/entry-notices.ts': [
     '只算要不要叫总入口，通知里没有内容',
-    { eventsAfter: 1, flowRun: 1, getTask: 1 },
+    { flowRun: 1, getTask: 1 },
   ],
   'hub/src/wake/flow-turns.ts': [
     '只算轮到谁，不交给角色',

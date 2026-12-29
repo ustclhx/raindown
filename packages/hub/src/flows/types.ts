@@ -94,6 +94,9 @@ export type RunStart = { workspace: string; page: string } & (
       by: { kind: 'entry'; role: string }
       ask: string
       key: string
+      /** 此刻还是不是总入口：每次等待以后、认重发号以前都问。 */
+      still: () => Result<null>
+      /** 真要新开了才问：名单和今天的次数。 */
       allow: (people: readonly string[]) => Result<null>
     }
   | { by: { kind: 'every'; planned: string } }

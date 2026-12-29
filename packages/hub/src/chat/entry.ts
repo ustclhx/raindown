@@ -346,17 +346,17 @@ export function createEntryService(d: EntryDeps): EntryService {
 
     route: createRoute(context, createTaskMaker({ ...d, entry: { usable } })),
 
-    mayCreate(caller, workspace, assignee) {
+    mayCreate(caller, workspace) {
       const s = settingIn(workspace)
-      const me = caller.principal.id
-      if (s?.role !== me) return refuse('not_entry', NOT_ENTRY)
+      if (s?.role !== caller.principal.id) return refuse('not_entry', NOT_ENTRY)
       if (s.paused === true) return refuse('not_entry', ENTRY_PAUSED)
       const problem = problemOf(workspace, s)
-      if (problem !== null) return refuse('not_entry', problem.message)
-      const page = ok({ page: writtenPage(s) })
-      if (assignee === null) return page
-      if (assignee === me) return bad(RELAYED_TO_SELF)
-      const to = targets(workspace, me).find((r) => r.id === assignee)
+      return problem === null ? ok({ page: writtenPage(s) }) : refuse('not_entry', problem.message)
+    },
+
+    mayAssign(role, workspace, assignee) {
+      if (assignee === role) return bad(RELAYED_TO_SELF)
+      const to = targets(workspace, role).find((r) => r.id === assignee)
       if (to === undefined) return bad(NOT_IN_ROSTER)
       const code = checkAssignee(permitRoleOf(to), {
         workspace,
@@ -366,19 +366,23 @@ export function createEntryService(d: EntryDeps): EntryService {
         review_submitter: null,
         pages: [],
       })
-      return code === null ? page : fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee' })
+      return code === null
+        ? ok(null)
+        : fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee' })
     },
 
-    async mayOpen(snapshot, workspace, page) {
+    async pageAdded(snapshot, page) {
       if (snapshot.state !== 'ok')
         return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
-      const at = readWorkspaceItemsSync(home, workspace)?.playbooks[page]?.entry
       const { commit } = snapshot
-      if (at === undefined || commit === null || !snapshot.skills.has(page))
-        return bad(notOpened(page))
+      if (commit === null || !snapshot.skills.has(page)) return bad(notOpened(page))
       const added = await readAddedAt(raindownPaths(home).brain, commit, `skills/${page}/SKILL.md`)
-      if (!added.ok) return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
-      return switchedOn(at, added.data) ? ok(null) : bad(notOpened(page))
+      return added.ok ? added : fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
+    },
+
+    mayOpen(workspace, page, added) {
+      const at = readWorkspaceItemsSync(home, workspace)?.playbooks[page]?.entry
+      return switchedOn(at, added) ? ok(null) : bad(notOpened(page))
     },
 
     mayGive(role, workspace, people) {

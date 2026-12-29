@@ -768,7 +768,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           app: createTaskRoutes({
             ...{ ledger, tasks, chat, logger },
             runs: createEntryView({
-              ...{ ledger, flows, entry, knowledge },
+              ...{ ledger, flows, tasks: delivery, entry, knowledge },
               home: options.home,
               now: () => clock.now(),
             }),

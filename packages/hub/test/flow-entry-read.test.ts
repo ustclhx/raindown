@@ -1,8 +1,14 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { type KnowledgeSnapshots, knowledgeSnapshots, raindownPaths } from '@raindown/core'
+import {
+  ENTRY_DAILY_RELAYED_MAX,
+  FLOW_RUNS_PER_WORKSPACE,
+  type KnowledgeSnapshots,
+  knowledgeSnapshots,
+  raindownPaths,
+} from '@raindown/core'
 import { ENTRY_LIST_MAX } from '../src/flows/entry-view.ts'
 import { APP, daily, ENTRY, entryBench, MORE, OPEN, runs, single } from './flow-entry-fixtures.ts'
-import { type Json, makeAndCheck, PEOPLE, type Person } from './flow-hub-fixtures.ts'
+import { type Json, makeAndCheck, PEOPLE, type Person, threeDrafts } from './flow-hub-fixtures.ts'
 
 /** 总入口读运行（add-playbook-flows F7）：都经真实的角色凭据，工具走网络入口。 */
 
@@ -13,6 +19,17 @@ const outside = entryBench({
   ...PEOPLE,
   aa: { ...(PEOPLE.aa as Person), reads_external: true },
   bb: { ...(PEOPLE.bb as Person), reads_external: true },
+})
+/** 写的两个里只有 aa 能读外部内容；合的要接得了它交的。 */
+const mixed = entryBench({
+  ...PEOPLE,
+  aa: { ...(PEOPLE.aa as Person), reads_external: true },
+  dd: { ...(PEOPLE.dd as Person), model: 'model-e', reads_external: true },
+  'demo-bot': { ...(PEOPLE['demo-bot'] as Person), reads_external: true },
+})
+/** 三人各写一份，有两份就合。 */
+const drafts = threeDrafts({
+  posts: { writer: ['aa', 'bb', 'cc'], lead: ['demo-bot'], reviewer: ['dd'] },
 })
 type Hub = Awaited<ReturnType<typeof fresh>>
 const HIDDEN = '这里有外部内容，没有给你'
@@ -61,10 +78,11 @@ describe('读得到', () => {
     expect((await list(h)).runs[0]).toContain('等使用者看稿')
     await h.decide(run_id, { op: 'seen', step: 'confirm' })
     expect((await show(h, run_id)).body.data).toMatchObject({
-      status: '走完了',
+      status: '走完了，没写预期',
       ended_at: expect.any(String),
       result: { who: 'aa', summary: '写好了，aa 的这一份', fields: [{ name: 'result' }] },
     })
+    expect((await list(h)).runs).toEqual([`${run_id} make-and-check：走完了，没写预期`])
     const again = await h.tool(ENTRY, 'task_create', args)
     expect(again.body.data).toEqual({ run_id, created: false })
   })
@@ -207,7 +225,32 @@ test('外部内容：摘要、字段、停因、没做成的原因都只剩那�
     ...{ who: 'aa', summary: HIDDEN },
     fields: [{ name: 'result', text: HIDDEN }],
   })
-  expect([data.status, data.steps.length]).toEqual(['走完了', 3])
+  expect([data.status, data.steps.length]).toEqual(['走完了，没写预期', 3])
+})
+
+test('一人读外部、另一人没做成：只遮来自外部的那一份，内部的原因照给', async () => {
+  const h = await mixed()
+  await h.allow(drafts)
+  const { run_id } = (await h.ask({ playbook: drafts.id })).body.data
+  await h.lose(run_id, 'draft', 1, '网上说的连不上')
+  await h.lose(run_id, 'draft', 2, '缺一份名单')
+  const { why } = (await show(h, run_id)).body.data
+  expect(why).toContain(`aa：${HIDDEN}`)
+  expect(why).toContain('bb：报失败：缺一份名单')
+  expect(JSON.stringify(why)).not.toContain('网上说的')
+})
+
+test('参与过的后来当了总入口：读得到以前那次的全部原因；没当之前读不到', async () => {
+  const h = await fresh()
+  await h.allow(runs)
+  const { run_id } = (await h.ask({ playbook: runs.id })).body.data
+  await h.submit(run_id, 'make')
+  await h.lose(run_id, 'check', 1, '缺一份对照表')
+  await hidden(h, 'aa', run_id)
+  h.edit('aa', { can: ['task_create'] })
+  h.set({ role: 'aa' })
+  expect((await show(h, run_id, 'aa')).body.data.why).toContain('bb：报失败：缺一份对照表')
+  await hidden(h, ENTRY, run_id)
 })
 
 describe('放得下', () => {
@@ -268,6 +311,46 @@ describe('能用的做法', () => {
     expect((await one()).playbooks).toEqual([expect.stringMatching(/^one-step：/)])
     h.edit('aa', { workspaces: [APP] })
     expect((await one()).playbooks).toBeUndefined()
+  })
+
+  test('列出来的此刻都开得成：读的途中关掉的、今天次数用完的、同时在跑的到数的都不列', async () => {
+    let during = () => {}
+    let real: KnowledgeSnapshots | undefined
+    const knowledge: KnowledgeSnapshots = {
+      take: async () => {
+        const snap = await (real as KnowledgeSnapshots).take()
+        during()
+        return snap
+      },
+    }
+    const h = await fresh({}, { knowledge })
+    real = knowledgeSnapshots(raindownPaths(h.home).brain)
+    await h.allow(runs)
+    await h.allow(single())
+    const names = async () =>
+      ((await list(h)).playbooks as string[] | undefined)?.map((x) => x.split('：')[0])
+    expect(await names()).toEqual([runs.id, 'one-step'])
+
+    during = () => {
+      during = () => {}
+      h.change(APP, { section: 'playbooks', item: 'one-step', next: null })
+    }
+    expect(await names()).toEqual([runs.id])
+    await h.allow(single())
+
+    const open: string[] = []
+    for (let i = 0; i < FLOW_RUNS_PER_WORKSPACE; i++)
+      open.push((await h.ask({ playbook: runs.id })).body.data.run_id)
+    expect(await names()).toEqual(['one-step'])
+    expect((await h.nothing(() => h.ask({ playbook: runs.id }))).body.error.code).toBe('flow_limit')
+    await h.decide(open[0] as string, { op: 'stop' })
+    expect(await names()).toEqual([runs.id, 'one-step'])
+
+    for (let i = FLOW_RUNS_PER_WORKSPACE; i < ENTRY_DAILY_RELAYED_MAX; i++)
+      expect((await h.ask({ assignee: 'aa' })).status).toBe(201)
+    expect((await list(h)).playbooks).toBeUndefined()
+    const full = await h.nothing(() => h.ask({ playbook: 'one-step' }))
+    expect(full.body.error.code).toBe('dispatch_limit')
   })
 
   test('超过 10 页的写明还有几页、去哪里找', async () => {

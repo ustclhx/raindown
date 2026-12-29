@@ -121,7 +121,9 @@ export function entryStub(): EntryService {
       })
     },
     mayCreate: later,
-    mayOpen: async () => later(),
+    mayAssign: later,
+    pageAdded: async () => later(),
+    mayOpen: later,
     mayGive: later,
     quotaLeft: later,
   }

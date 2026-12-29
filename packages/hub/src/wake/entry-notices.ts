@@ -1,19 +1,13 @@
-import {
-  type EventOf,
-  FLOW_RUN_ID_RE,
-  type LedgerEvent,
-  missedId,
-  type WakeTrigger,
-} from '@raindown/core'
+import { FLOW_RUN_ID_RE, type LedgerEvent, missedId, type WakeTrigger } from '@raindown/core'
 import { entryRoleNow } from '../chat/entry.ts'
-import { flowBasisOf } from '../flows/basis.ts'
+import { flowBasisOf, sharedRun } from '../flows/basis.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { WakeState } from './state.ts'
 
 /**
- * 运行的事叫总入口（add-playbook-flows F7）：第一次停下来等本人（轮到本人看稿也算）、走完或停掉、没开成，各叫一次；
- * 本人开的不叫。结束和没开成在账本里各只有一条，跟着那一条叫；停下可以有好几次，叫过没有记在状态文件里，按运行记，和是
+ * 运行的事叫总入口（add-playbook-flows F7）：第一次停下来等本人（轮到本人看稿也算）、走完或停掉、没开成，每条都通知到；
+ * 前一次还没发完时到的合成随后一次。本人开的不叫。结束和没开成在账本里各只有一条，跟着那一条叫；停下可以有好几次，叫过没有记在状态文件里，按运行记，和是
  * 哪个总入口无关。当时没有总入口、它没登记通知的，也算过去了，以后不补。
  */
 export type RunTrigger = Extract<WakeTrigger, { kind: 'run' }>
@@ -35,9 +29,7 @@ export function createEntryNotices(o: {
 
   const isShared = (run_id: string): boolean => {
     const run = ledger.flowRun(run_id)
-    if (run === null || run.legacy) return false
-    const { payload } = ledger.eventsAfter(run.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
-    return 'by' in payload && payload.by.kind !== 'user'
+    return run !== null && sharedRun(ledger, run)
   }
 
   // 启动前就停着的，不当成刚停下。

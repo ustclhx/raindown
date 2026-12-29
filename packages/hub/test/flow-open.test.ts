@@ -58,7 +58,6 @@ const FLOW_READERS = [
   'packages/core/src/principals/wake-result.ts',
   'packages/core/src/principals/wake.ts',
   'packages/hub/src/chat/entry.ts',
-  'packages/hub/src/delivery/service.ts',
   'packages/hub/src/ledger/flow-checks.ts',
   'packages/hub/src/ledger/flow.ts',
   'packages/hub/src/ledger/scrub.ts',

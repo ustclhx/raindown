@@ -1,23 +1,22 @@
 import {
   CHAT_EXTERNAL_HIDDEN,
-  checkAssignee,
   type EntryRunShown,
   type EventOf,
   FLOW_RUN_ID_RE,
   type FlowMissedReason,
+  type KnowledgeSnapshot,
   type KnowledgeSnapshots,
   MISSED_ID_RE,
   missedId,
   type Principal,
-  pageNeeds,
   playbookOf,
   type RoleTaskListData,
-  readPrincipalsNow,
   readWorkspaceItemsSync,
 } from '@raindown/core'
 import type { EntryService } from '../chat/types.ts'
-import { permitRoleOf } from '../delivery/service.ts'
+import type { DeliveryService } from '../delivery/service.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import { sharedRun } from './basis.ts'
 import type { FlowRuntime } from './service.ts'
 import type { RunSeatView, RunStepView, RunSummary, RunView } from './types.ts'
 
@@ -38,16 +37,19 @@ export type EntryLists = Pick<RoleTaskListData, 'runs' | 'playbooks'>
 export interface EntryView {
   /** 它此刻是哪几个项目的总入口；`workspace` 是只看这一个。 */
   projects(role: Principal, workspace?: string): string[]
-  /** 这几个项目里此刻真能用来开工的做法。要读知识库，读完由调用方再核一次权限。 */
-  playbooks(role: Principal, workspaces: readonly string[]): Promise<Playbook[]>
-  /** 列表里另加的两段，没有的不写。此刻已经不是总入口的那几个项目，做法也不给。 */
+  /** 这几个项目里写着让它用的做法，连同要等着读的那几样；读完由调用方再核一次权限。 */
+  playbooks(workspaces: readonly string[]): Promise<Playbook[]>
+  /** 列表里另加的两段，没有的不写。同步：做法能不能用，全按返回这一刻核，和真去开工用同一套。 */
   lists(role: Principal, workspace: string | undefined, books: readonly Playbook[]): EntryLists
   /** 按编号读一次运行，或者一次没开成的；不给它读的是 null。 */
   read(role: Principal, id: string): EntryRunShown | null
 }
 interface Playbook {
   workspace: string
-  text: string
+  page: string
+  snapshot: Extract<KnowledgeSnapshot, { state: 'ok' }>
+  /** 这一页最近一次从没有到有的时刻。 */
+  added: number | null
 }
 
 /** 编号是一次运行，或者一次没开成的。 */
@@ -64,7 +66,7 @@ const MISSED: Record<FlowMissedReason, string> = {
 const VERDICT: Record<NonNullable<RunSummary['verdict']>, string> = {
   as_expected: '走完了，符合预期',
   differs: '走完了，和预期不同',
-  no_expectation: '走完了',
+  no_expectation: '走完了，没写预期',
   no_result: '走完了，没有结果',
 }
 const SEAT: Record<RunSeatView['state'], string> = {
@@ -124,8 +126,9 @@ function stepLine(run: RunView, step: RunStepView): string {
 export function createEntryView(o: {
   ledger: Pick<LedgerStore, 'eventsAfter' | 'eventsBetween' | 'flowRun' | 'flowRuns' | 'flowFacts'>
   home: string
-  flows: Pick<FlowRuntime, 'service' | 'runPeople'>
-  entry: Pick<EntryService, 'usable' | 'mayOpen' | 'mayGive'>
+  flows: Pick<FlowRuntime, 'service' | 'entryCanStart'>
+  tasks: Pick<DeliveryService, 'entryCanCreate'>
+  entry: Pick<EntryService, 'usable' | 'pageAdded' | 'mayOpen' | 'mayGive' | 'quotaLeft'>
   knowledge: KnowledgeSnapshots
   now: () => number
 }): EntryView {
@@ -137,12 +140,7 @@ export function createEntryView(o: {
     role.workspaces.filter((ws) => (workspace ?? ws) === ws && isEntry(role, ws))
 
   const eventAt = (seq: number) => ledger.eventsAfter(seq - 1, {}, 1)[0]
-  /** 总入口开的和自己开始的才给；本人开的、升级前的不给。 */
-  const shared = (run: { legacy: boolean; started_seq: number }): boolean => {
-    if (run.legacy) return false
-    const { payload } = eventAt(run.started_seq) as EventOf<'flow.started'>
-    return 'by' in payload && payload.by.kind !== 'user'
-  }
+  const shared = (run: Parameters<typeof sharedRun>[1]) => sharedRun(ledger, run)
 
   /** 正在跑的，和最近 24 小时结束、没开成的；新的在前。 */
   function recent(workspaces: readonly string[]): string[] {
@@ -193,19 +191,25 @@ export function createEntryView(o: {
     return written(run.workspace, run.flow_id, statusOf(run))
   }
 
-  /** 为什么停、谁为什么没做成。停因里引了 bot 写的话，这次运行里有外部内容的就不给。 */
+  /** 为什么停、谁为什么没做成。引了 bot 写的话的，那一份来自外部内容就不给，别的照给。 */
   function whyOf(run: RunView): string[] {
-    const external = (ledger.flowFacts(run.run_id)?.external.length ?? 0) > 0
-    const pauses = run.pauses.map(({ pause, message }) =>
-      external && (pause.reason === 'not_enough' || pause.reason === 'back_exhausted')
-        ? CHAT_EXTERNAL_HIDDEN
-        : message,
-    )
-    const seats = run.rows
-      .flat()
+    const external = ledger.flowFacts(run.run_id)?.external ?? []
+    const outside = (s: RunSeatView) => s.task_id !== null && external.includes(s.task_id)
+    const steps = run.rows.flat()
+    const seatsOf = (id: string) => steps.find((s) => s.id === id)?.seats ?? []
+    const pauses = run.pauses.map(({ pause, message, offers }) => {
+      const quoted =
+        pause.reason === 'back_exhausted'
+          ? seatsOf(pause.step)
+          : pause.reason === 'not_enough'
+            ? offers.flatMap((at) => seatsOf(at.step ?? '').filter((s) => s.seat === at.seat))
+            : []
+      return quoted.some(outside) ? CHAT_EXTERNAL_HIDDEN : message
+    })
+    const seats = steps
       .flatMap((step) => step.seats)
       .flatMap((s) =>
-        s.why === null ? [] : [`${s.who.id}：${external ? CHAT_EXTERNAL_HIDDEN : s.why}`],
+        s.why === null ? [] : [`${s.who.id}：${outside(s) ? CHAT_EXTERNAL_HIDDEN : s.why}`],
       )
     return [...pauses, ...seats]
   }
@@ -251,44 +255,34 @@ export function createEntryView(o: {
     return shown
   }
 
+  /** 此刻真去开工会不会成：开关、岗位、名单、今天的次数、同时在跑的上限。 */
+  function canOpen(role: Principal, { workspace, page, snapshot, added }: Playbook): boolean {
+    if (!entry.mayOpen(workspace, page, added).ok || !entry.quotaLeft(workspace, o.now()).ok)
+      return false
+    const book = playbookOf(snapshot, page, workspace)
+    if (!book.ok) return false
+    return book.data.opens === 'run'
+      ? flows.entryCanStart({
+          ...{ snap: snapshot, added, workspace, page },
+          allow: (people) => entry.mayGive(role.id, workspace, people),
+        })
+      : o.tasks.entryCanCreate({ role, snapshot, workspace, page })
+  }
+
   return {
     projects,
 
-    async playbooks(role, workspaces) {
+    async playbooks(workspaces) {
       const snapshot = await o.knowledge.take()
       if (snapshot.state !== 'ok') return []
-      const { principals } = readPrincipalsNow(o.home)
       const found: Playbook[] = []
-      for (const workspace of workspaces) {
-        const switches = readWorkspaceItemsSync(o.home, workspace)?.playbooks ?? {}
-        for (const page of Object.keys(switches)) {
-          if (!(await entry.mayOpen(snapshot, workspace, page)).ok) continue
-          const people = await flows.runPeople(workspace, page)
-          if (!people.ok || people.data.length === 0) continue
-          if (!entry.mayGive(role.id, workspace, people.data).ok) continue
-          const book = playbookOf(snapshot, page, workspace)
-          if (!book.ok) continue
-          if (book.data.opens === 'run') {
-            const now = await flows.service.preview(workspace, page)
-            if (!now.ok || now.data.problems.length > 0 || now.data.blocked !== null) continue
-          } else {
-            const target = {
-              ...{ workspace, readonly: false, external: false, trial: null },
-              review_submitter: null,
-              pages: pageNeeds(o.home, [book.data.playbook, ...book.data.reads]),
-            }
-            const able = principals.some(
-              (p) => people.data.includes(p.id) && checkAssignee(permitRoleOf(p), target) === null,
-            )
-            if (!able) continue
-          }
-          const what = snapshot.skills.get(page)?.pin?.description ?? ''
-          found.push({
-            workspace,
-            text: `${workspaces.length > 1 ? `${workspace} ` : ''}${page}：${cut(what, GOAL_MAX)}`,
-          })
+      for (const workspace of workspaces)
+        for (const page of Object.keys(
+          readWorkspaceItemsSync(o.home, workspace)?.playbooks ?? {},
+        )) {
+          const added = await entry.pageAdded(snapshot, page)
+          if (added.ok) found.push({ workspace, page, snapshot, added: added.data })
         }
-      }
       return found
     },
 
@@ -300,7 +294,12 @@ export function createEntryView(o: {
         ids.length,
         (n) => `还有 ${n} 次没列`,
       )
-      const pages = books.filter((b) => mine.includes(b.workspace)).map((b) => b.text)
+      const pages = books
+        .filter((b) => mine.includes(b.workspace) && canOpen(role, b))
+        .map(({ workspace: ws, page, snapshot }) => {
+          const what = snapshot.skills.get(page)?.pin?.description ?? ''
+          return `${mine.length > 1 ? `${ws} ` : ''}${page}：${cut(what, GOAL_MAX)}`
+        })
       const playbooks = fitted(
         pages.slice(0, ENTRY_LIST_MAX.playbooks),
         pages.length,

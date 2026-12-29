@@ -25,6 +25,9 @@ async function hub(who: readonly string[] = [ENTRY]) {
   return {
     h,
     wake,
+    tag: `${tag}-${ENTRY}`,
+    /** 下一次通知到了先不回，直到调用返回的函数。 */
+    hold: () => rx.hold(`${tag}-${ENTRY}`),
     nth: (n: number, id = ENTRY) => rx.nth(`${tag}-${id}`, n + (extra[id] ?? 0)),
     reopened: (next: FlowHub) => {
       now = next
@@ -97,7 +100,7 @@ test('轮到本人看稿算停下；被停掉也叫一次；本人开的一次�
   expect(await w.told()).toBe(2)
 })
 
-test('例行的走完叫一次，没开成的每次叫一次；换了总入口、重启都不重发，本人什么都收不到', async () => {
+test('例行的走完叫一次，没开成的每条都通知到；换了总入口、重启都不重发，本人什么都收不到', async () => {
   const w = await hub([ENTRY, 'dd'])
   const run = await w.h.every('2026-12-28')
   await w.h.submit(run, 'look', 1, { verdict: '正常' })
@@ -117,6 +120,39 @@ test('例行的走完叫一次，没开成的每次叫一次；换了总入口�
   next.wake?.review()
   expect(await w.told('dd')).toBe(0)
   expect(await w.told()).toBe(3)
+})
+
+test('连着没开成、停下和走完撞在一起：每条都通知到一次，前一次没发完时到的合成一次，放不下的写还有几条', async () => {
+  const w = await hub()
+  const run = await open(w)
+  const release = w.hold()
+  const ids = [w.h.miss('2026-12-20')]
+  await w.nth(1)
+  // 第一次还没发完，又来了十二条：停下、停掉，和十次没开成。
+  await w.h.submit(run, 'make')
+  await w.h.submit(run, 'check')
+  await w.h.decide(run, { op: 'stop' })
+  for (let day = 10; day < 20; day++) ids.push(w.h.miss(`2026-12-${day}`))
+  expect(rx.count(w.tag)).toBe(1)
+  release()
+  await w.nth(2)
+  expect(await w.told()).toBe(2)
+  const [first, second] = w.h.wake?.sender.recent(ENTRY) ?? []
+  expect(first).toMatchObject({
+    triggers: [{ event: 'flow.missed', task_id: ids[0] }],
+    more_triggers: 0,
+  })
+  expect(second?.triggers).toEqual([
+    { event: 'flow.paused', task_id: run },
+    { event: 'flow.ended', task_id: run },
+    ...ids.slice(1, 9).map((task_id) => ({ event: 'flow.missed' as const, task_id })),
+  ])
+  expect(second?.more_triggers).toBe(2)
+  // 是哪几条在列表里，放不下的写还有几条，按编号都读得到。
+  const { runs: listed } = (await w.h.tool(ENTRY, 'task_list', {})).body.data
+  expect(listed.at(-1)).toBe('还有 7 次没列')
+  for (const id of ids)
+    expect((await w.h.tool(ENTRY, 'task_show', { id })).body.data).toMatchObject({ id })
 })
 
 test('停下时叫过，重启以后再停不再叫，走完照叫', async () => {

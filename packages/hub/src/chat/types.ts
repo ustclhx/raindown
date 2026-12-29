@@ -352,20 +352,18 @@ export interface EntryService {
     actions: EntryAction[],
   ): Promise<Result<(at: number) => Result<RouteOutcome>>>
   /**
-   * 口头建单，按这个次序，都在写入那个同步段里（`mayOpen` 要读历史，在那之前）：
-   * 1. `mayCreate`：此刻是不是总入口；指给了人的，在不在名单、对方接不接得了（`checkAssignee`）。通过时给出
-   *    没写做法时按哪一页，和 `usable` 的 `page` 一样；
-   * 2. 按整个请求认重发号：相同的返回原来那次，不同的是 `idempotency_conflict`；
-   * 3. 填了做法的：`mayOpen` 这一页有没有指定给它用，没指定的和不存在的同一句；`mayGive` 用到的人（含候补）
-   *    是不是都在名单里；
-   * 4. 真要新建了才 `quotaLeft`：今天到数了是 `dispatch_limit`。所以到数以后，原样重发仍拿得回原来那次。
+   * 口头建任务，按这个次序。1、2 每次等待以后都重来一遍，3、4 在写入那个同步段里核：
+   * 1. `mayCreate`：此刻是不是总入口；通过时给出没写做法时按哪一页，和 `usable` 的 `page` 一样；
+   * 2. 按整个请求认重发号：相同的返回原来那次，不同的一律 `idempotency_conflict`；
+   * 3. 真要新建的：`mayAssign` 指给的人在不在名单、接不接得了；填了做法的，`mayOpen` 这一页有没有指定给它用
+   *    （没指定的和不存在的同一句），`mayGive` 用到的人（含候补）是不是都在名单里；
+   * 4. `quotaLeft`：今天到数了是 `dispatch_limit`。
    */
-  mayCreate(
-    caller: RoleCaller,
-    workspace: string,
-    assignee: string | null,
-  ): Result<{ page: Result<string | null> }>
-  mayOpen(snapshot: KnowledgeSnapshot, workspace: string, page: string): Promise<Result<null>>
+  mayCreate(caller: RoleCaller, workspace: string): Result<{ page: Result<string | null> }>
+  mayAssign(role: string, workspace: string, assignee: string): Result<null>
+  /** 这一页最近一次从没有到有的时刻，给 `mayOpen` 用；要读历史，所以单独一步。 */
+  pageAdded(snapshot: KnowledgeSnapshot, page: string): Promise<Result<number | null>>
+  mayOpen(workspace: string, page: string, added: number | null): Result<null>
   mayGive(role: string, workspace: string, people: readonly string[]): Result<null>
   quotaLeft(workspace: string, at: number): Result<null>
 }

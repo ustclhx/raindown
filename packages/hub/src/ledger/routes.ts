@@ -192,7 +192,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       const mine = query.runs === 'true' ? (runs?.projects(auth.principal, workspace) ?? []) : []
       if (runs === null || mine.length === 0)
         return respond(c, tasks.roleListTasks(auth.principal, query, waiting), roleTaskListData)
-      const books = await runs.playbooks(auth.principal, mine)
+      const books = await runs.playbooks(mine)
       const current = await confirmRoleRead(c, auth.principal)
       if (!current.ok) return respond(c, current, roleTaskListData)
       const listed = tasks.roleListTasks(current.data, query, waiting)
