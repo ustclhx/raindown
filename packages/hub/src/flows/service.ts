@@ -189,6 +189,8 @@ function noProject(home: string, workspace: string): Result<never> | null {
 interface Plan extends Omit<StartPreview, 'blocked'> {
   pinned: Result<RunPinned>
   switches: Partial<PlaybookSwitch>
+  /** 用到的全部人，含候补。 */
+  people: readonly string[]
 }
 
 /** 自己开始的没有人写话，由中枢照固定的句式写。 */
@@ -419,6 +421,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       seen,
       ...staffed,
       switches: items.playbooks[page] ?? {},
+      people: used,
       pinned,
     })
   }
@@ -435,7 +438,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const snap = await knowledge.take()
     const plan = planNow(snap, workspace, page, peopleNow(), { kind: 'user' }, now())
     if (!plan.ok) return plan
-    const { pinned, switches: _switches, ...shown } = plan.data
+    const { pinned, switches: _switches, people: _people, ...shown } = plan.data
     return ok({ ...shown, blocked: pinned.ok ? null : pinned.error.message })
   }
 
@@ -503,6 +506,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         )
       if (by.kind === 'entry' && !switchedOn(switches.entry, added.data))
         return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有让总入口用`)
+      if ('allow' in input) {
+        const allowed = input.allow(planned.data.people)
+        if (!allowed.ok) return allowed
+      }
       if (by.kind === 'every') {
         if (graph.every === null || !switchedOn(switches.auto, added.data))
           return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有打开自己开始`)
