@@ -1728,6 +1728,7 @@ async function runSeed(seed: number) {
     // 名额和待办次序（add-bot-connect D13）从投影和事件算出，重建前后也要一样。
     const queue = createDeliveryQueue({
       ledger: store,
+      home: '/nonexistent',
       principal: (id) => ({
         id,
         name: id,

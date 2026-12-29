@@ -19,6 +19,10 @@ const FIX =
 
 /** `文件: 那一行` → 有几行这样写、用来做什么。 */
 const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
+  "hub/src/ledger/unopened.ts: ['task.created', 'basis.kind', 'norm_review'],": [
+    1,
+    '规范复核还没人核对，账本先不收',
+  ],
   'core/src/principals/visibility.ts: basis_kind: TaskBasisKind | null': [1, '判定字段的来处'],
   "core/src/principals/visibility.ts: ...(basisRules(src.basis_kind).audience === 'holder'": [
     1,

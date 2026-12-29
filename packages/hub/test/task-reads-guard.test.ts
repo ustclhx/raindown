@@ -232,6 +232,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       findTaskByIdempotencyKey: 1,
       getTask: 13,
       handoffStopClaim: 2,
+      latestTaskEvent: 1,
       listInboxItems: 1,
       listTasks: 1,
       openAutomationTask: 1,
@@ -301,8 +302,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     { listInboxItems: 1 },
   ],
   'hub/src/kb/index.ts': [
-    '按任务读技能先过 canSeeTask，读完再过一次',
-    { latestTaskEvent: 1, roleTaskLookup: 1 },
+    '按任务读固定的页先过 canSeeTask 和这一页的权限，读完再过一次；事件只用来记读过没有',
+    { activeClaim: 1, roleTaskLookup: 1, taskEvents: 1 },
   ],
   'hub/src/kb/missed.ts': [
     '只看它在不在练习、手上有没有只给经手人看的，不给出任务',
@@ -318,6 +319,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       listSuggestions: 1,
       taskObservation: 1,
     },
+  ],
+  'hub/src/ledger/page-reads.ts': [
+    '固定了哪几页，只用来判权限；给不给角色看由 kb/index.ts、tasks.ts 按这一页的权限筛',
+    { latestTaskEvent: 1 },
   ],
   'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 8 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],

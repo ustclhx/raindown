@@ -43,7 +43,7 @@ const byUser = { actor: 'user', caller: USER_CALLER }
 async function setup() {
   const l = await tempLedger()
   cleanups.push(l.cleanup)
-  const tasks = createTaskService({ ledger: l.store })
+  const tasks = createTaskService({ ledger: l.store, home: l.dir })
   // 经过真实的鉴权中间件：身份由 user token 决定，X-Raindown-Actor 只能降级。
   const app = createHubApp({
     token: testToken,
@@ -208,7 +208,7 @@ describe('任务列表的阶段派生与等人优先（PR #83 审查）', () => 
         return l.store.taskEvents(id)
       },
     }
-    const tasks = createTaskService({ ledger })
+    const tasks = createTaskService({ ledger, home: l.dir })
     const id = (n: number) => `t-test-${String(n).padStart(3, '0')}`
     const open = [1, 2, 3].map(id)
     for (const t of open) createDelivery(l.store, t)

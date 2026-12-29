@@ -12,7 +12,7 @@ afterEach(() => {
 async function setup() {
   const l = await tempLedger()
   cleanups.push(l.cleanup)
-  const tasks = createTaskService({ ledger: l.store })
+  const tasks = createTaskService({ ledger: l.store, home: l.dir })
   const global = must(
     l.store.append({ type: 'hub.rebuilt', payload: { events_replayed: 0, duration_ms: 0 } }, sys),
   )

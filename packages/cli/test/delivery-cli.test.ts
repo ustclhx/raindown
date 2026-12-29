@@ -874,6 +874,9 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     mkdirSync(join(dir, 'scripts'), { recursive: true })
     writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: 打个招呼\n---\n用法\n`)
     writeFileSync(join(dir, 'scripts', 'hello.sh'), script)
+    commitBrain()
+  }
+  function commitBrain() {
     for (const args of [
       ['add', '-A'],
       ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x'],
@@ -884,6 +887,31 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
       expect(r.exitCode).toBe(0)
     }
   }
+
+  test('task new --playbook：按做法页开单；kb get 写第几版，有没保存的改动时为空；和 --deliverable 只写一样', async () => {
+    commitSkill('weekly', 'echo v1\n')
+    const page = join(raindownPaths(home).brain, 'skills/weekly/SKILL.md')
+    const book =
+      '---\nname: weekly\ndescription: 写周报\n---\n写法\n\n```yaml raindown-run\nkind: weekly-report\ngives:\n  - { name: body, label: 正文, type: doc, required: true }\n```\n'
+    writeFileSync(page, book)
+    commitBrain()
+    const made = await cli('task', 'new', '写周报', '--workspace', WS, '--playbook', 'weekly')
+    expect([made.exit, made.doc.data?.task.contract]).toEqual([
+      0,
+      expect.objectContaining({ playbook: 'weekly', deliverable: 'weekly-report' }),
+    ])
+    const { id } = made.doc.data.task
+    const version = async (...extra: string[]) =>
+      (await cli('kb', 'get', 'skills/weekly', ...extra)).doc.data.version
+    expect([await version(), await version('--task', id)]).toEqual([2, 2])
+    writeFileSync(page, `${book}又写了一句\n`)
+    expect([await version(), await version('--task', id)]).toEqual([null, 2])
+    const before = lastSeq()
+    const both = ['--playbook', 'weekly', '--deliverable', 'general']
+    const refused = await cli('task', 'new', '写周报', '--workspace', WS, ...both)
+    expect([refused.exit, refused.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    expect(lastSeq()).toBe(before)
+  })
 
   test('task new --skill 可写多次；kb get --task 按任务固定的版本读，不带 --task 读当前版本', async () => {
     commitSkill('hello', 'echo v1\n')

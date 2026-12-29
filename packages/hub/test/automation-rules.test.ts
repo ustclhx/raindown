@@ -324,7 +324,7 @@ describe('同类同时只开一张', () => {
     await e.put([fail()])
     const t2 = e.tasks()[1] as string
     expect(typeof t2).toBe('string')
-    const tasks = createTaskService({ ledger: e.ledger })
+    const tasks = createTaskService({ ledger: e.ledger, home: e.home })
     const seq = e.ledger.seq()
     const r = await tasks.retryTask(t1, { actor: 'user', caller: { kind: 'user' } })
     expect(r.ok ? null : [r.error.code, r.error.message.includes(t2)]).toEqual(['group_busy', true])

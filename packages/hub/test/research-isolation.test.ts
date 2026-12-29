@@ -518,7 +518,7 @@ isolationPath({
         skills: fixed.data.skills,
       },
     })
-    return JSON.stringify({ brief, knowledge: publicTaskKnowledge(fixed.data) })
+    return JSON.stringify({ brief, knowledge: publicTaskKnowledge(fixed.data, () => true) })
   },
 })
 

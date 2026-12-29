@@ -483,7 +483,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         can: r.can,
         reads_external: r.reads_external,
       },
-      { workspace, readonly: task.readonly === true, external: task.external === true },
+      { workspace, readonly: task.readonly === true, external: task.external === true, pages: [] },
     )
     return code === null ? ok(null) : no(code, ASSIGNEE_FIX[code])
   }

@@ -22,7 +22,7 @@ afterEach(() => {
 async function setup() {
   const clock = new FakeClock(Date.parse('2026-10-25T08:00:00Z'))
   const { store, dir, cleanup } = await tempLedger({ now: clock.now })
-  const tasks = createTaskService({ ledger: store })
+  const tasks = createTaskService({ ledger: store, home: dir })
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
   const routes = createInboxRoutes({ ledger: store, home: dir, tasks })

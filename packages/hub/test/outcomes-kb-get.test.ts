@@ -344,6 +344,7 @@ describe('只加在可信的决策上', () => {
     const research = {
       id: 'research/demo/r-0123456789ab',
       tier: 'research' as const,
+      version: 1,
       unverified: true as const,
       expired: false,
       hint: RESEARCH_DATA_HINT,
@@ -357,6 +358,7 @@ describe('只加在可信的决策上', () => {
       title: 't',
       summary: 's',
       body: '',
+      version: null,
       fields: {},
     }
     expect(kbGetOutput.safeParse({ ...trusted, outcomes: [] }).success).toBe(true)

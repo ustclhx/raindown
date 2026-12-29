@@ -1020,11 +1020,14 @@ async function countingWorld(
         app: createTaskRoutes({
           chat: null,
           ledger: proxy,
-          tasks: createTaskService({ ledger: proxy }),
+          tasks: createTaskService({ ledger: proxy, home: '/nonexistent' }),
           logger: { warn: (...args: unknown[]) => void warnings.push(args) },
         }),
       },
-      { path: '/', app: createDeliveryRoutes(delivery, proxy, { chat: null }) },
+      {
+        path: '/',
+        app: createDeliveryRoutes(delivery, proxy, { home: '/nonexistent', chat: null }),
+      },
     ],
   })
   const read = async (n: number, path: string) => {

@@ -206,6 +206,7 @@ async function open(base: CallBase, seed: number) {
     const read = new Map<string, Principal | null>()
     return createDeliveryQueue({
       ledger: h.store,
+      home: h.home,
       principal: (id) => {
         if (!read.has(id)) {
           const found = readPrincipalSync(at.home, id, refs)

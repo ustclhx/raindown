@@ -41,6 +41,7 @@ const WATCHER = 4
 const BB = 5
 const CC = 6
 const EE = 7
+const GG = 8
 /**
  * aa：能建任务、能进 ws/demo 与全局；bb：只能进 ws/demo；cc：只能进 ws/demo-other；
  * watcher：数据与定时规则的主人、能提建议。
@@ -51,6 +52,7 @@ const SPECS: Record<string, WakeRoleSpec> = {
   watcher: { id: 'watcher', n: WATCHER, can: ['task_propose'] },
   bb: { id: 'bb', n: BB },
   cc: { id: 'cc', n: CC, workspaces: ['ws/demo-other'] },
+  gg: { id: 'gg', n: GG, workspaces: [WS, 'ws/global'] },
   ee: { id: 'ee', n: EE, workspaces: [WS], reads_external: true },
 }
 
@@ -610,12 +612,16 @@ describe('技能按任务固定的版本读', () => {
     ]
     expect(strip(other)).toEqual(strip(missing))
     expect(other.status).toBe(404)
-    // bb 能看到这张任务：按固定版本读得到 hello。
-    const bbPinned = await asRole(h, BB, 'POST', '/v1/kb/get', { id: file, task: t })
-    expect([bbPinned.status, bbPinned.body.data?.body]).toEqual([200, 'echo v1\n'])
+    // bb 能看到这张任务，但没有全局：固定的全局技能和它的附件也读不到，回答相同。
+    for (const id of ['skills/hello', file]) {
+      const r = await asRole(h, BB, 'POST', '/v1/kb/get', { id, task: t })
+      expect([r.status, r.body.error.code, r.body.error.message.replace(id, 'X')]).toEqual(
+        strip(missing),
+      )
+    }
   }, 30_000)
 
-  test('历史被改写：看得到任务的读者得到带说明的 not_found，看不到的得到普通 not_found；都不给当前版本', async () => {
+  test('历史被改写：读得到这一页的得到带说明的 not_found；读不到的与页面不存在时相同，看不到任务的得到普通 not_found；都不给当前版本', async () => {
     const h = await start()
     writeSkill(h.home, 'hello', 'echo v1\n')
     await commitBrain(h.home)
@@ -633,7 +639,12 @@ describe('技能按任务固定的版本读', () => {
     ])
       await git(brain, args)
     const file = 'skills/hello/scripts/hello.sh'
-    const visible = await asRole(h, BB, 'POST', '/v1/kb/get', { id: file, task: t })
+    const visible = await asRole(h, AA, 'POST', '/v1/kb/get', { id: file, task: t })
+    const blind = await asRole(h, BB, 'POST', '/v1/kb/get', { id: file, task: t })
+    const nope = await asRole(h, BB, 'POST', '/v1/kb/get', { id: 'skills/nope', task: t })
+    expect(blind.body.error.message.replace(file, 'X')).toBe(
+      nope.body.error.message.replace('skills/nope', 'X'),
+    )
     const invisible = await asRole(h, CC, 'POST', '/v1/kb/get', { id: file, task: t })
     expect([visible.status, visible.body.error.code]).toEqual([404, 'not_found'])
     expect(visible.body.error.message.includes('已不在知识库里')).toBe(true)
@@ -642,7 +653,9 @@ describe('技能按任务固定的版本读', () => {
       'not_found',
       `未找到条目：${file}`,
     ])
-    expect(JSON.stringify([visible.body, invisible.body]).includes('rewritten')).toBe(false)
+    expect(JSON.stringify([visible.body, blind.body, invisible.body]).includes('rewritten')).toBe(
+      false,
+    )
   }, 30_000)
 
   test('工作区里没提交的技能：建任务指定它返回"技能不存在"', async () => {
@@ -681,9 +694,12 @@ describe('技能按任务固定的版本读', () => {
       skills: ['hello'],
     })
     expect([denied.status, denied.body.error.message]).toEqual([400, '技能 hello 不存在'])
-    // 有全局的 aa 可以。
+    // 有全局的 aa 可以，但要指给读得到它的。
     entryInFile(h.home, WS, 'aa')
-    const t = await createTask(h, { skills: ['hello'] }, AA)
+    const body = { goal: '要全局技能', workspace: WS, skills: ['hello'], idempotency_key: 'k-aa' }
+    const blind = await asRole(h, AA, 'POST', '/v1/delivery-tasks', { ...body, assignee: 'bb' })
+    expect([blind.status, blind.body.error.code]).toEqual([403, 'pages_unreadable'])
+    const t = await createTask(h, { skills: ['hello'], assignee: 'gg' }, AA)
     expect((await knowledgeOf(h, t)).skills.map((s: Json) => s.id)).toEqual(['skills/hello'])
   }, 30_000)
 })
