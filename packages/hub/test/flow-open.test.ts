@@ -52,12 +52,17 @@ test('入账前遮密钥：长文、开跑时和退回时写的话；长文不�
 const FLOW_LITERAL = /['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
 /** 写成一条事件：`type: 'flow.…'`。 */
 const FLOW_WRITE = /type:\s*['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
-/** 不写事件、只认得它们的：格式、脱敏、账本自己的核对和投影。 */
+/** 不写事件、只认得它们的：格式、脱敏、账本自己的核对和投影，和按它们数次数、查重发、叫总入口的。 */
 const FLOW_READERS = [
   'packages/core/src/ledger/flow-events.ts',
+  'packages/core/src/principals/wake-result.ts',
+  'packages/core/src/principals/wake.ts',
+  'packages/hub/src/chat/entry.ts',
+  'packages/hub/src/delivery/service.ts',
   'packages/hub/src/ledger/flow-checks.ts',
   'packages/hub/src/ledger/flow.ts',
   'packages/hub/src/ledger/scrub.ts',
+  'packages/hub/src/wake/entry-notices.ts',
 ]
 /** 只有工作流自己的文件能写。 */
 const FLOW_HOME = 'packages/hub/src/flows/'

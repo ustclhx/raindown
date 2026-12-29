@@ -186,7 +186,7 @@ export const HEADERS = {
  * 角色客户端与中枢约定的版本。本机连接（`raindown mcp --role`）是使用者的工具起的进程，中枢升级后它还连着：
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，旧进程收不到的除外（新客户端在请求里写明要才给的项，如
- * `roleListTasksRequest` 的 `chats`、`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
+ * `roleListTasksRequest` 的 `chats`、`runs`，`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
  */
 export const ROLE_CLIENT_PROTOCOL = '9'
 

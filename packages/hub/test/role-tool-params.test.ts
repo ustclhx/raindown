@@ -12,7 +12,7 @@ import {
 import { stringify } from 'yaml'
 import { internalHeaderOf, normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { type FlowLive, flowLive, SHEET } from './flow-live.ts'
-import { makeAndCheck } from './flow-page-fixtures.ts'
+import { makeAndCheck, setItem } from './flow-page-fixtures.ts'
 import { type HubBrowser, hubBrowser, sayTo, setEntryOn } from './hub-browser.ts'
 import {
   AA,
@@ -374,6 +374,13 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Call[]> }> = {
         skills: ['hello'],
         assignee: 'cc',
         owner_sign_off: true,
+      },
+      // 填了做法就不写指给谁：开出来是一次运行。
+      async () => {
+        const { flow } = await live()
+        const next = { entry: '2099-01-01T00:00:00+08:00' }
+        setItem(h.home, WS, { section: 'playbooks', item: flow.playbook, next })
+        return { ...flow, goal: '写一份说明', idempotency_key: 'k8' }
       },
     ],
   },

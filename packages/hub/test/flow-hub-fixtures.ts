@@ -3,7 +3,6 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
-  editWorkspaceItem,
   type FlowDefinition,
   type FlowWorkStep,
   flowVersionOf,
@@ -14,10 +13,9 @@ import {
   type Principal,
   raindownPaths,
   readableEntryIds,
-  readWorkspaceItemsSync,
   type WorkspaceItemEdit,
 } from '@raindown/core'
-import { initTempHome, writeText, writeWorkspace } from '../../core/test/helpers.ts'
+import { initTempHome, writeWorkspace } from '../../core/test/helpers.ts'
 import { createEntryService } from '../src/chat/entry.ts'
 import { chatHooks, createChatService } from '../src/chat/service.ts'
 import { type DeliveryHooks, joinDeliveryHooks, type RoleCaller } from '../src/delivery/hooks.ts'
@@ -53,6 +51,7 @@ import {
   type FlowPage,
   pageKnowledge,
   savePages,
+  setItem,
   setPosts,
   threeDrafts,
 } from './flow-page-fixtures.ts'
@@ -532,13 +531,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     setPosts(home, workspace, page.posts)
     limits = page.limits
   }
-  /** 改项目文件里的一项岗位或开关，照页面用的那个改法。 */
-  function change(workspace: string, edit: WorkspaceItemEdit) {
-    const read = readWorkspaceItemsSync(home, workspace)
-    const text = read && editWorkspaceItem(read.text, edit)
-    if (!read || text === null) throw new Error(`${workspace} 没改成`)
-    writeText(join(raindownPaths(home).workspaces, read.name), text)
-  }
+  const change = (workspace: string, edit: WorkspaceItemEdit) => setItem(home, workspace, edit)
   /** 本人开始一次，不成的原样返回。 */
   async function tryStart(workspace: string, page: FlowPage, ask = ASK, key = `start-${keys++}`) {
     await prepare(workspace, page)

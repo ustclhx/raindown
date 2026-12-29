@@ -134,7 +134,7 @@ export const taskCreateDeliveryOp = defineOperation({
     idempotency_key: '重发用同一个',
     skills: '',
     assignee: '和 playbook 只写一样',
-    playbook: '',
+    playbook: '做法的技能名',
   },
   // 角色会话按角色的响应模式解码（不含授权依据，幂等键是原键，add-role-claims D6、D9）。
   run: (
