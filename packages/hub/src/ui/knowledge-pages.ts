@@ -20,6 +20,7 @@ import type { Status } from '@raindown/ui'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
 import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
+import { NORM_CHECK_CHOICES } from './knowledge-form.ts'
 import { GLOBAL_REF } from './project-names.ts'
 import { webWording } from './wording.tsx'
 
@@ -54,7 +55,7 @@ export function normCheckText(
   check: NormHeader['check'],
   roleName: (id: string) => string,
 ): string {
-  if (check === undefined || typeof check === 'string') return '只提醒'
+  if (check === undefined || typeof check === 'string') return NORM_CHECK_CHOICES.remind
   return 'reviewer' in check ? `由 ${roleName(check.reviewer)} 核` : '由程序核'
 }
 
