@@ -233,7 +233,12 @@ export function runReader(v: ViewInput) {
     }
   }
 
-  const goalAt = (id: string) => `「${goalOf(stepOf(id))}」`
+  /** 第几步、开头十几个字，够认出是哪一步。 */
+  const goalAt = (id: string) => {
+    const goal = [...goalOf(stepOf(id))]
+    const short = goal.length > 16 ? `${goal.slice(0, 15).join('')}……` : goal.join('')
+    return `第 ${def.steps.findIndex((s) => s.id === id) + 1} 步“${short}”`
+  }
 
   /** 份数不够停在哪几格：少的是前面的，还是最后一步自己的。 */
   function shortOf(id: string) {
@@ -258,7 +263,7 @@ export function runReader(v: ViewInput) {
       case 'not_enough': {
         const { lost, need, most } = shortOf(pause.step)
         const why = lost.map(({ seat }) => `${called(seat.who)} ${seat.why}`).join('；')
-        return `${goalAt(pause.step)}要 ${need} 份，现在最多只能到 ${most} 份。${why}`
+        return `${goalAt(pause.step)}至少要 ${need} 份，现在最多只能凑齐 ${most} 份${why && `（${why}）`}`
       }
       case 'back_exhausted': {
         const { backs, seats } = stateAt(pause.step)
@@ -272,13 +277,11 @@ export function runReader(v: ViewInput) {
         // 延长过的，从点的那一刻起算，不再等于定义里写的几小时。
         const { hours } = def.limits
         const limit =
-          state.deadline === run.started_at + hours * 3_600_000
-            ? `${hours} 小时的时限`
-            : '延长后的时限'
+          state.deadline === run.started_at + hours * 3_600_000 ? ` ${hours} 小时` : '延长后的时间'
         const said =
           left.length === 0
-            ? `到了${limit}，后面的先不开始`
-            : `到了${limit}，还有 ${left.length} 份没做完；在做的交了照收`
+            ? `已超过${limit}，先不往下走`
+            : `已超过${limit}，还有 ${left.length} 份没做完（在做的交了仍会收，但先不往下走）`
         return run.unreadable
           ? `${said}。${FLOW_UNREADABLE}：${run.unreadable.join('、')}，修好了才能接着走`
           : said

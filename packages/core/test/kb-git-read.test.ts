@@ -7,6 +7,7 @@ import {
   blobObjectId,
   listTreeAtCommit,
   readAddedAt,
+  readChangedAt,
   readFileAt,
   readHeadCommit,
   readPathChanges,
@@ -227,11 +228,14 @@ test('brain 不是仓库时不读上级仓库的 HEAD 和树', async () => {
     expect(!result.ok && result.error.code).toBe('git_failed')
 })
 
-describe('一个文件最近一次从没有到有', () => {
+describe('一个文件最近一次从没有到有、最近一次改动', () => {
   test('改过不算，删了又用同名重建的算重建那次；没有过的是空的', async () => {
     const dir = tempDir()
     await run(dir, ['init', '-q', '-b', 'main'])
     const path = 'skills/daily/SKILL.md'
+    const dayOf = (at: number | null) =>
+      at === null ? null : new Date(at).toISOString().slice(0, 10)
+    const changes: (string | null)[] = []
     const on = async (day: string, change: () => void) => {
       change()
       await run(dir, ['add', '-A'])
@@ -240,13 +244,20 @@ describe('一个文件最近一次从没有到有', () => {
       if (r.code !== 0) throw new Error(r.stderr)
       const at = await readAddedAt(dir, await run(dir, ['rev-parse', 'HEAD']), path, opts)
       if (!at.ok) throw new Error(at.error.message)
-      return at.data === null ? null : new Date(at.data).toISOString().slice(0, 10)
+      const changed = await readChangedAt(dir, await run(dir, ['rev-parse', 'HEAD']), path, opts)
+      changes.push(changed.ok ? dayOf(changed.data) : changed.error.code)
+      return dayOf(at.data)
     }
     expect(await on('2026-12-01', () => put(dir, 'norms/a.md', '甲\n'))).toBeNull()
     expect(await on('2026-12-02', () => put(dir, path, '第一版\n'))).toBe('2026-12-02')
     expect(await on('2026-12-03', () => put(dir, path, '第二版\n'))).toBe('2026-12-02')
     await on('2026-12-04', () => rmSync(join(dir, path)))
     expect(await on('2026-12-05', () => put(dir, path, '第二版\n'))).toBe('2026-12-05')
+    await on('2026-12-06', () => put(dir, 'norms/a.md', '乙\n'))
+    expect(changes).toEqual([
+      ...[null, '2026-12-02', '2026-12-03', '2026-12-04'],
+      ...['2026-12-05', '2026-12-05'],
+    ])
   })
 })
 

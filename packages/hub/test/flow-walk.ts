@@ -556,7 +556,7 @@ async function open(base: WalkBase, seed: number) {
     const v = view()
     if (v.ended_at !== null || h.clock.now() < Date.parse(v.deadline_at)) return
     const { pauses } = h.store.flowRun(run) as NonNullable<ReturnType<typeof h.store.flowRun>>
-    const said = h.runtime.inbox(run).filter((i) => i.body.includes('时限'))
+    const said = h.runtime.inbox(run).filter((i) => i.body.includes('已超过'))
     if (!pauses.some((p) => p.reason === 'deadline') || said.length !== 1)
       bad('到了时限没停', `记着 ${JSON.stringify(pauses)}`)
     if (where !== undefined && !said[0]?.body.includes(where))

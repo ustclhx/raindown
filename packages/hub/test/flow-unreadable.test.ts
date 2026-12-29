@@ -112,7 +112,7 @@ for (const [how, breaks] of Object.entries(BREAKS))
     h.clock.time += 1
     await step()
     const open = () => items(h).filter((i) => i.state === 'open')
-    expect(open().map((i) => i.body)).toEqual([expect.stringContaining('24 小时的时限')])
+    expect(open().map((i) => i.body)).toEqual([expect.stringContaining('已超过 24 小时')])
     expect(open()[0]?.body).toContain(`${LATER}：${WHERE[how]}`)
     await step()
     expect(items(h)).toHaveLength(1)

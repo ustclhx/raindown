@@ -5,10 +5,12 @@ import {
   brokenWorkspaceFile,
   type ClaimView,
   canonicalJson,
+  clipText,
   decisionProblem,
   EVERY_KEY_PREFIX,
   type EventOf,
   everyKey,
+  FLOW_MISSED_DETAIL_MAX,
   FLOW_OWNER,
   FLOW_RUNS_PER_WORKSPACE,
   FLOW_SEATS_PER_DAY,
@@ -77,7 +79,9 @@ import { type PriorStart, sameStart } from './again.ts'
 import { flowDrafts, swapDraft } from './apply-moves.ts'
 import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
+import { type FlowMissedItem, missedItem } from './missed.ts'
 import { inOrder } from './order.ts'
+import { stillPlanned } from './planned.ts'
 import type {
   FlowRunRow,
   FlowService,
@@ -142,6 +146,10 @@ export interface FlowRuntime {
   sweep(): Promise<void>
   /** 这次运行此刻该有的收件箱条目；结束了是空的。 */
   inbox(run_id: string): FlowInboxItem[]
+  /** 自己开始的走完了、和预期不同，收件箱里写一条；别的都是 null。 */
+  differs(run_id: string): FlowInboxItem | null
+  /** 没开成、之后也没开始过的，每个项目的每一页一条。 */
+  missed(): FlowMissedItem[]
   /** 正在跑的几次。 */
   running(): string[]
   /** 这次运行里在等人来的几份，叫谁由通知那边定；结束了是空的。 */
@@ -190,6 +198,8 @@ interface Plan extends Omit<StartPreview, 'blocked'> {
   pinned: Result<RunPinned>
   switches: Partial<PlaybookSwitch>
 }
+
+type RunStartedNow = Extract<EventOf<'flow.started'>['payload'], { pinned: unknown }>
 
 /** 自己开始的没有人写话，由中枢照固定的句式写。 */
 const everyAsk = (page: string, planned: string): string =>
@@ -506,6 +516,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       if (by.kind === 'every') {
         if (graph.every === null || !switchedOn(switches.auto, added.data))
           return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有打开自己开始`)
+        if (!stillPlanned(graph.every, by.planned))
+          return fail('failure', 'flow_changed', `做法 ${page} 刚改了时间，已经不是这个时刻开始`)
         if (ledger.flowRuns({ workspace, state: 'running' }).some((r) => r.flow_id === page))
           return fail('failure', 'flow_running', '上一次还没走完，没有再开')
       }
@@ -561,7 +573,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     })
   }
 
-  const recordMissed: FlowRuntime['recordMissed'] = ({ workspace, page, planned, ...why }) => {
+  const recordMissed: FlowRuntime['recordMissed'] = ({
+    workspace,
+    page,
+    planned,
+    reason,
+    detail,
+  }) => {
     const key = everyKey(page, planned)
     const at = (type: 'flow.started' | 'flow.missed') =>
       ledger.eventsByPayload(type, 'key', key).find((e) => e.workspace === workspace)
@@ -569,8 +587,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     if (prior !== undefined) return ok({ seq: prior.seq })
     if (at('flow.started') !== undefined)
       return fail('failure', 'idempotency_conflict', '这个计划时刻已经开始过一次')
+    const why = detail === undefined ? {} : { detail: clipText(detail, FLOW_MISSED_DETAIL_MAX) }
     const written = ledger.append(
-      { type: 'flow.missed', workspace, payload: { page, planned, key, ...why } },
+      { type: 'flow.missed', workspace, payload: { page, planned, key, reason, ...why } },
       { actor: 'hub', at: now() },
     )
     return written.ok ? ok({ seq: written.data.seq }) : written
@@ -911,6 +930,28 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     ]
   }
 
+  function differs(run_id: string): FlowInboxItem | null {
+    const row = ledger.flowRun(run_id)
+    if (row?.state !== 'done' || row.legacy) return null
+    const { by, definition } = startedOf(row).payload as RunStartedNow
+    const [expected] = Object.entries(definition.expect ?? {})
+    if (by.kind !== 'every' || expected === undefined) return null
+    const shown = reader(run_id)?.view()
+    if (shown?.verdict !== 'differs') return null
+    const [field, value] = expected
+    const given = shown.final?.fields.find((f) => f.name === field)?.text ?? ''
+    return {
+      item_id: `flow.${row.ended_seq}`,
+      source_seq: row.ended_seq as number,
+      title: `[${row.workspace}] 和预期不同：${definition.name}`,
+      body: [
+        '来源：工作流',
+        `${by.planned.replace('T', ' ')} 自己开始的这次走完了，交来的选项是“${given}”，预期是“${value}”。`,
+        `去处理：/ui/runs/${run_id}`,
+      ].join('\n'),
+    }
+  }
+
   const running = (workspace?: string) =>
     ledger.flowRuns({ state: 'running', ...(workspace === undefined ? {} : { workspace }) })
 
@@ -1055,6 +1096,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     readDoc,
     sweep,
     inbox,
+    differs,
+    missed: () => ledger.openMissed().map(missedItem),
     running: () => running().map((r) => r.run_id),
     waiting,
   }

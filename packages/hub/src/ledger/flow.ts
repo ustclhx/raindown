@@ -1,4 +1,5 @@
 import {
+  EVERY_KEY_PREFIX,
   type EventOf,
   type FlowFact,
   type FlowInput,
@@ -262,7 +263,16 @@ export interface FlowReads {
   flowRunSeq(run_id: string): number
   flowTasks(run_id: string): string[]
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
+  lastPlanned(workspace: string, page: string): PlannedRecord | null
+  openMissed(): MissedEvent[]
 }
+
+export type MissedEvent = EventOf<'flow.missed'>
+/** 一个计划时刻留下的那一条：开始了，或者没开成。 */
+export type PlannedRecord = { planned: string } & (
+  | { event: EventOf<'flow.started'> }
+  | { event: MissedEvent }
+)
 
 export function createFlowReads(
   q: FlowQuery & {
@@ -340,6 +350,33 @@ export function createFlowReads(
         fromIso,
         toIso,
       )?.n ?? 0,
+    lastPlanned(workspace, page) {
+      const prefix = `${EVERY_KEY_PREFIX}${page}:`
+      const [event] = q.events(
+        `SELECT * FROM events
+          WHERE ${FLOW_EVENTS_WHERE} AND type IN ('flow.started', 'flow.missed') AND workspace = ?
+            AND substr(json_extract(payload_json, '$.key'), 1, ?) = ?
+          ORDER BY json_extract(payload_json, '$.key') DESC LIMIT 1`,
+        workspace,
+        prefix.length,
+        prefix,
+      ) as (EventOf<'flow.started'> | EventOf<'flow.missed'>)[]
+      if (event === undefined) return null
+      return { planned: event.payload.key.slice(prefix.length), event } as PlannedRecord
+    },
+    openMissed: () =>
+      q.events(
+        `SELECT m.* FROM events m
+          WHERE ${FLOW_EVENTS_WHERE.replaceAll('type', 'm.type')} AND m.type = 'flow.missed'
+            AND NOT EXISTS (
+              SELECT 1 FROM events x
+               WHERE ${FLOW_EVENTS_WHERE.replaceAll('type', 'x.type')}
+                 AND x.workspace = m.workspace AND x.seq > m.seq
+                 AND json_extract(m.payload_json, '$.page') = CASE x.type
+                       WHEN 'flow.missed' THEN json_extract(x.payload_json, '$.page')
+                       WHEN 'flow.started' THEN json_extract(x.payload_json, '$.flow_id') END)
+          ORDER BY m.seq`,
+      ) as EventOf<'flow.missed'>[],
     isLegacyRun: (run_id) => findRun(q, run_id)?.legacy === true,
     flowRunSeq: (run_id) => runSeq(q, run_id, q.nextSeq()),
     flowTasks: (run_id) =>

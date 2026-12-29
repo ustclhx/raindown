@@ -82,6 +82,7 @@ import { type DeliveryHooks, joinDeliveryHooks, lateRefuse } from '../delivery/h
 import { createNoteService, talkHooks } from '../delivery/notes.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
+import { createFlowSchedule, type FlowSchedule } from '../flows/schedule.ts'
 import { createFlowRuntime, type FlowRuntime } from '../flows/service.ts'
 import {
   actOnInbox,
@@ -290,6 +291,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let evidence: EvidenceService | undefined
   /** 配置核对（D8）：调度器建好后登记 `probe:` 与 `auto:`，之后 30 秒清扫里每次核对。 */
   let configSync: ConfigSync | undefined
+  /** 做法页自己开始（add-playbook-flows F5）：调度器建好后登记，之后 30 秒清扫里核对。 */
+  let schedule: FlowSchedule | undefined
   let stopping = false
   /** 自动化规则（add-observations-and-triage 第 4 节）：接口挂载时建好，收数据口、探测与定时共用。 */
   let automation: Automation | undefined
@@ -881,7 +884,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             bots,
             // 看板与任务页（add-platform-progress D6）：与 /v1 的平台进度接口同一个服务。
             progress,
-            flows: { flows: flows.service },
+            flows: {
+              flows: flows.service,
+              everyState: (workspace, page) => schedule?.everyState(workspace, page) ?? null,
+              everySync: async () => schedule?.sync(),
+            },
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
             // 知识页（add-reviewed-knowledge 8B）：停机时不写。
@@ -935,7 +942,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         logger,
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
         slots: wake,
-        configSync: () => configSync?.sync(),
+        configSync: () => {
+          configSync?.sync()
+          void schedule?.sync()
+        },
         // 推进之后，停着的提醒照此刻改过来：设置坏了又修好，账本里没有新事件（add-flows D11）。
         flows: async () => {
           await activeFlows().flows.sweep()
@@ -992,6 +1002,14 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         // 上次停机前没来得及关的隔日条目，启动时补关一次。
         automation?.closeDayOver()
       }
+      const { flows, knowledge } = activeFlows()
+      schedule = createFlowSchedule({
+        ...{ ledger, runtime: flows, scheduler, knowledge, home: options.home },
+        ...{ startedAt, lastRunAt, logger },
+        now: () => clock.now(),
+      })
+      await schedule.sync()
+      stop.throwIfAborted()
       const activeLedger = ledger
       const channels =
         options.inbox?.channels ??
@@ -1061,6 +1079,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const stoppingWake = wake?.stop()
       // 到期清扫：不再开新的一轮，在途的工作流推进等它写完。
       const stoppingExpiry = stopClaimExpiry?.()
+      const stoppingSchedule = schedule?.stop()
       // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
       const stoppingBots = bots.stop()
       // 平台进度、平台签收：中止在途的命令，等它们结束。
@@ -1073,6 +1092,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       review?.stop()
       await stoppingWake
       await stoppingExpiry
+      await stoppingSchedule
       await stoppingBots
       await stoppingProgress
       await stoppingSignOff
