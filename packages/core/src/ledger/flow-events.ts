@@ -42,7 +42,7 @@ export const plannedExists = (planned: string): boolean => {
 export const everyKey = (page: string, planned: string): string =>
   `${EVERY_KEY_PREFIX}${page}:${planned}`
 
-const skillName = z
+export const flowPageName = z
   .string()
   .max(64)
   .regex(SKILL_NAME_RE, '写做法页的技能名')
@@ -92,7 +92,7 @@ export const FLOW_EVENT_PAYLOADS = {
     z
       .strictObject({
         run_id: flowRunId,
-        flow_id: skillName,
+        flow_id: flowPageName,
         ...started,
         definition: flowDefinition.meta({
           description: '开始那一刻的定义全文；之后改做法页、岗位都不影响这次',
@@ -119,7 +119,7 @@ export const FLOW_EVENT_PAYLOADS = {
       .meta({ description: '升级前开始的运行：没有 pinned，只读，不再写' }),
   ]),
   'flow.missed': z.strictObject({
-    page: skillName,
+    page: flowPageName,
     planned: flowPlanned,
     key: flowEventKey.meta({ description: 'every:<页>:<计划时刻>；和 flow.started 的号同一套' }),
     reason: z.enum(FLOW_MISSED_REASONS).meta({

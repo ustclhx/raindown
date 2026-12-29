@@ -77,9 +77,10 @@ export function scheduleBench(workspaces: readonly string[] = [APP, OTHER]) {
   return async (start: string, o: FlowHubOptions = {}) => {
     const clock = new FakeClock(local(start))
     /** 知识库此刻读不读得到；有闸门时取快照的都停在那里。 */
-    const kb = { down: false, gate: null as Promise<void> | null }
+    const kb = { down: false, gate: null as Promise<void> | null, taken: 0 }
     const knowledge: KnowledgeSnapshots = {
       async take() {
+        kb.taken++
         await kb.gate
         return kb.down ? { state: 'unavailable' } : pageKnowledge(bench.home).take()
       },

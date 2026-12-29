@@ -671,9 +671,9 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 最前面的那一次决定或上报，算进事实，`seq` 也含它们。
    */
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
-  /** 这一页在这个项目最近的一个计划时刻留下的那一条；从没自己开始过为 null。 */
-  lastPlanned(workspace: string, page: string): PlannedRecord | null
-  /** 没开成、之后也没开始过的，每个项目的每一页只有最近一条，旧的在前。 */
+  /** 这一页在这个项目不晚于 `until`（本地时间，到分钟）的最近一个计划时刻留下的那一条；没有为 null。 */
+  lastPlanned(workspace: string, page: string, until: string): PlannedRecord | null
+  /** 没开成、那个时刻以后也没开始过的，每个项目的每一页只有最近一条，旧的在前。 */
   openMissed(): MissedEvent[]
 
   /** 此刻在不在一次写入里面：里面读到的可能撤销，不能留着下次用。 */

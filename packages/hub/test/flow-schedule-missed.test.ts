@@ -10,6 +10,7 @@ import {
   type ScheduleBench,
   savePageAt,
   scheduleBench,
+  turn,
 } from './flow-schedule-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
@@ -34,6 +35,23 @@ const missedLast = (b: ScheduleBench) => {
 }
 const now = (h: FlowHub, key: string) =>
   h.runtime.startRun({ workspace: APP, page: PAGE, by: { kind: 'user' }, ask: '看一遍', key })
+
+/** 本人收起一条。 */
+const dismiss = (b: ScheduleBench, item_id: string) =>
+  must(
+    b.h.store.append(
+      { type: 'inbox.item_closed', workspace: APP, payload: { item_id, reason: 'dismissed' } },
+      { actor: 'user', at: b.clock.now() },
+    ),
+  )
+/** 之后取知识库快照的都卡住；返回怎么放开。 */
+function hold(b: ScheduleBench): () => void {
+  let go = () => {}
+  b.kb.gate = new Promise((r) => {
+    go = r
+  })
+  return go
+}
 
 // ---------- 五种原因 ----------
 
@@ -223,7 +241,137 @@ test('页面坏着的时候过了点：说不准那时写的是几点，写无�
   )
   expect(b.records()).toEqual([])
   expect(b.state()?.unregistered).toContain('evry')
-  expect(b.state()?.last ?? { state: 'unknown' }).toMatchObject({ state: 'unknown' })
+  // 启动时就是坏的，从来没读出过几点：没有能写的时刻，只写没登记上。
+  expect(b.state()?.last).toBeNull()
+})
+
+test('启动时刚过点几秒：立即补记，不等半分钟；补记前本人已经开过的，记账但不提醒', async () => {
+  const b = await opened()
+  await b.down('2026-12-28T09:00:05')
+  expect(b.records()).toEqual([['2026-12-28T09:00', 'not_on_time']])
+  expect(await open(b)).toHaveLength(1)
+
+  // 知识库一时读不到，补记晚了；这中间本人已经现在开了一次。
+  const c = await opened()
+  await c.down('2026-12-28T09:00:05', () => {
+    c.kb.down = true
+  })
+  expect(c.records()).toEqual([])
+  c.kb.down = false
+  must(await now(c.h, 'k-1'))
+  await c.until('2026-12-28T09:01')
+  expect(c.records()).toEqual([['2026-12-28T09:00', 'not_on_time']])
+  expect(await c.items()).toEqual([])
+  await c.down('2026-12-28T09:05')
+  must(c.h.store.rebuild())
+  c.h.reactor?.syncFlows()
+  expect(await c.items()).toEqual([])
+})
+
+test('同一毫秒里改过又收起：重启、重建都不复活；之后又没开成，重新出现', async () => {
+  const b = await opened({}, { every_minutes: 60 })
+  await b.down('2026-12-28T09:30')
+  await b.down('2026-12-28T10:30')
+  const [one, ...none] = await open(b)
+  expect(none).toEqual([])
+  expect(one?.body).toContain('10:00')
+  dismiss(b, one?.id as string)
+  for (const rebuilt of [false, true]) {
+    if (rebuilt) must(b.h.store.rebuild())
+    await b.down(`2026-12-28T10:3${rebuilt ? 2 : 1}`)
+    expect(await open(b)).toEqual([])
+  }
+  await b.down('2026-12-28T11:30')
+  const again = await open(b)
+  expect(again).toHaveLength(1)
+  expect(again[0]?.body).toContain('11:00')
+  expect(again[0]?.id).not.toBe(one?.id as string)
+})
+
+test('收起的时候新的一次还没写上去：收起的是旧的，新的照样出现', async () => {
+  const b = await opened({}, { every_minutes: 60 })
+  await b.down('2026-12-28T09:30')
+  const [one] = await open(b)
+  // 账本里先有新的没开成，收件箱还没来得及改，本人就收起了。
+  must(
+    b.h.runtime.recordMissed({
+      ...{ workspace: APP, page: PAGE, planned: '2026-12-28T10:00', reason: 'still_running' },
+    }),
+  )
+  dismiss(b, one?.id as string)
+  const now = await open(b)
+  expect(now).toHaveLength(1)
+  expect(now[0]?.body).toContain('10:00')
+})
+
+test('停机时在计划的同一秒里改过：说不准先后，写无法确认', async () => {
+  const b = await opened()
+  await b.down('2026-12-28T10:00', () =>
+    savePageAt(
+      ...([b.home, PAGE] as const),
+      ...([pageText(daily({ daily_at: '09:15' })), local('2026-12-28T09:15:00.900')] as const),
+    ),
+  )
+  expect(b.records()).toEqual([])
+  expect(b.state()?.last).toEqual({ planned: '2026-12-28T09:15', state: 'unknown' })
+})
+
+// ---------- 到点以后又动过、没做完就停 ----------
+
+test('到点还没写进去，开关关了又开：不开，记没开成', async () => {
+  const b = await opened()
+  b.clock.time = local('2026-12-28T08:59')
+  const go = hold(b)
+  await b.clock.advance(MIN)
+  turn(b.home, PAGE, null)
+  b.clock.time = local('2026-12-28T09:00:02')
+  turn(b.home, PAGE, b.clock.now())
+  go()
+  await b.quiet()
+  expect(b.runs()).toEqual([])
+  expect(b.records()).toEqual([['2026-12-28T09:00', 'page_or_post']])
+})
+
+test('到点前刚重新打开、还没核对过：照常开', async () => {
+  const b = await opened()
+  b.clock.time = local('2026-12-28T08:59')
+  turn(b.home, PAGE, b.clock.now())
+  await b.clock.advance(MIN)
+  await b.quiet()
+  expect(b.records()).toEqual([['2026-12-28T09:00', 'started']])
+})
+
+test('一个卡住、下一个先开了：停止要等两个都结束，返回以后不再写账本', async () => {
+  const b = await opened({}, { every_minutes: 60 })
+  b.clock.time = local('2026-12-28T08:59')
+  const go = hold(b)
+  await b.clock.advance(MIN)
+  b.kb.gate = null
+  b.clock.time = local('2026-12-28T09:59')
+  await b.clock.advance(MIN)
+  while (b.records().length === 0) await Bun.sleep(1)
+  expect(b.records()).toEqual([['2026-12-28T10:00', 'started']])
+  let stopped = false
+  const stopping = b.stop().then(() => {
+    stopped = true
+  })
+  await Bun.sleep(20)
+  expect(stopped).toBe(false)
+  go()
+  await stopping
+  const seq = b.h.store.seq()
+  expect(b.records()).toHaveLength(2)
+  await Bun.sleep(20)
+  expect(b.h.store.seq()).toBe(seq)
+})
+
+test('一页都没打开：核对不取知识库的快照', async () => {
+  const b = await fresh('2026-12-28T08:00')
+  await b.boot()
+  expect(b.kb.taken).toBe(0)
+  await b.open(daily(), '2026-12-28T08:00')
+  await b.schedule.sync()
+  expect(b.kb.taken).toBe(1)
 })
 
 // ---------- 停在三处 ----------

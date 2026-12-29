@@ -263,7 +263,7 @@ export interface FlowReads {
   flowRunSeq(run_id: string): number
   flowTasks(run_id: string): string[]
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
-  lastPlanned(workspace: string, page: string): PlannedRecord | null
+  lastPlanned(workspace: string, page: string, until: string): PlannedRecord | null
   openMissed(): MissedEvent[]
 }
 
@@ -350,22 +350,24 @@ export function createFlowReads(
         fromIso,
         toIso,
       )?.n ?? 0,
-    lastPlanned(workspace, page) {
+    lastPlanned(workspace, page, until) {
       const prefix = `${EVERY_KEY_PREFIX}${page}:`
       const [event] = q.events(
         `SELECT * FROM events
           WHERE ${FLOW_EVENTS_WHERE} AND type IN ('flow.started', 'flow.missed') AND workspace = ?
             AND substr(json_extract(payload_json, '$.key'), 1, ?) = ?
+            AND json_extract(payload_json, '$.key') <= ?
           ORDER BY json_extract(payload_json, '$.key') DESC LIMIT 1`,
         workspace,
         prefix.length,
         prefix,
+        prefix + until,
       ) as (EventOf<'flow.started'> | EventOf<'flow.missed'>)[]
       if (event === undefined) return null
       return { planned: event.payload.key.slice(prefix.length), event } as PlannedRecord
     },
-    openMissed: () =>
-      q.events(
+    openMissed() {
+      const latest = q.events(
         `SELECT m.* FROM events m
           WHERE ${FLOW_EVENTS_WHERE.replaceAll('type', 'm.type')} AND m.type = 'flow.missed'
             AND NOT EXISTS (
@@ -376,7 +378,20 @@ export function createFlowReads(
                        WHEN 'flow.missed' THEN json_extract(x.payload_json, '$.page')
                        WHEN 'flow.started' THEN json_extract(x.payload_json, '$.flow_id') END)
           ORDER BY m.seq`,
-      ) as EventOf<'flow.missed'>[],
+      ) as MissedEvent[]
+      // 记得晚了、这中间已经开始过一次的，也算后来开始过。
+      return latest.filter(({ workspace, payload: { page, planned } }) => {
+        const [started] = q.events(
+          `SELECT * FROM events
+            WHERE ${FLOW_EVENTS_WHERE} AND type = 'flow.started' AND workspace = ?
+              AND json_extract(payload_json, '$.flow_id') = ?
+            ORDER BY ts DESC LIMIT 1`,
+          workspace as string,
+          page,
+        )
+        return started === undefined || Date.parse(started.ts) < new Date(planned).getTime()
+      })
+    },
     isLegacyRun: (run_id) => findRun(q, run_id)?.legacy === true,
     flowRunSeq: (run_id) => runSeq(q, run_id, q.nextSeq()),
     flowTasks: (run_id) =>

@@ -96,6 +96,39 @@ test('有两次 01:30 的那天只开一次', async () => {
   expect(b.state()?.next).toBe(iso('2026-11-02T01:30'))
 })
 
+test('每隔几分钟的，隔的是真实时间：跳过的整点不算没开成，接着的照常开', async () => {
+  inZone('America/New_York')
+  for (const [minutes, planned] of [
+    [60, ['2026-03-08T01:00', '2026-03-08T03:00', '2026-03-08T04:00']],
+    [120, ['2026-03-08T03:00', '2026-03-08T04:00']],
+  ] as const) {
+    const b = await fresh('2026-03-08T00:30')
+    await b.open(daily({ every_minutes: minutes }), '2026-03-08T00:30')
+    await b.boot()
+    for (const at of planned) {
+      const run = b.runs().find((r) => r.state === 'running')
+      if (run) await b.h.submit(run.run_id, 'look', 1, { verdict: '正常' })
+      b.clock.time = local(at) - 60_000
+      await b.until(`${at}:40`)
+    }
+    expect(b.records()).toEqual(planned.map((at) => [at, 'started']))
+  }
+})
+
+test('往西换了时区：旧时区记下的更晚的钟点不算数，照样核漏开，不显示将来的', async () => {
+  inZone('Asia/Tokyo')
+  const b = await fresh('2026-12-28T08:00')
+  await b.open(daily({ every_minutes: 60 }), '2026-12-28T08:00')
+  await b.boot()
+  await b.down('2026-12-28T12:30')
+  expect(b.records()).toEqual([['2026-12-28T12:00', 'not_on_time']])
+  // 同一刻，上海是 11:30。
+  inZone('Asia/Shanghai')
+  await b.schedule.sync()
+  expect(b.state()?.last).toMatchObject({ planned: '2026-12-28T11:00', state: 'missed' })
+  expect(b.records()[1]).toEqual(['2026-12-28T11:00', 'not_on_time'])
+})
+
 test('换了时区：半分钟内按新的时区重新排', async () => {
   inZone('Asia/Shanghai')
   const b = await fresh('2026-12-28T10:00')

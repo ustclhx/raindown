@@ -4,6 +4,7 @@ import {
   type FlowMissedReason,
   type KnowledgeSnapshot,
   type KnowledgeSnapshots,
+  localIsoTime,
   type PlaybookEvery,
   playbookOf,
   type Result,
@@ -85,8 +86,10 @@ interface Page {
 const PREFIX = 'every:'
 /** 中枢自己改了知识库的几种：改的可能就是做法页。 */
 const PAGE_CHANGED: ReadonlySet<string> = new Set([
-  ...['suggestion.approved', 'suggestion.auto_approved'],
-  ...['suggestion.reverted', 'suggestion.restored'],
+  'suggestion.approved',
+  'suggestion.auto_approved',
+  'suggestion.reverted',
+  'suggestion.restored',
 ])
 const KB_UNREADABLE = '现在读不到知识库'
 const keyOf = (workspace: string, page: string) => `${workspace}:${page}`
@@ -97,7 +100,10 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
   let registered = ''
   let refused: string | null = null
   let stopping = false
+  /** 正在开始的，按页和计划时刻逐个记：前一个卡住时下一个照样来。 */
   const starting = new Map<string, Promise<void>>()
+  /** 最近一次登记是什么时候：在它之前的计划时刻，定时不会再来。 */
+  let armed_at = 0
 
   // ---------- 登记 ----------
 
@@ -156,17 +162,20 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
   }
 
   async function readAll(): Promise<Map<string, Page>> {
-    const snap = await o.knowledge.take()
     const all = new Map<string, Page>()
     const refs = workspaceRefsSync(home)
-    for (const workspace of refs)
-      for (const [page, { auto }] of Object.entries(
-        readWorkspaceItemsSync(home, workspace)?.playbooks ?? {},
-      )) {
-        if (auto === undefined) continue
+    const open = refs.flatMap((workspace) =>
+      Object.entries(readWorkspaceItemsSync(home, workspace)?.playbooks ?? {}).flatMap(
+        ([page, { auto }]) => (auto === undefined ? [] : [{ workspace, page, auto }]),
+      ),
+    )
+    if (open.length > 0) {
+      const snap = await o.knowledge.take()
+      for (const { workspace, page, auto } of open) {
         const one = await readPage(snap, workspace, page, auto)
         if (one !== null) all.set(keyOf(workspace, page), one)
       }
+    }
     // 项目文件写坏了：不知道关没关，原来登记的留着，到点再核。
     for (const [key, one] of pages)
       if (!refs.includes(one.workspace) && brokenWorkspaceFile(home, one.workspace) !== null)
@@ -193,26 +202,27 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
     if (next === registered) return
     const set = o.scheduler.setInternalRules(PREFIX, rules)
     refused = set.ok ? null : '定时没能排上，重启 Raindown 再看'
-    if (set.ok) registered = next
-    else o.logger?.warn('做法页的定时没有登记上', set.error)
+    if (set.ok) {
+      registered = next
+      armed_at = now()
+    } else o.logger?.warn('做法页的定时没有登记上', set.error)
   }
 
   // ---------- 到点 ----------
 
   function miss(at: Page, planned: string, reason: FlowMissedReason, detail?: string) {
     const { workspace, page } = at
-    const written = runtime.recordMissed({
-      ...{ workspace, page, planned, reason },
-      ...(detail === undefined ? {} : { detail }),
-    })
+    const written = runtime.recordMissed({ workspace, page, planned, reason, detail })
     if (!written.ok && written.error.code !== 'idempotency_conflict')
       o.logger?.warn('没开成的没能记下来', { workspace, page, planned, code: written.error.code })
   }
 
-  async function start(at: Page, { planned, skipped }: Planned) {
+  async function start(at: Page, due: Planned, opened: string) {
+    const { planned, skipped } = due
     if (skipped) return miss(at, planned, 'not_on_time', skippedText(planned))
     const { workspace, page } = at
-    const r = await runtime.startRun({ workspace, page, by: { kind: 'every', planned } })
+    const by = { kind: 'every' as const, planned }
+    const r = await runtime.startRun({ workspace, page, by, at: due.at, opened })
     if (r.ok) return
     const { code, kind, message } = r.error
     if (code === 'flow_running') return miss(at, planned, 'still_running')
@@ -224,15 +234,21 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
     miss(at, planned, 'page_or_post', message)
   }
 
-  function begin(key: string, planned: Planned): Promise<void> {
+  const flightOf = (key: string, planned: string) => `${key}:${planned}`
+  function begin(key: string, due: Planned): Promise<void> {
     const at = pages.get(key)
     if (stopping || at === undefined) return Promise.resolve()
-    const run = start(at, planned)
+    // 开关按这一刻文件里的算：上次核对以后可能刚动过。项目文件读不出来的，开始时会写明。
+    const items = readWorkspaceItemsSync(home, at.workspace)
+    const opened = items?.playbooks[at.page]?.auto ?? new Date(at.opened).toISOString()
+    if (Date.parse(opened) >= due.at) return Promise.resolve()
+    const flight = flightOf(key, due.planned)
+    const run = start(at, due, opened)
       .catch((err: unknown) =>
         o.logger?.warn('做法页到点没能开始', { page: key, error: String(err) }),
       )
-      .finally(() => starting.delete(key))
-    starting.set(key, run)
+      .finally(() => starting.delete(flight))
+    starting.set(flight, run)
     return run
   }
 
@@ -253,13 +269,19 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
     return last !== null && last.at > opened ? last : null
   }
 
+  /** 最近一个计划时刻留下的那一条。往西换过时区的，账本里可能有比此刻还晚的钟点，不算。 */
+  const recordOf = (at: Page) =>
+    ledger.lastPlanned(at.workspace, at.page, localIsoTime(new Date(now())).slice(0, 16))
+
   function audit(key: string, at: Page) {
     const last = due(at)
-    // 刚到点的可能正在开始；页读不出来时说不准那时写的是几点。
-    if (last === null || at.problem !== null || starting.has(key)) return
-    if (now() - last.at <= SLEEP_THRESHOLD_MS) return
-    if (at.changed !== null && at.changed > last.at) return
-    const done = ledger.lastPlanned(at.workspace, at.page)
+    // 正在开始的不算漏；页读不出来时说不准那时写的是几点。
+    if (last === null || at.problem !== null || starting.has(flightOf(key, last.planned))) return
+    // 登记以后才到点的，定时可能这就来。
+    if (last.at > armed_at && now() - last.at <= SLEEP_THRESHOLD_MS) return
+    // 提交时间只到秒：同一秒里改的说不准先后。
+    if (at.changed !== null && at.changed >= last.at) return
+    const done = recordOf(at)
     if (done === null || done.planned < last.planned)
       miss(at, last.planned, 'not_on_time', lateText(last))
   }
@@ -319,7 +341,7 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
 
   function lastOf(at: Page): EveryState['last'] {
     const last = due(at)
-    const done = ledger.lastPlanned(at.workspace, at.page)
+    const done = recordOf(at)
     if (last !== null && (done === null || done.planned < last.planned))
       return { planned: last.planned, state: 'unknown' }
     if (done === null) return null

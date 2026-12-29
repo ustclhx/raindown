@@ -281,13 +281,14 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '按页读先过 canSeeTask，再核领取是不是它此刻的，读的是不是给它的那几份；说明里只写这一轮给它的',
     { activeClaim: 1, getTask: 1, taskObservation: 1, taskSubmissions: 1 },
   ],
-  'hub/src/flows/schedule.ts': [OWNER, { lastPlanned: 2, subscribe: 1 }],
+  'hub/src/flows/schedule.ts': [OWNER, { lastPlanned: 1, subscribe: 1 }],
   'hub/src/flows/service.ts': [
     '使用者的页面、收件箱和中枢自己推进；给角色的只有拒绝的话（算法写好，只说它自己）和 doc.ts 的两样',
     {
       activeClaim: 2,
       eventsAfter: 4,
-      eventsByPayload: 2,
+      eventsBetween: 2,
+      eventsByPayload: 3,
       findTaskByIdempotencyKey: 1,
       flowFacts: 1,
       getTask: 3,
@@ -311,6 +312,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       flowRun: 1,
       flowRuns: 3,
       eventsAfter: 2,
+      eventsByPayload: 1,
       getInboxItem: 6,
       getReply: 1,
       getTask: 9,
@@ -361,7 +363,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/chat-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 9 }],
   'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
-  'hub/src/ledger/flow.ts': ['账本自己的投影；几个读法只给中枢推进和使用者的页面', { SQL: 9 }],
+  'hub/src/ledger/flow.ts': ['账本自己的投影；几个读法只给中枢推进和使用者的页面', { SQL: 10 }],
   'hub/src/ledger/knowledge-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/observation-brief.ts': [
     '任务说明的观察一节，任务由路由先判过',

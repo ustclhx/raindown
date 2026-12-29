@@ -26,8 +26,6 @@ export const missedWhy = ({ reason, detail }: Missed['payload']): string => deta
 export interface FlowMissedItem {
   item_id: string
   source_seq: number
-  /** 最近一次没开成是什么时候记的。 */
-  ts: string
   workspace: string
   /** 哪个项目的哪一页；同一页的几次是同一条。 */
   source_ref: string
@@ -36,13 +34,12 @@ export interface FlowMissedItem {
 }
 export const MISSED_REF = 'every:'
 
-export function missedItem({ seq, ts, workspace, payload }: Missed): FlowMissedItem {
+export function missedItem({ seq, workspace, payload }: Missed): FlowMissedItem {
   const { page, planned, reason } = payload
   const ref = workspace as string
   return {
     item_id: `flow.missed.${seq}`,
     source_seq: seq,
-    ts,
     workspace: ref,
     source_ref: `${MISSED_REF}${ref}:${page}`,
     title: `[${ref}] 该自己开始的没开成：${page}`,

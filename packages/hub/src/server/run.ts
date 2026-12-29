@@ -415,6 +415,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       reports = createDailyReports({
         ledger,
         flows: flows.service,
+        every: flows,
         clock,
         home: options.home,
         observations: () => observations ?? null,

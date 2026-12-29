@@ -26,6 +26,7 @@ import {
 import { TASK_BASIS_KINDS } from './basis.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
+import { FLOW_MISSED_DETAIL_MAX, flowPageName, flowPlanned } from './flow-events.ts'
 import { autoApplyReady, dispatchedSignals, reportKnowledgeAuto } from './knowledge-events.ts'
 import { reportOutcomes } from './outcome-events.ts'
 import { REPORT_GAPS_MAX } from './report-limits.ts'
@@ -420,6 +421,32 @@ export const reportBots = z.discriminatedUnion('read', [
   reportBotsRead,
 ])
 
+/** 自己开始的做法不正常的几种（add-playbook-flows F5、F6）：没开成、和预期不同、写了预期却没有结果。 */
+export const REPORT_EVERY_STATES = ['missed', 'differs', 'no_result'] as const
+export const REPORT_EVERY_ROWS_MAX = 50
+export const REPORT_EVERY_TIMES_MAX = 5
+const reportEvery = z.strictObject({
+  rows: z
+    .array(
+      z.strictObject({
+        state: z.enum(REPORT_EVERY_STATES),
+        workspace: workspaceRef,
+        page: flowPageName,
+        why: z.string().min(1).max(FLOW_MISSED_DETAIL_MAX).meta({ description: '给人看的一句' }),
+        count: count.min(1).meta({ description: '同一页同样的情况有几次' }),
+        planned: z
+          .array(flowPlanned)
+          .min(1)
+          .max(REPORT_EVERY_TIMES_MAX)
+          .meta({ description: '最近几次的计划时刻，早的在前' }),
+      }),
+    )
+    .min(1)
+    .max(REPORT_EVERY_ROWS_MAX),
+  more: count.meta({ description: '太多了、没列出来的有几次' }),
+})
+export type ReportEvery = z.infer<typeof reportEvery>
+
 export const reportDailyPayload = z
   .strictObject({
     date: dateString,
@@ -449,6 +476,10 @@ export const reportDailyPayload = z
     }),
     /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
     outcomes: reportOutcomes.optional(),
+    every: reportEvery.optional().meta({
+      description:
+        '到点自己开始的做法里没开成的、和预期不同的、写了预期却没有结果的；都正常时没有，加上它之前写的也没有',
+    }),
     basis_kinds: z.array(z.enum(TASK_BASIS_KINDS)).min(1).optional().meta({
       description:
         '统计时算进了哪几种来源的任务和提醒，决定这一份给谁看；都没有来源的、有工作流和对话之前写的没有',

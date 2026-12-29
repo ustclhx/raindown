@@ -49,7 +49,7 @@ import { BLOCKED_LABEL, localMinute } from './words.ts'
  * - `task.unblocked`、`task.requeued`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
  * - `task.pickup_overdue` → 开一条"没人来领"条目，带 `claim_id` 的是"没来取"（add-bot-connect D16）（`pick` 来源，没有回复动作，add-bot-access D15），
  *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响；
- * - 工作流停下、轮到使用者看（add-flows 4.9），自己开始的和预期不同、没开成（add-playbook-flows F5、F6）→ 各开一条，没有任务编号；
+ * - 工作流停下、轮到使用者看（add-flows 4.9），自己开始的和预期不同、没有结果、没开成（add-playbook-flows F5、F6）→ 各开一条，没有任务编号；
  *   该有哪几条由工作流给，这里只补开和关闭。
  *
  * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`exp.<seq>`、`pick.<seq>`），账本拒绝重复创建（`duplicate_item`）
@@ -77,7 +77,7 @@ export interface InboxReactorOptions {
   /** 写入收件箱事件的操作者，默认 `hub`。 */
   actor?: string
   /** 工作流此刻该有的条目；不给就不产生这一种。 */
-  flows?: Pick<FlowRuntime, 'inbox' | 'differs' | 'missed'>
+  flows?: Pick<FlowRuntime, 'inbox' | 'unexpected' | 'missed'>
   /** 数据目录：到期条目从 `config/principals/<标识>.yaml` 读角色名；缺省或读不到时写角色标识。 */
   home?: string
 }
@@ -760,8 +760,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     if (o.flows === undefined) return
     const run = ledger.flowRun(run_id)
     if (run === null) return
-    const differs = o.flows.differs(run_id)
-    const want = [...o.flows.inbox(run_id), ...(differs === null ? [] : [differs])]
+    const off = o.flows.unexpected(run_id)
+    const want = [...o.flows.inbox(run_id), ...(off === null ? [] : [off])]
     const { workspace } = run
     const closed: Pick<
       Extract<EventInput, { type: 'inbox.item_closed' }>['payload'],
@@ -830,6 +830,13 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
    * 的，到下一次没开成再写新的。
    */
   function syncMissed() {
+    /** 这一条最后写的是哪一次：新建、改字都在它写的那次没开成之后。 */
+    const shownUntil = (id: string) =>
+      Math.max(
+        ...(['inbox.item_created', 'inbox.item_updated'] as const).flatMap((type) =>
+          ledger.eventsByPayload(type, 'item_id', id).map((e) => e.seq),
+        ),
+      )
     if (o.flows === undefined) return
     const want = o.flows.missed()
     const mine = ledger
@@ -844,8 +851,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         return open.body === body
           ? []
           : [{ type: 'inbox.item_updated', workspace, payload: { item_id: open.id, body } }]
-      const at = Date.parse(w.ts)
-      if (same.some((i) => i.id === item_id || Date.parse(i.closed?.at ?? '') > at)) return []
+      if (same.some((i) => shownUntil(i.id) > source_seq)) return []
       return [
         inboxItemCreated(ledger, {
           workspace,
@@ -1014,7 +1020,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     closeChats()
     const runs = new Set([
       ...ledger.flowRuns({ state: 'running' }).map((r) => r.run_id),
-      // 和预期不同的那一条是走完才写的。
+      // 和预期不同、没有结果的那一条是走完才写的。
       ...ledger.flowRuns({ state: 'done', limit: 20 }).map((r) => r.run_id),
       ...ledger
         .listInboxItems({ source: 'flow', state: 'open', limit: -1 })

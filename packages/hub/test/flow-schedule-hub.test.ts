@@ -47,9 +47,14 @@ test('写坏的页手改好、手改了几点，都在半分钟内生效；停�
 
   // 启动时是坏的，改好后不用重启。
   await savePageAt(h.home, page.id, pageText(page), local('2026-12-28T08:01'))
+  const before = clock.pending
   await clock.advance(30_000)
-  // 核对要读知识库，和假时钟不同步：等它读完。
-  await Bun.sleep(1000)
+  // 核对要读知识库，和假时钟不同步：登记上了会多一个等着的定时。
+  const deadline = Date.now() + 10_000
+  while (clock.pending <= before) {
+    if (Date.now() > deadline) throw new Error('半分钟以后还没有登记上')
+    await Bun.sleep(5)
+  }
   await clock.advance(3 * MIN)
   expect(await wait(h, 1)).toEqual([
     ['flow.started', 'every:daily-check:2026-12-28T08:03', 'every'],

@@ -20,6 +20,7 @@ import type {
   observationCrossedPayload,
   observationRecoveredPayload,
   REPORT_ATTENTION_REASONS,
+  ReportEvery,
   reportBotAlert,
   reportBots,
   reportCounts,
@@ -32,6 +33,9 @@ import type {
 import {
   KNOWLEDGE_ALERT_KINDS,
   REPORT_BOTS_NEW_MAX,
+  REPORT_EVERY_ROWS_MAX,
+  REPORT_EVERY_STATES,
+  REPORT_EVERY_TIMES_MAX,
   REPORT_GAPS_MAX,
   REPORT_KNOWLEDGE_KEYS_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
@@ -160,6 +164,8 @@ export interface DailyReportInput {
    * 不增加要看一眼的理由。
    */
   progress?: { alerts: readonly ProgressAlert[]; previous: readonly string[] }
+  /** 自己开始的做法里不正常的几次（add-playbook-flows F5、F6）：来自账本。收件箱各有一条，不增加要看一眼的理由。 */
+  every?: readonly ReportEveryEntry[]
   /** 登记了平台进度，或登记目录读不了（`hasProgressSources`）：结论限定为 Raindown 里的。 */
   platform_progress?: boolean
   /**
@@ -456,6 +462,29 @@ export function buildReportBots(
   }
 }
 
+type ReportEveryRow = ReportEvery['rows'][number]
+/** 一个计划时刻出的一件事。 */
+export type ReportEveryEntry = Omit<ReportEveryRow, 'count' | 'planned'> & { planned: string }
+
+/** 同一页同样的情况合成一行，只留最近几个时刻；没有为 undefined。 */
+export function buildReportEvery(entries: readonly ReportEveryEntry[]): ReportEvery | undefined {
+  const rows = new Map<string, ReportEveryRow>()
+  for (const { planned, ...e } of entries.toSorted((a, b) => a.planned.localeCompare(b.planned))) {
+    const key = JSON.stringify([e.state, e.workspace, e.page, e.why])
+    const row = rows.get(key) ?? { ...e, count: 0, planned: [] }
+    row.count++
+    row.planned = [...row.planned, planned].slice(-REPORT_EVERY_TIMES_MAX)
+    rows.set(key, row)
+  }
+  if (rows.size === 0) return undefined
+  const all = [...rows.values()]
+  const sorted = REPORT_EVERY_STATES.flatMap((state) => all.filter((r) => r.state === state))
+  return {
+    rows: sorted.slice(0, REPORT_EVERY_ROWS_MAX),
+    more: sorted.slice(REPORT_EVERY_ROWS_MAX).reduce((n, r) => n + r.count, 0),
+  }
+}
+
 /** 算一份日报（纯函数，D16）。 */
 export function buildDailyReport(input: DailyReportInput): DailyReport {
   const facts = input.sources.flatMap((s) => sourceFacts(s, input))
@@ -496,6 +525,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     })),
     input.progress?.previous ?? [],
   )
+  const every = buildReportEvery(input.every ?? [])
   return {
     date: input.date,
     planned_at: input.planned_at,
@@ -519,6 +549,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     ...(input.outcomes !== undefined && input.outcomes.length > 0
       ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
       : {}),
+    ...(every === undefined ? {} : { every }),
     ...(input.basis_kinds?.length ? { basis_kinds: input.basis_kinds } : {}),
   }
 }
@@ -535,7 +566,7 @@ const botsUnclear = (r: DailyReport) =>
 
 /**
  * 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事，
- * bot 的存档读到了且没有要留意的，平台进度没有还没好的和要提的故障。
+ * 自己开始的做法都开成了、都符合预期，bot 的存档读到了且没有要留意的，平台进度没有还没好的和要提的故障。
  */
 export function reportAllClear(r: DailyReport): boolean {
   const w = r.waiting
@@ -543,6 +574,7 @@ export function reportAllClear(r: DailyReport): boolean {
     !r.attention &&
     !r.insufficient &&
     !botsUnclear(r) &&
+    r.every === undefined &&
     (r.progress === undefined || r.progress.failing + r.progress.new.length === 0) &&
     r.invalid_sources.length === 0 &&
     r.sources.every(
@@ -657,6 +689,39 @@ function ruleList(list: readonly RuleCount[]): string {
   return list.map((r) => `${r.role} 的规则 ${r.rule}（${r.count} 次）`).join('、')
 }
 
+const EVERY_TEXT: Record<ReportEveryRow['state'], string> = {
+  missed: '没开成',
+  differs: '和预期不同',
+  no_result: '没有结果',
+}
+const everyCounts = (e: ReportEvery): string => {
+  const parts = REPORT_EVERY_STATES.flatMap((state) => {
+    const n = e.rows.reduce((sum, r) => sum + (r.state === state ? r.count : 0), 0)
+    return n === 0 ? [] : [`${n} 次${EVERY_TEXT[state]}`]
+  })
+  return [...parts, ...(e.more > 0 ? [`另外 ${e.more} 次也不正常`] : [])].join('、')
+}
+
+export const REPORT_EVERY_HEADING = '到点自己开始的做法：'
+/** 自己开始的做法里不正常的，一页一种情况一句；没有为空。`project` 是项目的叫法。 */
+export function reportEveryLines(
+  r: DailyReport,
+  project: (workspace: string) => string = (w) => w,
+): string[] {
+  const at = (planned: string) =>
+    planned.startsWith(r.date) ? planned.slice(11) : planned.replace('T', ' ')
+  const lines = (r.every?.rows ?? []).map((e) => {
+    const times = e.planned.map(at).join('、')
+    const when =
+      e.count === 1
+        ? `${times} 那次`
+        : `${e.count} 次（${e.count > e.planned.length ? '最近是 ' : ''}${times}）`
+    return `${project(e.workspace)} 的 ${e.page}：${when}${EVERY_TEXT[e.state]}，${e.why.replace(/。$/, '')}。`
+  })
+  const more = r.every?.more ?? 0
+  return more > 0 ? [...lines, `还有 ${more} 次没列出，到项目页看。`] : lines
+}
+
 /** 日报开头：一句总的话，要看一眼时再列出理由。 */
 export function reportHeadline(
   r: DailyReport,
@@ -679,6 +744,13 @@ function headline(r: DailyReport, when: string): { text: string; reasons: string
   const outcomeTrouble = (r.outcomes ?? []).filter(
     (o) => o.cut === undefined && o.verdict !== 'met',
   ).length
+  if (!r.attention && r.every !== undefined) {
+    const also = outcomeTrouble > 0 ? `；另有 ${outcomeTrouble} 条成效未达标或证据不足` : ''
+    return {
+      text: `${when}到点自己开始的做法有 ${everyCounts(r.every)}${also}，见下面。`,
+      reasons: [],
+    }
+  }
   if (!r.attention && outcomeTrouble > 0) {
     return {
       text: `${when}监测和任务没有要特别处理的事；有 ${outcomeTrouble} 条成效未达标或证据不足，见下面。`,
@@ -1015,6 +1087,8 @@ export function renderDailyReport(
   }
   if (r.insufficient && !r.sources.some((s) => s.insufficient))
     lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
+  const every = reportEveryLines(r)
+  if (every.length > 0) lines.push('', REPORT_EVERY_HEADING, ...every.map((x) => `- ${x}`))
   lines.push('', ...reportTailLines(r, o.titles, o.questions))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)

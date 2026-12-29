@@ -19,8 +19,8 @@ import { commitAll, noteText } from './playbook-fixtures.ts'
 
 setDefaultTimeout(60_000)
 const APP = 'ws/demo-app'
-const PLANNED = '2026-12-28T09:00'
-const NEXT = '2026-12-29T09:00'
+const PLANNED = '2099-01-02T09:00'
+const NEXT = '2099-01-03T09:00'
 /** 打开的时刻：比页存进去晚的有效，比它早的是删了重建以前打开的。 */
 const OPEN = '2099-01-01T00:00:00+08:00'
 const STALE = '2020-01-01T00:00:00+08:00'
@@ -42,8 +42,13 @@ function change(h: FlowHub, edit: WorkspaceItemEdit) {
 }
 const turn = (h: FlowHub, next: { auto?: string; entry?: string } | null, item = daily.id) =>
   change(h, { section: 'playbooks', item, next })
+const openedOf = (h: FlowHub, page: string) =>
+  readWorkspaceItemsSync(h.home, APP)?.playbooks[page]?.auto ?? OPEN
 const every = (h: FlowHub, planned = PLANNED, page = daily.id) =>
-  h.runtime.startRun({ workspace: APP, page, by: { kind: 'every', planned } })
+  h.runtime.startRun({
+    ...{ workspace: APP, page, by: { kind: 'every', planned } },
+    ...{ at: new Date(planned).getTime(), opened: openedOf(h, page) },
+  })
 const missed = (h: FlowHub, planned = PLANNED) =>
   h.runtime.recordMissed({ workspace: APP, page: daily.id, planned, reason: 'not_on_time' })
 const codeOf = (r: { ok: boolean; error?: { code: string } }) => (r.ok ? 'ok' : r.error?.code)
