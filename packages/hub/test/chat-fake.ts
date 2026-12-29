@@ -97,7 +97,6 @@ import type {
   ChatTurn,
   ChatTurnView,
   EntryInput,
-  EntryProblem,
   EntryService,
   EntrySetting,
   RouteOutcome,
@@ -253,7 +252,7 @@ interface FakeTask {
 interface FakeSetting {
   role: string
   can_send_to: string[] | null
-  deliverable: string
+  playbook: string | null
   paused: boolean
 }
 
@@ -776,7 +775,10 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   }
   const problemOf = (workspace: string, s: FakeSetting): EntrySetting['problem'] => {
     const r = roles.get(s.role)
-    const wrong = (code: EntryProblem) => ({ code, message: entryProblem(code, r?.name ?? s.role) })
+    const wrong = (code: Parameters<typeof entryProblem>[0]) => ({
+      code,
+      message: entryProblem(code, r?.name ?? s.role),
+    })
     if (!r) return wrong('role_missing')
     if (!r.workspaces.includes(workspace)) return wrong('not_in_project')
     if (r.reads_external) return wrong('reads_external')
@@ -954,7 +956,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                 msgs,
                 readonly: a.readonly === true,
                 sign_off: a.sign_off === true,
-                deliverable: s.deliverable,
+                deliverable: 'general',
               })
               if (a.to === who && heldBy(who) < maxActive) startTask(t, who)
               return { op, msgs, task: t.view.id }
@@ -983,7 +985,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   const entry: EntryService = {
     usable: (workspace) => {
       const s = usableEntry(workspace)
-      return s && { role: s.role, deliverable: s.deliverable }
+      return s && { role: s.role, deliverable: 'general' }
     },
     setting: async (workspace) => settingOf(workspace),
     leftover: async (workspace) => leftovers.get(workspace) ?? null,
@@ -998,7 +1000,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const s: FakeSetting = {
         role: i.role,
         can_send_to: i.can_send_to,
-        deliverable: i.deliverable ?? 'general',
+        playbook: i.playbook,
         paused: i.paused,
       }
       const problem = problemOf(workspace, s)
@@ -1061,7 +1063,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (!canSendTo(workspace, s).some((r) => r.id === assignee))
         return bad(`不能派给 ${nameOf(assignee)}`)
       const fits = assignable(workspace, assignee)
-      return fits.ok ? ok({ deliverable: s.deliverable }) : fits
+      return fits.ok ? ok({ deliverable: 'general' }) : fits
     },
     quotaLeft: (workspace) =>
       today(workspace).relayed >= ENTRY_DAILY_RELAYED_MAX
@@ -1263,7 +1265,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                 },
               }
             : {}),
-          deliverable: settings.get(chat.workspace)?.deliverable ?? 'general',
+          deliverable: 'general',
         })
         const claim_id = full ? null : startTask(t, me)
         turn.done = [{ op: 'start', msgs: [...turn.msgs], task: t.view.id }]
@@ -1433,7 +1435,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           basis: { kind: 'chat', chat_id: chat.chat_id, msgs, via: 'owner' },
           chat: chat.chat_id,
           msgs,
-          deliverable: settings.get(chat.workspace)?.deliverable ?? 'general',
+          deliverable: 'general',
         })
         // 剩下的本来就在它没回的那些话里，只会变少，一定装得下。
         const left = open.map((turn) => {
@@ -2124,7 +2126,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const setting = (role: string, paused = false): FakeSetting => ({
       role,
       can_send_to: null,
-      deliverable: 'general',
+      playbook: null,
       paused,
     })
     settings.set(W.entry, setting('demo-bot'))

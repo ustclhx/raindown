@@ -143,7 +143,7 @@ describe('本机接收端真的收到', () => {
       await saveEntry(s.entry, WS, {
         role: 'aa',
         can_send_to: null,
-        deliverable: null,
+        playbook: null,
         paused: false,
       }),
     )
@@ -761,7 +761,7 @@ describe('15 分钟没人来取', () => {
       await saveEntry(s.entry, WS, {
         role: 'aa',
         can_send_to: null,
-        deliverable: null,
+        playbook: null,
         paused: false,
       }),
     )

@@ -421,7 +421,7 @@ export async function deliveryEnv(
 
   /** 使用者把这个角色设成项目的总入口：角色里只有它能建任务（add-conversation D10）。 */
   const setEntry = (role: string, workspace = WS) =>
-    saveEntry(entry, workspace, { role, can_send_to: null, deliverable: null, paused: false })
+    saveEntry(entry, workspace, { role, can_send_to: null, playbook: null, paused: false })
 
   const cleanup = () => {
     evidence?.stop()

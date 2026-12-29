@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  DELIVERY_GOAL_MAX,
-  deliverablesDir,
-  ENTRY_DAILY_RELAYED_MAX,
-  editWorkspaceEntry,
-} from '@raindown/core'
+import { DELIVERY_GOAL_MAX, ENTRY_DAILY_RELAYED_MAX, editWorkspaceEntry } from '@raindown/core'
 import { createChatReal, credsOf } from './chat-real.ts'
 import { codeIn, entryRig, HERE, OTHER } from './entry-rig.ts'
 import { must } from './ledger-helpers.ts'
@@ -154,11 +149,6 @@ describe('只有总入口能派', () => {
     })
     const file = join(s.env.home, 'config', 'workspaces', 'demo-app.yaml')
     const before = readFileSync(file, 'utf8')
-    const general = join(deliverablesDir(s.env.home), 'general.yaml')
-    writeFileSync(
-      join(deliverablesDir(s.env.home), 'plain.yaml'),
-      readFileSync(general, 'utf8').replace('name: general', 'name: plain'),
-    )
     const set = (next: Parameters<typeof editWorkspaceEntry>[1]) => () =>
       writeFileSync(file, editWorkspaceEntry(before, next) as string)
     const cases: [() => unknown, string][] = [
@@ -166,7 +156,6 @@ describe('只有总入口能派', () => {
       [set({ role: 'dd' }), 'not_entry'],
       [set({ role: 'demo-bot', paused: true }), 'not_entry'],
       [set({ role: 'demo-bot', can_send_to: ['cc'] }), 'invalid_arguments'],
-      [set({ role: 'demo-bot', deliverable: 'plain' }), 'hub_busy'],
       [() => s.role('demo-bot', { can: [] }), 'role_unavailable'],
       [() => s.role('aa', { workspaces: [OTHER] }), 'invalid_arguments'],
     ]
@@ -181,15 +170,6 @@ describe('只有总入口能派', () => {
       s.role('aa', {})
     }
     madeBy(s, await s.relay())
-  })
-
-  test('约定不在了：设置写明，建不了', async () => {
-    const s = await start()
-    rmSync(join(deliverablesDir(s.env.home), 'general.yaml'), { force: true })
-    rmSync(join(deliverablesDir(s.env.home), 'general.yml'), { force: true })
-    const now = await s.entry.setting(HERE)
-    expect(now?.problem?.code).toBe('deliverable_missing')
-    expect(codeIn(await s.nothing(() => s.relay()))).toBe('not_entry')
   })
 })
 

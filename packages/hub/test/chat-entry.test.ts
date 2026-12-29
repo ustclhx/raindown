@@ -87,7 +87,7 @@ describe('设置', () => {
       { can_send_to: ['aa', 'nobody'] },
       { can_send_to: [] },
       { can_send_to: ['aa', 'aa'] },
-      { deliverable: 'nothing' },
+      { playbook: 'nothing' },
     ]) {
       const r = await s.save(more)
       expect(r.ok ? 'ok' : r.error.code).toBe('invalid_arguments')
@@ -100,7 +100,7 @@ describe('设置', () => {
     const old = await s.entry.version(HERE)
     must(await s.save({ can_send_to: ['aa'] }))
     const now = await s.entry.setting(HERE)
-    const base = { can_send_to: null, deliverable: null, paused: false }
+    const base = { can_send_to: null, playbook: null, paused: false }
     for (const i of [
       { ...base, role: 'demo-bot' },
       { ...base, role: 'demo-bot', paused: true },

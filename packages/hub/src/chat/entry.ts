@@ -1,7 +1,6 @@
 import {
   ASSIGNEE_FIX,
   CHAT_EXTERNAL_HIDDEN,
-  CHECKERS,
   type CheckerRegistry,
   checkAssignee,
   DEFAULT_DELIVERABLE_NAME,
@@ -17,14 +16,16 @@ import {
   fail,
   isTerminalStatus,
   type KnowledgeSnapshots,
+  knowledgeSnapshots,
   layoutChatPack,
-  loadDeliverable,
   ok,
   type Principal,
   type PrincipalRead,
   parseRoleActor,
   quotedCapability,
   type RegisteredSecrets,
+  type Result,
+  raindownPaths,
   readPrincipalSync,
   readPrincipalsForAutomation,
   readWorkspaceEntrySync,
@@ -45,6 +46,7 @@ import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
 import { bad, notifiable, refuse } from './context.ts'
+import { pageForEntry, writtenPage } from './entry-page.ts'
 import { createTaskMaker } from './new-task.ts'
 import { createRoute } from './route-actions.ts'
 import type { EntryProblem, EntryService, EntrySetting } from './types.ts'
@@ -79,13 +81,15 @@ export interface EntryContext extends EntryDeps {
 }
 
 /** 不够格的原因，直接显示。`name` 是显示的名字。 */
-export const entryProblem = (code: EntryProblem, name: string): string =>
+export const entryProblem = (
+  code: Exclude<EntryProblem, 'playbook_unusable'>,
+  name: string,
+): string =>
   ({
     role_missing: '这个 bot 已经不在了，请换一个',
     not_in_project: `${name} 不能进这个项目，请换一个`,
     no_task_create: `${name} 没有开${quotedCapability('task_create')}，暂时不能当总入口。去它的页面打开`,
     reads_external: `${name} 能读外部内容，不能当总入口`,
-    deliverable_missing: '选的那份交付约定用不了了，请换一份',
   })[code]
 
 /** 存成了，只是没记进历史：设置照样算数（D6）。 */
@@ -106,14 +110,15 @@ const cut = (text: string, max: number) => {
 
 export function createEntryService(d: EntryDeps): EntryService {
   const { ledger, home } = d
-  const load = { registry: d.registry ?? CHECKERS, registeredSecrets: d.registeredSecrets }
+  const knowledge = d.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
 
   const settingIn = (workspace: string) => readWorkspaceEntrySync(home, workspace)?.entry ?? null
   const read = (id: string): PrincipalRead => readPrincipalSync(home, id, workspaceRefsSync(home))
 
+  /** 这个角色当不当得了总入口。 */
   function problemOf(workspace: string, s: WorkspaceEntry): EntrySetting['problem'] {
     const role = read(s.role)
-    const wrong = (code: EntryProblem, name = s.role) => ({
+    const wrong = (code: Parameters<typeof entryProblem>[0], name = s.role) => ({
       code,
       message: entryProblem(code, name),
     })
@@ -121,10 +126,15 @@ export function createEntryService(d: EntryDeps): EntryService {
     const { name, workspaces, can, reads_external } = role.principal
     if (!workspaces.includes(workspace)) return wrong('not_in_project', name)
     if (reads_external) return wrong('reads_external', name)
-    if (!can.includes('task_create')) return wrong('no_task_create', name)
-    return loadDeliverable(home, s.deliverable ?? DEFAULT_DELIVERABLE_NAME, load).ok
-      ? null
-      : wrong('deliverable_missing')
+    return can.includes('task_create') ? null : wrong('no_task_create', name)
+  }
+  /** 派出的活按的那一页用不用得了；没选是用得了。 */
+  async function pageProblem(workspace: string, s: WorkspaceEntry): Promise<Result<null>> {
+    const page = writtenPage(s)
+    if (!page.ok) return page
+    if (page.data === null) return ok(null)
+    const read = pageForEntry(await knowledge.take(), page.data, workspace)
+    return read.ok ? ok(null) : read
   }
   const usableNow = (workspace: string) => {
     const s = settingIn(workspace)
@@ -164,17 +174,23 @@ export function createEntryService(d: EntryDeps): EntryService {
     }
   }
 
-  const settingOf = (workspace: string): EntrySetting | null => {
+  const settingOf = async (workspace: string): Promise<EntrySetting | null> => {
     const s = settingIn(workspace)
     if (s === null) return null
+    const page = await pageProblem(workspace, s)
     const role = read(s.role)
     return {
       role: s.role,
       name: role.state === 'ok' ? role.principal.name : s.role,
       can_send_to: s.can_send_to ?? null,
-      deliverable: s.deliverable ?? DEFAULT_DELIVERABLE_NAME,
+      playbook: s.playbook ?? null,
       paused: s.paused === true,
-      problem: problemOf(workspace, s),
+      problem:
+        problemOf(workspace, s) ??
+        // 暂时读不到知识库，说不准那一页怎样，不写成用不了。
+        (page.ok || page.error.kind === 'retryable'
+          ? null
+          : { code: 'playbook_unusable', message: page.error.message }),
       today: today(workspace, d.now()),
     }
   }
@@ -208,7 +224,7 @@ export function createEntryService(d: EntryDeps): EntryService {
 
   return {
     usable,
-    setting: async (workspace) => settingOf(workspace),
+    setting: settingOf,
     leftover: async (workspace) => readWorkspaceEntrySync(home, workspace)?.leftover ?? null,
     version: async (workspace) => readWorkspaceEntrySync(home, workspace)?.version ?? '',
 
@@ -218,17 +234,19 @@ export function createEntryService(d: EntryDeps): EntryService {
         const parsed = workspaceEntry.safeParse({
           role: i.role,
           ...(i.can_send_to === null ? {} : { can_send_to: i.can_send_to }),
-          ...(i.deliverable === null ? {} : { deliverable: i.deliverable }),
+          ...(i.playbook === null ? {} : { playbook: i.playbook }),
           ...(i.paused ? { paused: true } : {}),
         })
         if (!parsed.success) return bad('总入口的设置不对，请重新选一遍')
         next = parsed.data
       }
       const s = next
+      const page = s === null ? ok(null) : await pageProblem(workspace, s)
       const saved = await saveWorkspaceEntry(home, workspace, s, seen, () => {
         if (s === null) return ok(null)
         const problem = problemOf(workspace, s)
         if (problem !== null) return bad(problem.message)
+        if (!page.ok) return page
         if (s.can_send_to?.includes(s.role)) return bad('能派给谁里不用选总入口自己')
         const inside = rolesIn(workspace).map((r) => r.id)
         return s.can_send_to?.some((id) => !inside.includes(id))
@@ -237,7 +255,7 @@ export function createEntryService(d: EntryDeps): EntryService {
       })
       if (!saved.ok) return saved
       return ok({
-        setting: settingOf(workspace),
+        setting: await settingOf(workspace),
         note: saved.data.recorded ? null : ENTRY_UNRECORDED,
       })
     },

@@ -46,7 +46,7 @@ async function start(role = 'aa', entry?: EntryService | true) {
   const report = (p: { id: string; claim_id: string }, body: object, nth: 0 | 1 = 0) =>
     call(`/v1/tasks/${p.id}/report`, { claim_id: p.claim_id, ...body }, nth)
   const save = (r: string, paused = false) =>
-    saveEntry(s.entry, HERE, { role: r, can_send_to: null, deliverable: null, paused })
+    saveEntry(s.entry, HERE, { role: r, can_send_to: null, playbook: null, paused })
 
   // 在那个项目里：回过一轮、起过一张任务、还有一轮在等，然后进不去了。
   await say(GONE, '聊一句')

@@ -1046,7 +1046,7 @@ describe('总入口', () => {
     saveEntry(w.fake.entry, W.plain, {
       role: R.entry,
       can_send_to,
-      deliverable: 'general',
+      playbook: null,
       paused: false,
     })
   const site = '/ui/projects/demo-site'

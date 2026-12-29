@@ -71,7 +71,7 @@ export function entryStub(): EntryService {
   const settings = new Map<string, EntrySetting>()
   const usable: EntryService['usable'] = (workspace) => {
     const s = settings.get(workspace)
-    return s === undefined || s.paused ? null : { role: s.role, deliverable: s.deliverable }
+    return s === undefined || s.paused ? null : { role: s.role, deliverable: 'general' }
   }
   const later = () => fail('failure', 'internal_error', '第 4 块接上真的总入口以后才有')
   return {
@@ -90,7 +90,7 @@ export function entryStub(): EntryService {
         role: i.role,
         name: String(CHAT_ROLES[i.role]?.file.name),
         can_send_to: i.can_send_to,
-        deliverable: i.deliverable ?? 'general',
+        playbook: i.playbook,
         paused: i.paused,
         problem: null,
         today: { chat: 0, relayed: 0 },

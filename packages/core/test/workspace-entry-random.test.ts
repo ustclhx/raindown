@@ -4,6 +4,7 @@ import {
   editWorkspaceEntry,
   WORKSPACE_FILE_MAX_BYTES,
   type WorkspaceEntry,
+  type WorkspaceEntryNext,
   workspaceEntry,
   workspaceTextProblem,
 } from '../src/index.ts'
@@ -13,7 +14,7 @@ import {
  * 别的键和注释一个字节没变，读不回来的从没写进去；不收的，原文不动。
  */
 
-type Edit = (text: string, next: WorkspaceEntry | null) => string | null
+type Edit = (text: string, next: WorkspaceEntryNext | null) => string | null
 const ROUNDS = 400
 const STEPS = 12
 
@@ -76,19 +77,20 @@ function fileOf({ pick, next }: ReturnType<typeof random>) {
 function nextOf(
   { pick, next }: ReturnType<typeof random>,
   now: WorkspaceEntry | null,
-): WorkspaceEntry | null {
+): WorkspaceEntryNext | null {
   const how = pick(['设', '改', '暂停', '恢复', '取消', '不变'] as const)
   if (how === '取消') return null
   if (how !== '设' && now !== null) {
-    if (how === '暂停') return { ...now, paused: true }
-    if (how === '恢复') return { ...now, paused: false }
-    if (how === '不变') return now
+    const { deliverable: _old, ...rest } = now
+    if (how === '暂停') return { ...rest, paused: true }
+    if (how === '恢复') return { ...rest, paused: false }
+    if (how === '不变') return rest
   }
   const list = ['aa', 'bb', 'cc', 'true', 'dd'].filter(() => next() < 0.5)
   return {
     role: pick(['aa', 'demo-bot', 'null', 'dd']),
     ...(list.length > 0 ? { can_send_to: list } : {}),
-    ...(next() < 0.4 ? { deliverable: pick(['general', 'other', 'on']) } : {}),
+    ...(next() < 0.4 ? { playbook: pick(['weekly', 'other', 'on']) } : {}),
     ...(next() < 0.3 ? { paused: true } : {}),
   }
 }
@@ -97,7 +99,8 @@ const meant = (e: WorkspaceEntry | null) =>
   e && {
     role: e.role,
     to: e.can_send_to?.toSorted() ?? null,
-    deliverable: e.deliverable ?? 'general',
+    deliverable: e.deliverable ?? null,
+    playbook: e.playbook ?? null,
     paused: e.paused === true,
   }
 const entryIn = (text: string): WorkspaceEntry | null => {
@@ -144,7 +147,7 @@ function walk(edit: Edit) {
       if (!out.startsWith(before) || !out.endsWith(after)) throw say('动了别处')
       // 总入口还在，注释就一个不少。
       if (now !== null && next !== null) {
-        const notes = (t: string) => t.match(/#.*/g) ?? []
+        const notes = (t: string) => t.replace(' # 约定', '').match(/#.*/g) ?? []
         if (notes(out).join('\n') !== notes(text).join('\n')) throw say('丢了注释')
       }
       seen[out === text ? 'same' : 'wrote']++

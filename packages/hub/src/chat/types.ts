@@ -273,16 +273,17 @@ export type EntryProblem =
   | 'not_in_project'
   | 'no_task_create'
   | 'reads_external'
-  | 'deliverable_missing'
+  | 'playbook_unusable'
 
 export interface EntrySetting {
   role: string
   name: string
   /** null 是这个项目里全部在用的。 */
   can_send_to: string[] | null
-  deliverable: string
+  /** 派出的活按哪一页做法；null 是自带的通用约定。 */
+  playbook: string | null
   paused: boolean
-  /** 不为空就按没有总入口处理；`message` 直接显示。 */
+  /** `playbook_unusable` 只是派不了活，别的照常；其余的按没有总入口处理。`message` 直接显示。 */
   problem: { code: EntryProblem; message: string } | null
   /** 今天从对话里派了几张、在别处交代了几张。 */
   today: { chat: number; relayed: number }
@@ -298,7 +299,8 @@ export interface EntryInput {
   /** null 是取消总入口，其余几项不看。 */
   role: string | null
   can_send_to: string[] | null
-  deliverable: string | null
+  /** 只能是开普通任务的页；null 是自带的通用约定。 */
+  playbook: string | null
   paused: boolean
 }
 

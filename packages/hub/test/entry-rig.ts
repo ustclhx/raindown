@@ -27,7 +27,7 @@ export async function entryRig(
     saveEntry(s.entry, workspace, {
       role: 'demo-bot',
       can_send_to: null,
-      deliverable: null,
+      playbook: null,
       paused: false,
       ...more,
     })

@@ -18,6 +18,7 @@ import {
   readWorkspaceEntrySync,
   readWorkspaceItemsSync,
   WORKSPACE_FILE_MAX_BYTES,
+  type WorkspaceEntryNext,
   type WorkspaceEntryRead,
   type WorkspaceItemEdit,
   type WorkspaceItemsRead,
@@ -308,7 +309,7 @@ export type SavedWorkspaceEntry = WorkspaceEntryRead & { recorded: boolean }
 export const saveWorkspaceEntry = (
   home: string,
   ref: string,
-  next: WorkspaceEntry | null,
+  next: WorkspaceEntryNext | null,
   seen: string,
   check: () => Result<unknown>,
 ): Promise<Result<SavedWorkspaceEntry>> =>
