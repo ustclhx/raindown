@@ -52,7 +52,7 @@ const client = () => new HubClient(ctx())
 /** 本人建一张任务，返回任务。 */
 const made = async (o: Record<string, unknown> = {}) => {
   const r = data(await invokeOperation(taskCreateDeliveryOp, { ...contract, ...o }, owner()))
-  if (!('contract' in r.task)) throw new Error('本人应拿到完整任务')
+  if (!('task' in r) || !('contract' in r.task)) throw new Error('本人应拿到完整任务')
   return r.task
 }
 async function start() {
@@ -154,7 +154,7 @@ describe('任务操作与真实中枢', () => {
         owner(),
       ),
     )
-    if (!('contract' in created.task)) throw new Error('本人应拿到完整任务')
+    if (!('task' in created) || !('contract' in created.task)) throw new Error('本人应拿到完整任务')
     const { task } = created
     expect([created.created, task.created_by]).toEqual([true, 'user'])
     expect((await made({ idempotency_key: 'same-task' })).id).toBe(task.id)

@@ -70,8 +70,11 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
   test('完成列取最近结束的 50 张，项目筛选先于截断', async () => {
     const e = await setup()
     const user = { actor: 'user', caller: { kind: 'user' as const } }
-    const make = async (workspace: string) =>
-      must(await e.delivery.createTask({ goal: '一件小事', workspace }, user)).task
+    const make = async (workspace: string) => {
+      const made = must(await e.delivery.createTask({ goal: '一件小事', workspace }, user))
+      if (!('task' in made)) throw new Error('该建成一张任务')
+      return made.task
+    }
     const cancel = (id: string) => must(e.tasks.cancelTask(id, user))
     // 很早建、最后才完成的一张。
     const early = await make(WS)

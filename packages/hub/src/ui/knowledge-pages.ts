@@ -280,7 +280,7 @@ export function playbooksFor(
     if (skill.run === null) return []
     const usable = o.workspaces.flatMap((ws) => {
       const book = playbookOf(know, skill.name, ws)
-      return book.ok ? [{ ws, book: book.data }] : []
+      return book.ok && book.data.opens === 'task' ? [{ ws, book: book.data }] : []
     })
     const book = usable[0]?.book
     if (book === undefined) return []

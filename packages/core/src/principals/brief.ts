@@ -55,8 +55,6 @@ export const BRIEF_GOAL_MAX_BYTES = 3000
 export const BRIEF_CONTEXT_ITEM_MAX_BYTES = 200
 /** 上下文数组按最终编码（含键名、方括号与逗号）的上限。 */
 export const BRIEF_CONTEXT_TOTAL_MAX_BYTES = 800
-/** 约定里每条字段说明（编码后的字符串）的上限。 */
-export const BRIEF_HELP_MAX_BYTES = 120
 /** 每条历史正文（编码后的字符串）的上限。 */
 export const BRIEF_HISTORY_TEXT_MAX_BYTES = 400
 /** 任务说明里最多带几条最近的记录；更早的用 section=history 读（slim-agent-text D3）。 */

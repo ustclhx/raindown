@@ -1,8 +1,9 @@
+import { canReadPage } from '../kb/pinned.ts'
 import { fitGraphemes, jsonBytes } from '../kb/text.ts'
 import type { FlowInput, FlowMissing } from '../ledger/basis.ts'
 import type { SubmissionModel } from '../ledger/delivery.ts'
 import { hasActCapability, sameModel } from '../principals/types.ts'
-import { givesTo, oneOf, reach, stepField } from './check.ts'
+import { givesTo, oneOf, pagesOfStep, reach } from './check.ts'
 import { type FlowPause, samePause } from './decision.ts'
 import { flowPersonName } from './person-name.ts'
 import {
@@ -32,7 +33,7 @@ import type {
  *
  * 1. `replay` 按序号把事实走一遍，得到每个位置此刻的样子。出现界线时当场把它后面的都作废，等于"界线之前的
  *    一律不算"，不用另比先后。
- * 2. `survey` 从那个样子推出此刻成立的：哪些跳过、哪些轮到、停在哪、谁来顶替。不存，每次现算。
+ * 2. `survey` 从那个样子推出此刻成立的：哪些轮到、停在哪、谁来顶替。不存，每次现算。
  *
  * 要退回一份时（复核说要改、使用者点了退回、再改一次），从那条事实起它后面的就不算了，不等重做真的写下：
  * 那位不合适、或者正停着，重做要等，等的时候后面的不能照旧稿往下走。
@@ -59,8 +60,6 @@ interface Submission {
   choices: Record<string, string>
   model: SubmissionModel | null
   external: boolean
-  /** 有规范没核过：步骤之间不能复核，由使用者决定用不用（add-playbook-pages P8）。 */
-  unchecked: boolean
 }
 
 interface Seat {
@@ -99,7 +98,7 @@ interface Step {
   /** 这一轮的任务建过；它的上游重做就作废。 */
   begun: boolean
   seen: boolean
-  /** 退回用完，或者有规范没核过，使用者说就用这一版。 */
+  /** 退回用完，使用者说就用这一版。 */
   accepted: boolean
   backs: number
 }
@@ -182,10 +181,6 @@ const wantsFix = (s: Step): boolean => {
 }
 /** 说要改，次数却用完了，使用者也还没说怎么办。 */
 const exhausted = (s: Step): boolean => wantsFix(s) && !s.accepted
-/** 有交了的一份规范没核过，使用者还没说怎么办。 */
-const unchecked = (s: Step): boolean =>
-  !s.accepted && s.seats.some((x) => x.submission?.unchecked === true)
-
 /** 一条界线：它后面的全部步骤，之前的都不算了。 */
 function voidBelow(step: Step): void {
   for (const s of step.below) {
@@ -338,7 +333,7 @@ function applyTask(w: Walk, f: Extract<FlowFact, { task_id: string }>): void {
       seat.state = 'submitted'
       seat.done = true
       seat.claim_id = null
-      seat.submission = { input, choices, model, external, unchecked: f.unchecked !== undefined }
+      seat.submission = { input, choices, model, external }
       step.accepted = false
       if (wantsFix(step) && step.backs < (step.work?.back?.max ?? 0)) sendBack(step)
     }
@@ -373,11 +368,7 @@ function replay(run: RunFacts): Walk {
 interface Survey {
   walk: Walk
   now: number
-  /** 已经确定不会跑的：只看事实，选人之前就算好。核人只看它，所以页面核对和真正选人看到的一样。 */
-  out: ReadonlySet<Step>
-  /** `out` 里轮到了、判为跳过的：它的上游都有了结论。 */
-  skipped: ReadonlySet<Step>
-  /** 轮到了：上游都有结论、够数、不跳过。 */
+  /** 轮到了：上游都有结论、够数。 */
   turn: ReadonlySet<Step>
   /** 没成的位置由谁顶上；还没写下。 */
   backup: ReadonlyMap<Seat, string>
@@ -391,26 +382,11 @@ const absent = (step: Step, seat: Seat): boolean =>
   seat.state === 'absent' || (seat.state === 'failed' && step.downs.some((d) => d.begun))
 const missed = (seat: Seat): boolean => seat.state === 'failed' || seat.state === 'absent'
 
-/** 前面要几份：没写最少几份就是没跳过的全部。 */
-const needed = (step: Step, ups: readonly Step[]): number =>
-  ups.length === 0 ? 0 : (step.work?.at_least ?? ups.reduce((n, up) => n + up.seats.length, 0))
-
-/**
- * 已经确定不会跑的步骤：条件看的那一份已经交了别的值，或者上游全都不会跑。不等它别的上游做完，也不看谁来顶替，
- * 所以选人的时候它不会变。
- */
-function surelyOut(w: Walk): ReadonlySet<Step> {
-  const out = new Set<Step>()
-  const missedWhen = (step: Step): boolean => {
-    const on = step.def.when && w.byId.get(stepField(oneOf(step.def.when)[0])[0])
-    if (!on) return false
-    return out.has(on) || (on.seats[0]?.submission != null && !exhausted(on) && !holds(w, step))
-  }
-  for (const step of w.steps)
-    if (step.ups.length > 0 && (step.ups.every((up) => out.has(up)) || missedWhen(step)))
-      out.add(step)
-  return out
-}
+/** 前面要几份：没写最少几份就是全部。 */
+const needed = (step: Step): number =>
+  step.ups.length === 0
+    ? 0
+    : (step.work?.at_least ?? step.ups.reduce((n, up) => n + up.seats.length, 0))
 
 /**
  * 没成的由谁顶上。一个一个选，选过的算进后面的判断：同一个人不会顶两份。后选上的可能让前面选不上的又选得上，
@@ -437,12 +413,16 @@ function fillIn(s: Survey, backup: Map<Seat, string>): void {
   }
 }
 
+/** 停因里记下是哪一页没了：之后同步读的几处按它说原因，不用再核一次。 */
+const lostPage = (run: RunFacts, step: string): { lost_page?: string } => {
+  const lost = pagesOfStep(run.pages, step).find((page) => run.lost.includes(page.id))
+  return lost === undefined ? {} : { lost_page: lost.id }
+}
+
 function survey(walk: Walk, now: number): Survey {
-  const out = surelyOut(walk)
-  const skipped = new Set<Step>()
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
-  const s: Survey = { walk, now, out, skipped, turn, backup, pauses: [], done: false }
+  const s: Survey = { walk, now, turn, backup, pauses: [], done: false }
   const unsure = walk.run.unreadable !== undefined
   if (walk.ended === null && !unsure) fillIn(s, backup)
   /** 还说不准有没有人顶上的，不算没成。 */
@@ -453,42 +433,27 @@ function survey(walk: Walk, now: number): Survey {
   const lostAt = (step: Step) => (seat: Seat) =>
     missed(seat) && !backup.has(seat) && !undecided(step, seat)
   const settled = (step: Step) =>
-    skipped.has(step) ||
-    ((step.work === null
+    step.work === null
       ? step.seen
-      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x))) &&
-      !unchecked(step))
+      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x))
   const pauses: FlowPause[] = []
   for (const step of walk.steps) {
-    const ups = step.ups.filter((up) => !skipped.has(up))
-    const reachable = ups.flatMap((up) => up.seats.filter((x) => !lostAt(up)(x))).length
-    // 够不够先于跳过：不然看它结论的下一步会被当成条件不满足跳过去，没成的那一份就没人能救了。
-    if (!step.begun && !step.seen && reachable < needed(step, ups))
+    const reachable = step.ups.flatMap((up) => up.seats.filter((x) => !lostAt(up)(x))).length
+    if (!step.begun && !step.seen && reachable < needed(step))
       pauses.push({ reason: 'not_enough', step: step.id })
-    else if (step.ups.every(settled)) {
-      if (out.has(step)) skipped.add(step)
-      else turn.add(step)
-    }
-    // 同时做的几份都有了结论才停：`use_as_is` 是对整步说的。
-    if (
-      exhausted(step) ||
-      (unchecked(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x)))
-    )
-      pauses.push({ reason: 'back_exhausted', step: step.id })
+    else if (step.ups.every(settled)) turn.add(step)
+    if (exhausted(step)) pauses.push({ reason: 'back_exhausted', step: step.id })
     // 最后一步没有谁接着，自己查一次到齐。
     if (step.downs.length === 0 && step.seats.some(lostAt(step)))
       pauses.push({ reason: 'not_enough', step: step.id })
   }
   if (walk.ended !== null) {
-    // 结束以后只剩哪些跳过了还要给人看。
     turn.clear()
     return s
   }
   s.done = walk.steps.every(
     (step) =>
-      step.downs.length > 0 ||
-      skipped.has(step) ||
-      (settled(step) && step.seats.every((x) => x.state === 'submitted')),
+      step.downs.length > 0 || (settled(step) && step.seats.every((x) => x.state === 'submitted')),
   )
   if (s.done) return s
   const late: FlowPause[] = now >= walk.deadline ? [{ reason: 'deadline' }] : []
@@ -501,26 +466,12 @@ function survey(walk: Walk, now: number): Survey {
   for (const step of walk.steps)
     for (const seat of step.seats)
       if ((seat.state !== 'waiting' || turn.has(step)) && !canCome(s, step, seat))
-        pauses.push({ reason: 'person_unfit', step: step.id, seat: seat.seat })
+        pauses.push({
+          ...{ reason: 'person_unfit', step: step.id, seat: seat.seat },
+          ...lostPage(walk.run, step.id),
+        })
   s.pauses = pauses
   return s
-}
-
-/**
- * 条件看的那一步交了那个值；它跳过了就不成立。使用者说了就用这一版的，那份结论按通过算：要退回的那个值不成立，
- * 另一个值成立（保存时核过，有人看的结论只有两个可选值）。
- */
-function holds(w: Walk, step: Step): boolean {
-  if (!step.def.when) return true
-  const [ref, value] = oneOf(step.def.when)
-  const [id, field] = stepField(ref)
-  const on = w.byId.get(id)
-  if (on?.work?.back && on.accepted && wantsFix(on)) {
-    const [key, fix] = oneOf(on.work.back.when)
-    if (key === field) return value !== fix
-  }
-  const choices = on?.seats[0]?.submission?.choices ?? {}
-  return Object.hasOwn(choices, field) && choices[field] === value
 }
 
 /** 这一步此刻看的是哪几份、缺哪几份。 */
@@ -563,7 +514,7 @@ const own = (why: string): Unfit => ({ why, own: why })
 
 /**
  * 做不了的原因；能做是 null。`act` 是 `take` 时是给这个位置选一个新的人：多核一遍和别的位置上现在的人合不合得来，
- * 免得换上以后后面的人又不合适。已经确定不会跑的步骤没有人做、也没有稿，都不看。
+ * 免得换上以后后面的人又不合适。
  */
 function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | Act): Unfit | null {
   const { walk: w } = s
@@ -576,13 +527,30 @@ function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | 
   if (hasActCapability(role.can)) return own('能派活，不能接只读的活')
   const external = hasExternal(w, step, seat)
   if (!role.reads_external && external) return own('不能读外部内容，这一份里有')
+  // 固定过不等于一直有权看；读不到的仍能提问和报失败，不然没有人知道。
+  if (act !== 'ask') {
+    const needs = pagesOfStep(w.run.pages, step.id)
+    const lost = needs.find((page) => w.run.lost.includes(page.id))
+    const closed = needs.find((page) => !canReadPage(page, role.workspaces))
+    const cannot = '现在读不到这一份要读的页'
+    if (lost !== undefined)
+      return {
+        why: `和别人都读不到 ${lost.id} 了：知识库历史里没有开始时的那一版，只能停掉，需要就重开一次`,
+        own: cannot,
+      }
+    if (closed !== undefined)
+      return {
+        why: `读不到这一步要读的 ${closed.id}，换一个读得到的，或者把那一页的项目加给它`,
+        own: cannot,
+      }
+  }
 
   /** 这个位置上是谁，含这一次刚选上的候补。 */
   const whoOf = (x: Seat) => s.backup.get(x) ?? x.who
   const gone = (x: Seat) => missed(x) && !s.backup.has(x)
   const on = (x: Seat) => whoOf(x) === id || x.chosen === id
   const roleOf = (x: Seat) => roles.find((r) => r.id === whoOf(x))
-  const live = w.steps.filter((x) => x !== step && x.work !== null && !s.out.has(x))
+  const live = w.steps.filter((x) => x !== step && x.work !== null)
   if (fresh && !external) {
     // 已经带了外部内容的只要能读；后面的人读不了，轮到时再停下选人。
     const gives = (from: string, to: string) => reach(from, (x) => givesTo(definition, x)).has(to)
@@ -694,32 +662,30 @@ const workingOf = (w: Walk): number =>
   w.steps.flatMap((s) => s.seats).filter((x) => x.state === 'working').length
 
 function stepState(s: Survey, step: Step): FlowStepState {
-  if (s.skipped.has(step)) return 'skipped'
   if (step.work === null) return step.seen ? 'done' : s.turn.has(step) ? 'owner_turn' : 'waiting'
   if (step.seats.every((x) => x.state === 'waiting')) return 'waiting'
   const over = step.seats.every((x) => x.state === 'submitted' || absent(step, x))
-  return over && !exhausted(step) && !unchecked(step) ? 'done' : 'running'
+  return over && !exhausted(step) ? 'done' : 'running'
 }
 
 /**
  * 接下来还用得到谁：没做完的位置上现在的人，和没成时还能换上的（使用者选了谁就是谁，不然是没试过的候补）。换走的、
- * 交了的、不会跑的步骤里的都不算；退回重做时那一份又没做完，那位就又算了。
+ * 交了的都不算；退回重做时那一份又没做完，那位就又算了。
  */
-export function peopleNeeded(run: Omit<RunFacts, 'roles' | 'unreadable'>): string[] {
-  const w = replay({ ...run, roles: [] })
+export function peopleNeeded(
+  run: Omit<RunFacts, 'roles' | 'pages' | 'lost' | 'unreadable'>,
+): string[] {
+  const w = replay({ ...run, roles: [], pages: {}, lost: [] })
   if (w.ended !== null) return []
-  const out = surelyOut(w)
   const next = (step: Step, seat: Seat) =>
     seat.chosen !== null
       ? [seat.chosen]
       : (step.place?.backup ?? []).filter((id) => !seat.tried.includes(id))
-  const ids = w.steps
-    .filter((step) => !out.has(step))
-    .flatMap((step) =>
-      step.seats
-        .filter((seat) => seat.state !== 'submitted' && !absent(step, seat))
-        .flatMap((seat) => [...(seat.state === 'failed' ? [] : [seat.who]), ...next(step, seat)]),
-    )
+  const ids = w.steps.flatMap((step) =>
+    step.seats
+      .filter((seat) => seat.state !== 'submitted' && !absent(step, seat))
+      .flatMap((seat) => [...(seat.state === 'failed' ? [] : [seat.who]), ...next(step, seat)]),
+  )
   return [...new Set(ids)]
 }
 
@@ -868,7 +834,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
   if (d.op === 'once_more' || d.op === 'use_as_is') {
     if (!s.pauses.some((p) => p.reason === 'back_exhausted' && p.step === step.id))
       return '这一步没有停在退回用完的地方'
-    return d.op === 'use_as_is' || exhausted(step) ? null : '这一步没有说要改，要重做请退回这一份'
+    return null
   }
   const seat = step.seats[d.seat - 1]
   if (seat === undefined) return '这次运行里没有这一份'

@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type FlowDefinition, raindownPaths } from '@raindown/core'
+import { raindownPaths } from '@raindown/core'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import type { FlowTurn } from '../src/wake/state.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
 import {
   type FlowHub,
+  type FlowPage,
   flowBench,
   HOUR,
   type Person,
@@ -86,7 +87,9 @@ async function hub() {
   const next = async (role: string): Promise<string | null> => {
     const data = await h.good(h.as(role, 'POST', '/v1/tasks/claim-next', {}))
     const mine = h.store.listTasks({ status: 'running', limit: -1 })
-    return mine.find((t) => t.claim?.claim_id === data.claim?.claim_id)?.id ?? null
+    const id = mine.find((t) => t.claim?.claim_id === data.claim?.claim_id)?.id ?? null
+    if (id !== null) await h.readPages(role, id)
+    return id
   }
   /** 弄坏一个人的角色文件；返回怎么弄好。 */
   const spoil = (role: string) => {
@@ -114,10 +117,10 @@ async function hub() {
     spoil,
   }
 }
-const limited = (parallel: number, over: Partial<FlowDefinition> = {}): FlowDefinition =>
+const limited = (parallel: number, over: Partial<FlowPage> = {}): FlowPage =>
   threeDrafts({ limits: { hours: 168, parallel }, ...over })
 /** 甲一个人的一次运行，另起名字，好几次同时跑。 */
-const named = (id: string) => limited(3, { id, name: id })
+const named = (id: string) => limited(3, { id })
 
 test('别人的设置坏了，这次运行谁也不叫；轮次留着，好了照原来的编号接着发', async () => {
   const { h, down, quiet, pass, step, idsOf, spoil } = await hub()
@@ -336,9 +339,9 @@ test('对话先给，不占轮到他的那一份：名额只有一个也照样�
 })
 
 /** 只有第一步轮得到的几步。 */
-const pair = (id: string): FlowDefinition => ({
+const pair = (id: string): FlowPage => ({
   ...sideBySide({ hours: 168, parallel: 2 }, { one: 'aa', two: 'cc' }),
-  ...{ id, name: id },
+  ...{ id },
 })
 
 test('设置坏着时他占满过：旧的那份收回，好了以后 A、C 照先后各叫一次，都是新编号', async () => {

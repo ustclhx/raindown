@@ -114,6 +114,7 @@ export function createDeliveryRoutes(
       if (caller.kind === 'role') {
         if (!r.ok) return respond(c, r, roleCreateTaskData, status)
         // 替使用者交代给别的角色的，后来怎样了不归它看；是不是同一个请求，服务已经比过。
+        if (!('task' in r.data)) return respond(c, ok(r.data), roleCreateTaskData, status)
         const { task, created } = r.data
         return respond(
           c,
@@ -122,7 +123,8 @@ export function createDeliveryRoutes(
           status,
         )
       }
-      return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
+      if (!r.ok || !('task' in r.data)) return respond(c, r, createTaskData, status)
+      return respond(c, exitTaskResult(c, ledger, ok(r.data)), createTaskData, status)
     },
   )
 
@@ -189,6 +191,8 @@ export function createDeliveryRoutes(
     }
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, roleClaimData)
+    const ready = await delivery.prepareClaim(callerOf(c))
+    if (!ready.ok) return respond(c, ready, roleClaimData)
     // 读完请求体之后重新认一次角色：项目、名额按此刻的角色文件，凭据此刻仍要有效。
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
@@ -249,6 +253,8 @@ export function createDeliveryRoutes(
       )
     }
     if (!body.ok) return respond(c, body, roleClaimData)
+    const ready = await delivery.prepareClaim(callerOf(c), id)
+    if (!ready.ok) return respond(c, ready, roleClaimData)
     // 读完请求体之后重新认一次角色：项目、领取时长按此刻的角色文件，凭据此刻仍要有效。
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)

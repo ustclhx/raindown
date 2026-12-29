@@ -913,6 +913,28 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     expect(lastSeq()).toBe(before)
   })
 
+  test('做法开出来的是一次运行：又指定了谁做和上级任务，一次写明这两项，没有开始；不带就按岗位核人', async () => {
+    const book =
+      '---\nname: check\ndescription: 看一遍\n---\n写法\n\n```yaml raindown-run\nkind: check\npost: checker\nevery: { daily_at: "09:00" }\ngives:\n  - { name: body, label: 正文, type: doc, required: true }\n```\n'
+    mkdirSync(join(raindownPaths(home).brain, 'skills/check'), { recursive: true })
+    writeFileSync(join(raindownPaths(home).brain, 'skills/check/SKILL.md'), book)
+    commitBrain()
+    const parent = await newTask('上级')
+    const before = lastSeq()
+    const open = ['task', 'new', '看一遍', '--workspace', WS, '--playbook', 'check']
+    const refused = await cli(...open, '--assignee', 'bot', '--parent', parent)
+    expect([refused.exit, refused.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    expect(refused.doc.error?.details.map((d: { field: string }) => d.field)).toEqual([
+      ...['assignee', 'parent'],
+    ])
+    for (const said of ['指定谁做', '上级任务']) expect(refused.doc.error?.message).toContain(said)
+    expect(lastSeq()).toBe(before)
+    // 去掉那两项就按岗位核人：还没有人担任，写明缺哪个岗位。
+    const empty = await cli(...open)
+    expect([empty.exit, empty.doc.error?.code]).toEqual([1, 'invalid_flow'])
+    expect(empty.doc.error?.message).toContain('checker')
+  })
+
   test('task new --skill 可写多次；kb get --task 按任务固定的版本读，不带 --task 读当前版本', async () => {
     commitSkill('hello', 'echo v1\n')
     commitSkill('other', 'echo other\n')

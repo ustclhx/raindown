@@ -25,6 +25,8 @@ export const DELIVERABLE_TITLE_MAX = 60
 export const DELIVERABLE_DESCRIPTION_MAX = 500
 export const DELIVERABLE_LABEL_MAX = 60
 export const DELIVERABLE_HELP_MAX = 200
+/** 任务说明里每条字段说明（编码后的字符串）的上限。 */
+export const BRIEF_HELP_MAX_BYTES = 120
 export const DELIVERABLE_FIELDS_MAX = 20
 export const DELIVERABLE_CHECKS_MIN = 1
 export const DELIVERABLE_CHECKS_MAX = 10

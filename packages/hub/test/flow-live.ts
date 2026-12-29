@@ -1,21 +1,27 @@
-import { DO } from '../src/ui/flow-form.ts'
 import { browserForms, type FormFields } from './browser-form.ts'
 import { type Json, PEOPLE, type Person, type Reply } from './flow-hub-fixtures.ts'
+import { type FlowPage, savePages, setPosts, threeDrafts } from './flow-page-fixtures.ts'
 import { ACCEPT, callMsg } from './mcp-entry-fixtures.ts'
 import { roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
- * 对着真的在监听的中枢走工作流（add-flows 第 6 块）：使用者只点网页上有的按钮，bot 只用网络入口 `/v1/mcp` 上的工具，
+ * 对着真的在监听的中枢走几步的做法：页和岗位照仓库与设置文件里的样子写好，使用者经接口开始、在网页上点，bot 只用
+ * 网络入口 `/v1/mcp` 上的工具，
  * 没绑定角色的旧会话带自己的名字读接口。中枢在本进程里还是另一个进程里都一样，只认地址和凭据。
  */
 
-/** 多一位换得上来的；`dd` 没登记模型，加模板时在页面上当场填。 */
+/** 多一位换得上来的。 */
 export const LIVE_PEOPLE: Record<string, Person> = {
   ...PEOPLE,
+  dd: { name: '示例丁', model: 'model-d2' },
   ee: { name: '示例戊', model: 'model-e' },
 }
+/** 甲、乙、丁各写一份，合稿，乙复核，给本人看。 */
+export const LIVE_PAGE = threeDrafts({
+  posts: { writer: ['aa', 'bb', 'dd'], lead: ['demo-bot'], reviewer: ['bb'] },
+})
 
 export const SHEET = /s-[0-9a-f]{16}/g
 
@@ -23,10 +29,11 @@ export type FlowLive = Awaited<ReturnType<typeof flowLive>>
 
 export async function flowLive(o: {
   url: string
+  home: string
   userToken: string
   people: Record<string, Person>
 }) {
-  const { url, userToken, people } = o
+  const { url, home, userToken, people } = o
   const secretOf = (role: string) => roleSecret(Object.keys(people).indexOf(role) + 1)
   const json = { 'Content-Type': 'application/json' }
 
@@ -86,33 +93,17 @@ export async function flowLive(o: {
   }
 
   const project = (workspace: string) => `/ui/projects/${workspace.slice('ws/'.length)}`
-  /** 从项目页点“加工作流”，选人、存好；缺模型的当场填。返回那个工作流的地址。 */
-  async function addFlow(
-    workspace: string,
-    template: string,
-    who: Record<string, string>,
-    models: Record<string, string> = {},
-  ): Promise<string> {
-    const at = `${project(workspace)}/new-flow?template=${template}`
-    const { html } = await page(at)
-    // “模型不能一样”那几条缺省就勾着，浏览器会一起交。
-    const ticked = [...html.matchAll(/<input [^>]*name="(differ\.[^"]+)" value="yes" checked/g)]
-    const picked = {
-      do: DO.save,
-      ...Object.fromEntries(ticked.map(([, name]) => [name, 'yes'])),
-      ...who,
-    }
-    if (Object.keys(models).length > 0) {
-      const asked = await post(at, picked)
-      if (asked.status !== 422) throw new Error(`应当先问模型：${asked.status} ${asked.text}`)
-    }
-    const typed = Object.fromEntries(Object.entries(models).map(([k, v]) => [`model.${k}`, v]))
-    return (await done(at, { ...picked, ...typed })).replace(/\?.*$/, '')
+  /** 存好这一页、填好岗位；返回开始时要的两样。 */
+  async function addFlow(workspace: string, page: FlowPage) {
+    await savePages(home, [page])
+    setPosts(home, workspace, page.posts)
+    return { workspace, playbook: page.id }
   }
-  /** 写一段话开跑，返回运行的编号。 */
-  async function start(flow: string, ask: string): Promise<string> {
-    await page(flow)
-    return (await done(`${flow}/start`, { ask })).replace('/ui/runs/', '')
+  /** 写一段话开始，返回运行的编号。 */
+  async function start(flow: { workspace: string; playbook: string }, ask: string) {
+    const r = await user('POST', '/v1/delivery-tasks', { ...flow, goal: ask })
+    if (r.body.data?.run_id === undefined) throw new Error(`没有开成运行：${r.status} ${r.text}`)
+    return r.body.data.run_id as string
   }
   const runPage = (run: string) => page(`/ui/runs/${run}`)
   /** 在运行页上点一个决定。 */
@@ -140,11 +131,14 @@ export async function flowLive(o: {
     if (r.body.ok !== true) throw new Error(`${r.status} ${r.text}`)
     return r.body.data
   }
-  /** 领下一件；应当有。 */
+  /** 领下一件，把说明里列的几页读完；应当有。 */
   async function claim(role: string) {
     const data = good(await tool(role, 'task_claim'))
     if (data.brief === undefined) throw new Error(`${role} 没领到：${JSON.stringify(data)}`)
     const { brief } = data
+    const [, ...pages] = (brief.playbook ?? []) as string[]
+    for (const line of pages)
+      good(await tool(role, 'kb_get', { id: line.split(' ')[0], task: brief.id }))
     return { role, id: brief.id as string, claim: data.claim.claim_id as string, brief }
   }
   type Held = Pick<Awaited<ReturnType<typeof claim>>, 'role' | 'id' | 'claim'>
@@ -157,8 +151,8 @@ export async function flowLive(o: {
       ...body,
     })
   /** 交结果；模型照登记的报。 */
-  async function submit(at: Held, summary: string, fields: Json, model?: string) {
-    const said = model ?? people[at.role]?.model
+  async function submit(at: Held, summary: string, fields: Json) {
+    const said = people[at.role]?.model
     return good(
       await report(at, { status: 'ready', summary, fields, ...(said ? { model: said } : {}) }),
     )

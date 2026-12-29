@@ -2,77 +2,54 @@ import type {
   FlowDecision,
   FlowDefinition,
   FlowDocPage,
+  FlowMissedReason,
   FlowOp,
   FlowPause,
   FlowProblem,
   FlowSeatState,
+  FlowStartedBy,
   FlowStepState,
-  FlowTemplate,
+  PinnedPage,
   Result,
+  RunPinned,
+  RunVerdict,
+  StepGraph,
   SubmissionModel,
+  TaskView,
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
 
 /**
- * 工作流的服务与页面之间唯一的接口（add-flows"接口"一节）。页面先对着 `hub/test/flow-fake.ts` 做，
- * 真的服务要过同一组约定测试（`hub/test/flow-contract.ts`）。
+ * 运行的服务与页面之间唯一的接口（add-flows"接口"、add-playbook-flows"接口"）。
  *
- * 除 `readDoc` 外都只给使用者本人。读的都是现算的，不缓存。给人看的句子由服务写好，页面不自己拼原因。
- * 出错用这几个码：
+ * 除 `readDoc` 外都只给使用者本人。读的都是现算的。给人看的句子由服务写好，页面不自己拼原因。出错用这几个码：
  *
  * | 码 | 什么时候 |
  * |---|---|
  * | `unknown_workspace` | 没有这个项目 |
- * | `flow_not_found`、`flow_run_not_found` | `get` 时没有这个工作流；没有这次运行 |
- * | `invalid_flow` | 存或开跑时核对不过，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
- * | `flow_changed` | 存、删、开跑带的版本不是现在的：别处改过，或者新建时已经有同名的；带了版本而文件不在的，一律当看过之后被删了。只凭文件分不出"删了"和"从来没有过"，不为它另存记录 |
- * | `secret_detected` | 开跑时、退回时写的话里有密钥；什么都没写，`details.field` 是哪一栏 |
+ * | `flow_run_not_found` | 没有这次运行 |
+ * | `invalid_arguments` | 这一页不能用来开始；开始时的话、重发号是空的或太长；决定的写法不对，例如退回时没写话 |
+ * | `invalid_flow` | 岗位、人选有要先处理的，或者放不下，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
+ * | `norms_unclear` | 规范说不清，或者有要由角色核的；写明是哪一步、哪一条 |
+ * | `flow_changed` | 看过以后做法、必读页、规范或岗位变了；没有打开自己开始、没有让总入口用，也是它 |
+ * | `flow_running` | 自己开始时，这一页在这个项目的上一次还没走完 |
  * | `flow_limit` | 同时跑的次数或今天的位置数到了上限 |
- * | `idempotency_conflict` | 开跑用的重发号已经开过一次，这次的内容不一样；什么都没写，`details.run_id` 是原来那次 |
+ * | `hub_busy` | 此刻读不到知识库或角色的设置，过一会儿原样再来 |
+ * | `secret_detected` | 开始时、退回时写的话里有密钥；什么都没写，`details.field` 是哪一栏 |
+ * | `idempotency_conflict` | 重发号已经用过一次，这次的内容不一样；什么都没写，`details.run_id` 是原来那次 |
  * | `flow_run_changed` | 决定带的序号不是这次运行最新的一条；什么都没写，页面重新取一次给他看，写好的字留着 |
  * | `flow_not_allowed` | 序号是新的，但这个决定此刻不成立，例如少了这一份就不够了、换上的人不合适 |
  * | `stop_unconfirmed` | 换人时没确认原来那位停手，或者确认的不是他现在的那条领取 |
- * | `invalid_arguments` | 开跑时的话、重发号是空的或太长；决定的写法不对，例如退回时没写话 |
  */
 export interface FlowService {
-  /** 按名字排；文件写坏了的也在，`broken` 为真。 */
-  list(workspace: string): Promise<Result<FlowSummary[]>>
-  /** 含此刻的问题：存过之后角色可能变了。 */
-  get(workspace: string, id: string): Promise<Result<FlowView>>
-  /**
-   * 新建给 `seen_version: null`；改给看到的那一版。有问题就不存，一次列出全部。`def.id` 就是文件名，不能改名。
-   */
-  save(workspace: string, def: unknown, seen_version: string | null): Promise<Result<FlowView>>
-  /**
-   * 没存之前先核一遍，给选人页用；不写任何东西。写法不对也从 `problems` 给。`models` 是假定几个还没填的人填了什么：
-   * 先核过能存，才真的写进角色文件；已经登记了的不看它。
-   */
-  check(
-    workspace: string,
-    def: unknown,
-    models?: Readonly<Record<string, string>>,
-  ): Promise<Result<{ problems: FlowProblem[]; seats: number }>>
-  /** 只影响之后的运行，正在跑的照原来的走完。 */
-  remove(workspace: string, id: string, seen_version: string): Promise<Result<null>>
-  /** 随代码带的模板；加的时候复制进项目，以后互不影响。 */
-  templates(): FlowTemplate[]
-  /** 能放进位置的人，和已经用过的模型写法。填模型走改角色的那个入口，不在这里。 */
-  people(workspace: string): Promise<Result<FlowPeople>>
-  /**
-   * 按整个请求认 `key`：要求（去掉首尾空白）、工作流、版本都和原来那次一样的，返回原来那次的编号，不再开；有一样
-   * 不同就不开，返回 `idempotency_conflict`，`details.run_id` 是原来那次。先认重发，再核版本、问题和上限。
-   */
-  start(input: {
-    workspace: string
-    flow: string
-    version: string
-    ask: string
-    key: string
-  }): Promise<Result<{ run_id: string }>>
+  /** 这一页在这个项目此刻能不能开始、会是谁做；不写任何东西。会开成普通任务的页、不能用的页返回失败。 */
+  preview(workspace: string, page: string): Promise<Result<StartPreview>>
+  /** 三种开始都走它；每一种要核的不一样，见 `RunStart`。 */
+  startRun(input: RunStart): Promise<Result<{ run_id: string; created: boolean }>>
   /** 新开的在前。 */
   runs(workspace: string, limit: number): RunSummary[]
-  run(run_id: string): Result<RunView>
-  /** 开跑时那一版里，这次运行叫什么、这一步做什么；没有这次运行或这一步时是 null。不读结果单。 */
+  run(run_id: string): Result<RunView | LegacyRunView>
+  /** 开始时那一版里，这次运行叫什么、这一步做什么；没有这次运行或这一步时是 null。不读结果单。 */
   stepOf(run_id: string, step: string): { name: string; goal: string } | null
   /** 等使用者的是哪几次运行，一次运行一条；只要数目的（导航、日报、项目列表）用它，不读结果单。 */
   waitingRuns(workspace: string | null): RunWaits[]
@@ -80,8 +57,12 @@ export interface FlowService {
    * 同样这几次，加上要写在页面上的话，新的在前；`workspace` 为 null 时全部项目。停下和轮到他看的和收件箱用同一份判断。
    */
   waitingForYou(workspace: string | null): RunWaiting[]
-  /** `seen` 是页面上 `RunView.seq`。返回写完之后的样子。 */
-  decide(run_id: string, decision: FlowDecision, seen: number): Promise<Result<RunView>>
+  /** `seen` 是页面上 `RunView.seq`。返回写完之后的样子。升级前开始的只收停掉。 */
+  decide(
+    run_id: string,
+    decision: FlowDecision,
+    seen: number,
+  ): Promise<Result<RunView | LegacyRunView>>
   /**
    * bot 按页读：一份结果单的全部字段，长文在前。只给这一轮该看的那几份和它自己交的上一版，领取要此刻有效；其余一律 `not_found`，
    * 和任务不存在时相同。`part` 从 1 数。
@@ -95,41 +76,45 @@ export interface FlowService {
   ): Result<FlowDocPage>
 }
 
-// ---------- 定义 ----------
+// ---------- 开始 ----------
 
-export interface FlowSummary {
-  id: string
-  /** 文件写坏了读不出名字时，和 `id` 一样。 */
-  name: string
-  use_when: string
-  version: string
-  /** 一次有几份活。 */
-  seats: number
-  /** 此刻有没有要先处理的问题；有就不能开跑。 */
-  problems: number
-  broken: boolean
-}
-
-export interface FlowView extends Omit<FlowSummary, 'problems'> {
+/**
+ * 开始一次运行。`page` 是做法页的技能名。
+ *
+ * - 本人：`seen` 是他看到的那一版（`StartPreview.seen`），变了就不开；没看过页面的（命令行）不带。
+ * - 总入口：`key` 是它自己给的原号，存的时候加上它的角色标识；这一页要让它用。名单和次数由调用方先核。
+ * - 自己开始：这一页要打开了自己开始，上一次要走完了；要求和号都由这里写。
+ *
+ * 同一个号的内容一样，返回原来那次、`created` 为假；先认重发，再核别的。
+ */
+export type RunStart = { workspace: string; page: string } & (
+  | { by: { kind: 'user' }; ask: string; key: string; seen?: string | undefined }
+  | { by: { kind: 'entry'; role: string }; ask: string; key: string }
+  | { by: { kind: 'every'; planned: string } }
+)
+/** 该自己开始而没开成的一次；`planned` 是计划时刻，`detail` 写具体哪里有问题。 */
+export interface RunMissed {
   workspace: string
-  /** 文件写坏了是 null，`problems` 里写着哪里坏；页面只给删，和告诉他文件在哪。 */
-  definition: FlowDefinition | null
-  /** 相对数据目录的路径。 */
-  file: string
-  problems: FlowProblem[]
+  page: string
+  planned: string
+  reason: FlowMissedReason
+  detail?: string
 }
 
-export interface FlowPerson {
-  id: string
-  name: string
-  model: string | null
-  /** 不能放进位置的原因，例如它能派活；能放是 null。提到 bot 写 `flowPersonName` 给的名字。 */
+export interface StartPreview {
+  graph: StepGraph
+  playbook: PinnedPage
+  reads: PinnedPage[]
+  /** 每步是谁；岗位没人时为 null。 */
+  definition: FlowDefinition | null
+  /** 有一条就不能开始。 */
+  problems: FlowProblem[]
+  /** 不合适的候补：不挡开始。 */
+  notes: FlowProblem[]
+  /** 这一版的编号，开始时原样带回来。 */
+  seen: string
+  /** 岗位都对，此刻仍然开不了的原因，例如规范说不清；能开是 null。 */
   blocked: string | null
-}
-export interface FlowPeople {
-  people: FlowPerson[]
-  /** 全部角色已经用过的模型写法，去掉重复，填的时候给他挑。 */
-  models: string[]
 }
 
 // ---------- 运行 ----------
@@ -148,6 +133,12 @@ export interface RunSummary {
   at: string | null
   started_at: string
   ended_at: string | null
+  /** 谁开始的；升级前的都是本人。 */
+  by: FlowStartedBy
+  /** 走完了，按最后结果比出来的；没走完、停掉、升级前的是 null。 */
+  verdict: RunVerdict | null
+  /** 升级前开始的：只看、只能停掉。 */
+  legacy: boolean
 }
 
 /** 一个人：标识加 `flowPersonName` 给的名字：此刻的显示名，重名的带标识，角色已经删了的就是标识。 */
@@ -224,6 +215,8 @@ export interface RunSeatView {
   why: string | null
   /** 等回答时问的是什么；在任务页回答。 */
   question: string | null
+  /** 固定的几页里读过哪几页：在做的按这次领取，交了的按算数的那次提交所属的领取；没有人领过是 null。 */
+  read: string[] | null
   /** 这一格上能点的，不能点的也列出来写着为什么；没有可点的是空的。 */
   offers: RunOffer[]
 }
@@ -235,8 +228,6 @@ export interface RunStepView {
   /** 使用者来看的一步。 */
   owner: boolean
   state: FlowStepState
-  /** 为什么跳过；没跳过是 null。 */
-  skipped: string | null
   /**
    * 复核说要改、使用者决定就用这一版：格子里仍如实写复核选了什么，页面在旁边注明这个决定。新的一稿出来就作废。
    */
@@ -264,10 +255,25 @@ export interface RunWaiting extends RunSummary, RunWaits {
   external: boolean
 }
 
+/** 最后结果：`result` 那一步此刻有效的那一份。 */
+export interface RunFinalView extends Pick<RunDocView, 'step' | 'seat' | 'who' | 'round'> {
+  task_id: string
+  submission_id: string
+  summary: string
+  /** 长文只写多少字。 */
+  fields: { name: string; text: string }[]
+  /** 第一份长文的全文；没有长文是 null。 */
+  doc: { field: string; text: string } | null
+}
+
 export interface RunView extends RunSummary {
+  legacy: false
   workspace: string
   /** 这次运行和它全部任务最新一条事件的序号，由账本给（`RunFacts.seq`），决定要原样带回来。 */
   seq: number
+  /** 开始时固定的那一份；画流程、写版本都从它来。 */
+  definition: FlowDefinition
+  pinned: RunPinned
   deadline_at: string
   /** 停因，有几个写几个；没停是空的。 */
   pauses: RunPauseView[]
@@ -275,16 +281,27 @@ export interface RunView extends RunSummary {
   turns: RunTurnView[]
   /** 从上到下一行一行，同一行里的同时做。 */
   rows: RunStepView[][]
-  /** 走完了：最后一份长文；中途停掉、或者没有长文的是 null。 */
-  final: RunDocView | null
+  /** 走完了的最后结果；没走完、停掉，或者没有结果的是 null。 */
+  final: RunFinalView | null
   /** 对整次运行的：只有"停"；结束了是空的。 */
+  offers: RunOffer[]
+}
+
+/** 升级前开始的一次：都从账本直接读，引擎不认它。 */
+export interface LegacyRunView extends RunSummary {
+  legacy: true
+  workspace: string
+  seq: number
+  /** 它建过的任务，旧的在前。 */
+  tasks: { id: string; goal: string; who: RunPerson | null; status: TaskView['status'] }[]
+  /** 没走完的只有"停"。 */
   offers: RunOffer[]
 }
 
 // ---------- 投影 ----------
 
 /**
- * 账本投影 `flow_runs` 的一行，只由 `flow.*` 五种事件得出（add-flows 3.2）。走到哪了、停没停
+ * 账本投影 `flow_runs` 的一行，只由 `flow.*` 事件得出（add-flows 3.2）。走到哪了、停没停
  * 从任务的事件现算，不存在这里。
  */
 export interface FlowRunRow {
@@ -296,6 +313,8 @@ export interface FlowRunRow {
   started_seq: number
   /** 占了几个位置，算当天的合计用。 */
   seats: number
+  /** 升级前开始的：没有固定知识，引擎不认。 */
+  legacy: boolean
   /** 记过、还没清掉的停因：在这里的不能再记，不在的不能清。运行结束时清空。 */
   pauses: FlowPause[]
   ended_seq: number | null

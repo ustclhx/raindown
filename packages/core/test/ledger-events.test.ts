@@ -419,6 +419,19 @@ const samples: Record<
     valid: { workspace: 'ws/demo', payload: flowStarted },
     invalid: { workspace: 'ws/demo', payload: { ...flowStarted, ask: '' } },
   },
+  'flow.missed': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: {
+        ...{ page: 'daily-check', planned: '2026-12-30T09:00', reason: 'still_running' },
+        key: 'every:daily-check:2026-12-30T09:00',
+      },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { page: 'daily-check', planned: '09:00', reason: 'still_running', key: 'every:x' },
+    },
+  },
   'flow.decided': {
     valid: {
       workspace: 'ws/demo',

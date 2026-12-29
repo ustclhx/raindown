@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
-import type { FlowDefinition, FlowStep } from '@raindown/core'
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import {
   createdSteps as created,
-  filledIn,
+  type FlowPage,
   flowBench,
+  flowPage,
   HOUR,
+  pageStep,
   stepStates as states,
   threeDrafts,
 } from './flow-hub-fixtures.ts'
@@ -121,47 +122,42 @@ test('停掉：没做完的先全部取消再记结束，在同一次写入里�
   expect(h.view(run).status).toBe('stopped')
 })
 
-// ---------- 开跑 ----------
+// ---------- 开始 ----------
 
-test('开跑的重发号：一样的给回原来那次；有一样不同就报冲突，带上原来那次，什么也不写', async () => {
+test('开始的重发号：一样的给回原来那次；有一样不同就报冲突，带上原来那次，什么也不写', async () => {
   const h = await fresh()
-  const def = threeDrafts()
-  await h.service.save(APP, def, null)
-  const got = await h.service.get(APP, def.id)
-  const version = got.ok ? got.data.version : ''
-  const input = { workspace: APP, flow: def.id, version, ask: '写一份', key: 'k-1' }
+  const page = threeDrafts()
+  await h.prepare(APP, page)
+  const by = { kind: 'user' } as const
+  const input = { workspace: APP, page: page.id, by, ask: '写一份', key: 'k-1' }
   // 同时来两次，也只开一次。
-  const both = await Promise.all([h.service.start(input), h.service.start(input)])
-  const ids = both.map((r) => (r.ok ? r.data.run_id : r.error.code))
-  expect(ids[0]).toBe(ids[1] as string)
-  const run_id = ids[0] as string
-  // 前后的空白不算；原来那次开完，定义改了、人变了、到上限了，重发也认得。
-  await h.service.save(APP, { ...def, name: '改过' }, version)
+  const both = await Promise.all([h.service.startRun(input), h.service.startRun(input)])
+  const got = both.map((r) => (r.ok ? r.data : { run_id: r.error.code, created: false }))
+  expect(got.map((x) => x.created).toSorted()).toEqual([false, true])
+  const run_id = got[0]?.run_id as string
+  expect(got[1]?.run_id).toBe(run_id)
+  // 前后的空白不算；开完以后做法改了、人变了，重发也认得。
+  await h.prepare(APP, { ...page, description: '改过' })
   h.edit('bb', { workspaces: [MORE] })
   const seq = h.store.seq()
-  expect(await h.service.start({ ...input, ask: ' 写一份\n' })).toEqual({
+  expect(await h.service.startRun({ ...input, ask: ' 写一份\n' })).toEqual({
     ok: true,
-    data: { run_id },
+    data: { run_id, created: false },
   })
-  for (const over of [{ ask: '写两份' }, { version: 'f'.repeat(16) }, { flow: 'another' }])
-    expect(await h.service.start({ ...input, ...over })).toMatchObject({
+  for (const over of [{ ask: '写两份' }, { page: 'another' }])
+    expect(await h.service.startRun({ ...input, ...over })).toMatchObject({
       ok: false,
       error: { code: 'idempotency_conflict', details: { run_id } },
     })
   expect(h.store.seq()).toBe(seq)
   // 别的项目用同一个号，不相干。
-  h.edit('bb', { workspaces: [APP, MORE] })
-  await h.service.save(MORE, def, null)
-  const other = await h.service.get(MORE, def.id)
-  const r = await h.service.start({
-    ...input,
-    workspace: MORE,
-    version: other.ok ? other.data.version : '',
-  })
-  expect(r.ok && r.data.run_id !== run_id).toBe(true)
+  h.edit('bb', { workspaces: [APP, MORE, 'ws/global'] })
+  await h.prepare(MORE, page)
+  const other = await h.service.startRun({ ...input, workspace: MORE })
+  expect(other.ok && other.data.created && other.data.run_id !== run_id).toBe(true)
 })
 
-test('开跑：事件和第一批任务在同一次写入；保存之后人变了不开，写明是谁', async () => {
+test('开始：事件和第一批任务在同一次写入；开过以后人变了不再开，写明是谁', async () => {
   const h = await fresh()
   const run = await h.start(APP, threeDrafts())
   const wrote = h.store.eventsAfter(0, {}, 50)
@@ -176,11 +172,9 @@ test('开跑：事件和第一批任务在同一次写入；保存之后人变�
     expect(e.payload).toMatchObject({ readonly: true, basis: { kind: 'flow', run_id: run } })
   h.edit('cc', { workspaces: [MORE] })
   const seq = h.store.seq()
-  await expect(h.start(APP, threeDrafts())).rejects.toThrow()
-  const got = await h.service.get(APP, 'three-drafts')
-  const problem = got.ok ? got.data.problems[0] : undefined
-  expect(problem).toMatchObject({ at: 'places.writer.who', who: ['cc'] })
-  expect(problem?.message).toContain('示例丙')
+  const r = await h.tryStart(APP, threeDrafts())
+  expect(r).toMatchObject({ ok: false, error: { code: 'invalid_flow' } })
+  expect(r.ok ? '' : r.error.message).toContain('示例丙')
   expect(h.store.seq()).toBe(seq)
 })
 
@@ -188,37 +182,27 @@ test('一天的位置数先占上：再开就超过 120 个的不开；第二天
   const h = await fresh()
   // 每次 5 个位置，跑完一次再开下一次。
   for (let i = 0; i < 24; i++) await h.decide(await h.start(APP, threeDrafts()), { op: 'stop' })
-  const got = await h.service.get(APP, 'three-drafts')
-  const version = got.ok ? got.data.version : ''
-  const start = (key: string) =>
-    h.service.start({ workspace: APP, flow: 'three-drafts', version, ask: '写', key })
-  const r = await start('over')
+  const r = await h.tryStart(APP, threeDrafts())
   expect(r).toMatchObject({ ok: false, error: { code: 'flow_limit' } })
   expect(r.ok ? '' : r.error.message).toContain('明天再开')
   h.clock.time += 24 * HOUR
-  expect((await start('next-day')).ok).toBe(true)
+  expect((await h.tryStart(APP, threeDrafts())).ok).toBe(true)
 }, 30_000)
 
 // ---------- 先后失效 ----------
 
-/** 甲写 → 乙改 → 丙核 → 使用者看。 */
-const chain = (over: (steps: FlowStep[]) => void = () => {}): FlowDefinition => {
-  const def = filledIn('make-and-check', { maker: ['aa'], checker: ['bb'] })
-  const steps: FlowStep[] = [
-    { id: 'one', by: 'a', goal: '先写', gives: { plan: 'doc' } },
-    { id: 'two', by: 'b', after: ['one'], goal: '再改', gives: { plan: 'doc' } },
-    { id: 'three', by: 'c', after: ['two'], goal: '最后核', gives: { note: 'line' } },
-    { id: 'read', by: 'owner', after: ['three'], shows: 'two.plan' },
-  ]
-  over(steps)
-  return {
-    ...def,
-    id: 'chain',
-    name: '一条线',
-    places: { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
-    steps,
-  }
-}
+/** 甲写 → 乙改 → 丙核 → 使用者看乙改的。 */
+const chain = (): FlowPage =>
+  flowPage(
+    'chain',
+    { one: ['aa'], two: ['bb'], three: ['cc'] },
+    [
+      pageStep('one', '先写', { plan: 'doc' }),
+      pageStep('two', '再改', { plan: 'doc' }, { after: ['one'] }),
+      pageStep('three', '最后核', { note: 'line' }, { after: ['two'] }),
+    ],
+    { top: { result: 'two', checks: ['human_confirm'] } },
+  )
 
 test('上游的上游重做以后，中间那份虽然没被退回，也不能当上游', async () => {
   const h = await fresh()
@@ -231,7 +215,7 @@ test('上游的上游重做以后，中间那份虽然没被退回，也不能�
     ['one', 'running'],
     ['two', 'waiting'],
     ['three', 'waiting'],
-    ['read', 'waiting'],
+    ['confirm', 'waiting'],
   ])
   await h.submit(run, 'one')
   expect(h.seatOf(run, 'three').state).toBe('waiting')
@@ -345,7 +329,7 @@ test('看稿页旧了：重做又轮到时，拿原来那张点"可以"不收', 
   await h.submit(run, 'merge')
   await h.submit(run, 'review')
   expect(h.view(run).status).toBe('your_turn')
-  const r = await h.service.decide(run, { op: 'seen', step: 'read' }, old.seq)
+  const r = await h.service.decide(run, { op: 'seen', step: 'confirm' }, old.seq)
   expect(r).toMatchObject({ ok: false, error: { code: 'flow_run_changed' } })
   expect(h.view(run).status).toBe('your_turn')
 })

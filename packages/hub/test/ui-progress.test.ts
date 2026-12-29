@@ -478,8 +478,11 @@ test('没有登记平台进度：看板与任务页和没有这个功能时逐�
 test('超出完成列 50 张、试单：关联的平台事项单独显示', async () => {
   const e = await setup()
   const user = { actor: 'user', caller: { kind: 'user' as const } }
-  const make = async () =>
-    must(await e.delivery.createTask({ goal: '一件小事', workspace: WS }, user)).task
+  const make = async () => {
+    const made = must(await e.delivery.createTask({ goal: '一件小事', workspace: WS }, user))
+    if (!('task' in made)) throw new Error('该建成一张任务')
+    return made.task
+  }
   const first = await make()
   must(e.tasks.cancelTask(first.id, user))
   for (let i = 0; i < 50; i++) must(e.tasks.cancelTask((await make()).id, user))

@@ -62,9 +62,8 @@ test(`退回两次、第三次停 ${TIMES} 次：每次复核看到的都是新�
 
 test(`换人 ${TIMES} 次：没成的自动换候补，前一个人再来都被拒；新的人看不到他写的`, async () => {
   await each(TIMES, async (h) => {
-    const def = threeDrafts()
-    ;(def.places.reviewer as { backup?: string[] }).backup = ['cc']
-    const run = await h.start(APP, def)
+    const page = threeDrafts()
+    const run = await h.start(APP, { ...page, posts: { ...page.posts, reviewer: ['bb', 'cc'] } })
     for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
     await h.submit(run, 'merge')
     const old = await h.claim(run, 'review')
@@ -179,7 +178,7 @@ test(`各步之间重启 ${TIMES} 次：不丢步，不重复，走得完`, asyn
     await between()
     await now.submit(run, 'review')
     await between()
-    await now.decide(run, { op: 'seen', step: 'read' })
+    await now.decide(run, { op: 'seen', step: 'confirm' })
     expect(now.view(run).status).toBe('done')
     expect(created(now, run)).toEqual({ draft: 3, merge: 1, review: 1 })
   }

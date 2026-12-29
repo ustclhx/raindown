@@ -20,6 +20,7 @@ async function userCreate(h: WakeHub, assignee: string) {
     assignee,
   })
   if (!r.ok) throw new Error(r.error.code)
+  if (!('task' in r.data)) throw new Error('该建成一张任务')
   return r.data.task.id as string
 }
 

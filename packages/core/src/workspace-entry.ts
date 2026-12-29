@@ -18,10 +18,16 @@ import { inspectConfigSubdir, readRegularFile } from './deliverables/load.ts'
 import { DEFAULT_DELIVERABLE_NAME } from './ledger/task.ts'
 import { workspaceRefsSync } from './principals/load.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { type WorkspaceEntry, workspaceEntry, workspaceSchema } from './schema/workspace.ts'
+import {
+  type PlaybookSwitch,
+  type WorkspaceEntry,
+  workspaceEntry,
+  workspaceItems,
+  workspaceSchema,
+} from './schema/workspace.ts'
 
 /**
- * 项目文件里的 `entry`（add-conversation D6）：读，和在原文上改。
+ * 项目文件里的 `entry`（add-conversation D6）、`posts` 和 `playbooks`（add-playbook-flows F3）：读，和在原文上改。
  *
  * 只动要变的那个值，别的字节原样留着：先从解析结果里拿到它在原文的位置，再换掉或拿掉那一段，不从解析出来的
  * 结果重写文件。值没变就一个字节不动。写法认不出来、会丢掉注释、改完重新解析对不上的，都当改不了，由调用方
@@ -45,7 +51,7 @@ export interface WorkspaceEntryRead {
 type Node = NonNullable<Document['contents']>
 type At = {
   root: YAMLMap
-  /** `entry` 那一对；没写为 null。 */
+  /** 要改的那一对，例如 `entry`；没写为 null。 */
   pair: Pair<Node, Node | null> | null
 }
 
@@ -93,11 +99,11 @@ const pairOf = (map: YAMLMap, key: string) =>
   null
 
 /** 有语法错误、最外层不是一项项的，返回 null。 */
-function locate(text: string): At | null {
+function locate(text: string, key = 'entry'): At | null {
   const doc = parseDocument(text)
   const root = doc.contents
   if (doc.errors.length > 0 || !isMap(root)) return null
-  return { root: root as YAMLMap, pair: pairOf(root as YAMLMap, 'entry') }
+  return { root: root as YAMLMap, pair: pairOf(root as YAMLMap, key) }
 }
 
 /** 拿掉或换掉一段；`put` 从行首写起、带着换行。前一行没有换行时补上。 */
@@ -228,7 +234,7 @@ function editItem(
   return text.slice(0, value.range[0]) + put + text.slice(value.range[1])
 }
 
-const KEYS = ['role', 'can_send_to', 'deliverable', 'paused'] as const
+const KEYS = ['role', 'can_send_to', 'deliverable', 'playbook', 'paused'] as const
 
 /** `now` 是读出来的 `entry`。 */
 function edited(text: string, now: unknown, next: WorkspaceEntry | null): string | null {
@@ -282,6 +288,8 @@ function marksOf(text: string): string[] {
   return words.filter((w, i) => /^[#&!|>]/.test(w) && words[i - 1] !== '\u001f')
 }
 
+const commentsIn = (text: string) => marksOf(text).filter((w) => w.startsWith('#'))
+
 /**
  * 把 `entry` 改成 `next`（null 是拿掉），返回改好的全文。改完逐项核对过：别的键和次序没变，`entry` 恰好是
  * 要写的、或真的没有了；核不过、或文件的写法认不出来，返回 null。
@@ -308,6 +316,148 @@ export function editWorkspaceEntry(text: string, next: WorkspaceEntry | null): s
   const same =
     next === null ? !Object.hasOwn(after, 'entry') : wrote.success && sameEntry(wrote.data, next)
   return same ? out : null
+}
+
+// ---------- 岗位和做法的开关 ----------
+
+/** 改哪一项：一个岗位的名单，或一页做法的开关；`next` 为 null 是拿掉这一项。 */
+export type WorkspaceItemEdit =
+  | { section: 'posts'; item: string; next: readonly string[] | null }
+  | { section: 'playbooks'; item: string; next: PlaybookSwitch | null }
+
+const itemText = (next: NonNullable<WorkspaceItemEdit['next']>): string =>
+  Array.isArray(next)
+    ? inline(next)
+    : `{ ${Object.entries(next)
+        .map(([key, at]) => `${key}: ${word(at)}`)
+        .join(', ')} }`
+
+function editedItem(text: string, { section, item, next }: WorkspaceItemEdit): string | null {
+  const at = locate(text, section)
+  if (at === null) return null
+  const { root, pair } = at
+  const map = pair?.value
+  const old = isMap(map) ? pairOf(map as YAMLMap, item) : null
+  if (next === null && old === null) return text
+  if (root.flow === true) return null
+  const eol = eolOf(text)
+  if (pair === null || map == null || (isScalar(map) && map.value === null)) {
+    const put = `${section}:${eol}  ${item}: ${itemText(next as NonNullable<typeof next>)}${eol}`
+    if (pair !== null) {
+      // 只剩段名的：接在段名那一行下面，写在旁边的注释留着。
+      const [from, to] = map?.range ?? [0, 0]
+      const bare = text.slice(0, from) + text.slice(to)
+      const line = bare.indexOf('\n', pair.key.range?.[1])
+      const end = line < 0 ? bare.length : line + 1
+      return splice(
+        bare,
+        [end, end],
+        `  ${item}: ${itemText(next as NonNullable<typeof next>)}${eol}`,
+      )
+    }
+    const [, end] = linesOf(text, root.items.at(-1) as Pair<Node, Node | null>)
+    return splice(text, [end, end], put)
+  }
+  if (!isMap(map)) return null
+  if (next === null && map.items.length === 1) {
+    const [whole, own] = [linesOf(text, pair), linesOf(text, old as Pair<Node, Node | null>)]
+    // 这一段里还有别的注释：只拿掉这一项，段名留着。
+    const others =
+      map.flow === true ? [] : [[whole[0], own[0]] as const, [own[1], whole[1]] as const]
+    if (!others.some(([a, b]) => commentsIn(text.slice(a, b)).length > 0))
+      return splice(text, whole, '')
+  }
+  const line = next === null ? '' : `${item}: ${itemText(next)}`
+  if (map.flow === true) {
+    const keep = map.items.map((p) => p !== old)
+    if (old === null || next === null)
+      return editInline(text, map as YAMLMap, keep, next === null ? [] : [line])
+  } else if (old === null) {
+    const [, end] = linesOf(text, map.items.at(-1) as Pair<Node, Node | null>)
+    return splice(text, [end, end], `${indentOf(text, map as YAMLMap)}${line}${eol}`)
+  }
+  if (next === null) return splice(text, linesOf(text, old), '')
+  const value = old?.value
+  if (old === null || value?.range == null) return null
+  if (isCollection(value) && value.flow !== true)
+    return splice(text, linesOf(text, old), `${indentOf(text, map as YAMLMap)}${line}${eol}`)
+  return text.slice(0, value.range[0]) + itemText(next) + text.slice(value.range[1])
+}
+
+/** 写在这一项自己那几行里的注释有几条。 */
+function ownComments(text: string, { section, item }: WorkspaceItemEdit): number {
+  const map = locate(text, section)?.pair?.value
+  const own = isMap(map) ? pairOf(map as YAMLMap, item) : null
+  if (own === null || !isMap(map) || map.flow === true) return 0
+  return commentsIn(text.slice(...linesOf(text, own))).length
+}
+
+/**
+ * 改一个岗位或一页做法的开关，返回改好的全文。和 `editWorkspaceEntry` 一样逐项核对过：别的一项没变、注释一个没少、
+ * 这一项恰好是要写的；核不过、或文件的写法认不出来，返回 null。
+ */
+export function editWorkspaceItem(text: string, edit: WorkspaceItemEdit): string | null {
+  const before = valuesOf(text)
+  if (before === null) return null
+  const now = workspaceItems(before)[edit.section][edit.item]
+  if (edit.next !== null && isDeepStrictEqual(now, edit.next)) return text
+  const out = editedItem(text, edit)
+  const after = out === null ? null : valuesOf(out)
+  if (out === null || after === null) return null
+  if (edit.next !== null && !isDeepStrictEqual(marksOf(out), marksOf(text))) return null
+  // 去掉一项的，别处的注释也一个不能少。
+  if (
+    edit.next === null &&
+    commentsIn(out).length < commentsIn(text).length - ownComments(text, edit)
+  )
+    return null
+  const { section, item, next } = edit
+  const others = (o: Record<string, unknown>) => {
+    const { [section]: own, ...rest } = o
+    const items = own !== null && typeof own === 'object' ? Object.entries(own) : []
+    return [Object.entries(rest), items.filter(([key]) => key !== item)]
+  }
+  if (!isDeepStrictEqual(others(before), others(after))) return null
+  const wrote = (after[section] as Record<string, unknown> | null | undefined)?.[item]
+  return isDeepStrictEqual(wrote, next === null ? undefined : next) ? out : null
+}
+
+export interface WorkspaceItemsRead extends ReturnType<typeof workspaceItems> {
+  name: string
+  text: string
+  /** 页面看到的是哪一版：随这两段的原文变，别处的改动不影响。 */
+  version: string
+}
+/** 同步现读一个项目的岗位和做法的开关；没有这个项目、文件写坏了为 null。 */
+export function readWorkspaceItemsSync(home: string, ref: string): WorkspaceItemsRead | null {
+  const read = readWorkspaceEntrySync(home, ref)
+  const values = read === null ? null : valuesOf(read.text)
+  if (read === null || values === null) return null
+  const items = workspaceItems(values)
+  // 按原文算：手改出来的值可能引用自己，写不成 JSON。
+  const seen = (['posts', 'playbooks'] as const)
+    .map((key) => sectionText(read.text, key))
+    .join('\0')
+  return {
+    name: read.name,
+    text: read.text,
+    ...items,
+    version: createHash('sha256').update(seen).digest('hex').slice(0, 16),
+  }
+}
+/** 一次读全部项目：改一页会影响哪里、定时登记哪几页都要逐个项目看。 */
+export const allWorkspaceItems = (home: string): ({ ref: string } & WorkspaceItemsRead)[] =>
+  workspaceRefsSync(home).flatMap((ref) => {
+    const read = readWorkspaceItemsSync(home, ref)
+    return read === null ? [] : [{ ref, ...read }]
+  })
+
+/** 一段在文件里的原文；没写是空的。整份写在一行里的，只取它那一项。 */
+function sectionText(text: string, key: string): string {
+  const at = locate(text, key)
+  if (at === null || at.pair === null) return ''
+  const [from, to] = at.root.flow === true ? spanOf(at.pair) : linesOf(text, at.pair)
+  return text.slice(from, to)
 }
 
 const NONE = 'none'

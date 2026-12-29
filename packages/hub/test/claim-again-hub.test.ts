@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
+import { type FlowLive, flowLive, LIVE_PAGE, LIVE_PEOPLE } from './flow-live.ts'
 import { hubBrowser } from './hub-browser.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, commitPrincipals, roleRecord, writePrincipal } from './roles-fixtures.ts'
@@ -24,7 +24,7 @@ type Item = { id: string; task_id: string; source: string; body: string }
 
 const fileOf = (id: string, over: object = {}) => ({
   kind: 'automated',
-  workspaces: [WS],
+  workspaces: [WS, 'ws/global'],
   max_active: 20,
   claim_minutes: 10_080,
   wake: { url: rx.url(id), pickup_minutes: 15 },
@@ -40,7 +40,7 @@ beforeAll(async () => {
     hub: { clock },
   })
   commitPrincipals(h.home)
-  f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: LIVE_PEOPLE })
+  f = await flowLive({ url: h.hub.url, home: h.home, userToken: h.userToken, people: LIVE_PEOPLE })
 }, 60_000)
 afterAll(async () => {
   await h?.hub.stop()
@@ -166,14 +166,7 @@ for (const [what, decision] of Object.entries({ 同意: 'agreed', 不同意: 'de
   }, 30_000)
 
 test('工作流：回答以后原来的编号交不上，重新领走才关；重名的两个，角色页的链接也分得清', async () => {
-  const who = {
-    'who.writer.1': 'aa',
-    'who.writer.2': 'bb',
-    'who.writer.3': 'dd',
-    'who.lead.1': 'demo-bot',
-    'who.reviewer.1': 'bb',
-  }
-  const flow = await f.addFlow(WS, 'three-drafts', who, { dd: 'model-d2' })
+  const flow = await f.addFlow(WS, LIVE_PAGE)
   for (const id of ['aa', 'bb']) writePrincipal(h.home, id, fileOf(id, { name: '同名' }))
   await f.start(flow, '写一份方案甲')
   await f.claim('dd')

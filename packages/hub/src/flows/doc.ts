@@ -37,12 +37,14 @@ import {
   roleActor,
   type SubmissionModel,
   sanitizeExternal,
+  stepKnowledge,
   type TaskView,
   taskNotFound,
-  type UncheckedNorm,
   visibilityOfTask,
 } from '@raindown/core'
 import { isClaimDue } from '../delivery/expiry.ts'
+import { playbookRoom } from '../ledger/brief-room.ts'
+import type { LedgerRunFacts } from '../ledger/flow.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { flowBasisOf } from './basis.ts'
@@ -68,8 +70,6 @@ export interface Sheet {
   model: SubmissionModel | null
   external: boolean
   seq: number
-  /** 没核过的规范。 */
-  unchecked: readonly UncheckedNorm[]
 }
 
 /** 从旧到新。 */
@@ -82,8 +82,7 @@ export function sheetsOf(facts: readonly FlowFact[]): Sheet[] {
     if (f.kind === 'reworked') at.set(f.task_id, { ...place, round: f.round })
     if (f.kind !== 'submitted') return []
     const { submission_id, task_id, role, model, external, seq } = f
-    const { unchecked = [] } = f
-    return [{ submission_id, task_id, ...place, who: role, model, external, seq, unchecked }]
+    return [{ submission_id, task_id, ...place, who: role, model, external, seq }]
   })
 }
 
@@ -215,7 +214,6 @@ function briefInput(
       submission_id,
       summary: sheet.external ? `${EXTERNAL_NOTE}${summary}` : summary,
       fields,
-      gives: workStep(definition, sheet.step).gives,
     }
   }
   const opinion = opinionIn(definition, r)
@@ -306,10 +304,12 @@ const LONGEST = {
   round: 99,
 }
 
+/** 一次运行固定下来的：定义和知识。 */
+export type Fixed = Pick<LedgerRunFacts, 'definition' | 'pinned' | 'workspace'>
+
 /** 这一步的任务说明，最坏时放不放得下：上游能缺的全缺、原因写到最长，其余全到，还有上一版和退回的意见。 */
 function fitsIn(
-  def: FlowDefinition,
-  workspace: string,
+  { definition: def, pinned, workspace }: Fixed,
   step: FlowWorkStep,
   ask: string,
   note?: string,
@@ -320,7 +320,7 @@ function fitsIn(
     return n + (at && !isOwnerStep(at) ? (placeOfStep(def, at)?.who.length ?? 0) : 0)
   }, 0)
   const missing = seats - (step.at_least ?? seats)
-  const report = { who, submission_id, summary: '', fields: [], gives: {} }
+  const report = { who, submission_id, summary: '', fields: [] }
   const flow = flowBriefRequired({
     step: step.id,
     round,
@@ -331,8 +331,10 @@ function fitsIn(
     mine: submission_id,
   })
   const contract = { goal: step.goal }
+  const playbook = playbookRoom(stepKnowledge(pinned, step.id)) as string[]
   return (
-    briefExtraLeft({ id, workspace, contract, readonly: true }, { flow }) >= BRIEF_READ_FIRST_BYTES
+    briefExtraLeft({ id, workspace, contract, readonly: true }, { flow, playbook }) >=
+    BRIEF_READ_FIRST_BYTES
   )
 }
 
@@ -352,16 +354,16 @@ function tooMany(text: string, fits: (s: string) => boolean): number | null {
 
 const works = (def: FlowDefinition) => def.steps.filter((s): s is FlowWorkStep => !isOwnerStep(s))
 
-/** 开跑时每一步都先试一遍；放不下的写明超了多少。 */
-export function askProblems(def: FlowDefinition, workspace: string, ask: string): FlowProblem[] {
-  const over = works(def).map((step) => ({
+/** 开始时每一步都先试一遍；放不下的写明超了多少。 */
+export function askProblems(run: Fixed, ask: string): FlowProblem[] {
+  const over = works(run.definition).map((step) => ({
     step,
-    n: tooMany(ask, (s) => fitsIn(def, workspace, step, s)),
+    n: tooMany(ask, (s) => fitsIn(run, step, s)),
   }))
   const stuck = over.filter((x) => x.n === null)
   if (stuck.length > 0)
     return stuck.map(({ step }) => ({
-      at: `steps.${step.id}`,
+      post: step.post,
       code: 'too_long',
       message: `「${step.goal}」要给 bot 看的太多，一句话不写也放不下，请把它要做的写短，或者少看几份`,
     }))
@@ -370,7 +372,7 @@ export function askProblems(def: FlowDefinition, workspace: string, ask: string)
     ? []
     : [
         {
-          at: 'ask',
+          post: null,
           code: 'too_long',
           message: `这段话太长，有的步骤放不下，至少再短 ${most} 个字`,
         },
@@ -378,15 +380,9 @@ export function askProblems(def: FlowDefinition, workspace: string, ask: string)
 }
 
 /** 退回时写的话放不放得下；放得下是 null。 */
-export function noteProblem(
-  def: FlowDefinition,
-  workspace: string,
-  ask: string,
-  at: string,
-  note: string,
-): string | null {
-  const step = workStep(def, at)
-  const over = tooMany(note, (s) => fitsIn(def, workspace, step, ask, s))
+export function noteProblem(run: Fixed, ask: string, at: string, note: string): string | null {
+  const step = workStep(run.definition, at)
+  const over = tooMany(note, (s) => fitsIn(run, step, ask, s))
   if (over === 0) return null
   return over === null
     ? '开跑时写的话已经占满了，放不下退回的意见，请停掉这次、把话写短再开一次'

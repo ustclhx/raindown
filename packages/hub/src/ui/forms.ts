@@ -74,8 +74,6 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   // 退回 bot 的文件：选中的行、已经展开看全的文件（add-bot-restore D6）。
   'line',
   'seen',
-  // 选人表单里点了去掉、还没存的步骤（add-flows D12）。
-  'without',
   // 对话：选中的几句；总入口能派给谁（add-conversation）。
   '_msgs',
   'send_to',

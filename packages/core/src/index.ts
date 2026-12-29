@@ -50,6 +50,7 @@ export * from './kb/experience.ts'
 export {
   type GitReadOptions,
   type PathChange,
+  readAddedAt,
   readFileAt,
   readHeadCommit,
   readPathChanges,
@@ -67,12 +68,14 @@ export {
   entryIdToPath,
   KB_NAME_RE,
   type KbTier,
+  PLAYBOOK_FENCE,
   pathToEntryId,
   TIER_DIRS,
   type TrustedTier,
 } from './kb/paths.ts'
 export { isStale, PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
 export * from './kb/pinned.ts'
+export * from './kb/pinned-run.ts'
 export * from './kb/playbook.ts'
 export {
   aliasesOf,

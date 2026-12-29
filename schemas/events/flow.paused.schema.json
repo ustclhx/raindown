@@ -126,6 +126,11 @@
               "minimum": 1,
               "maximum": 8,
               "description": "这一步的第几个位置，从 1 数"
+            },
+            "lost_page": {
+              "description": "开始时固定的这一页在知识库历史里已经没有，谁都做不了",
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [

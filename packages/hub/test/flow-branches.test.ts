@@ -1,18 +1,24 @@
 import { expect, test } from 'bun:test'
-import type { FlowDefinition, FlowStep } from '@raindown/core'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { raindownPaths } from '@raindown/core'
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import {
   createdSteps,
   type FlowHub,
+  type FlowPage,
   flowBench,
+  flowPage,
   HOUR,
+  type PageStep,
   PEOPLE,
+  pageStep,
   stepStates,
   threeDrafts,
 } from './flow-hub-fixtures.ts'
-import { must } from './ledger-helpers.ts'
+import { commitAll } from './playbook-fixtures.ts'
 
-/** 汇合、跳过、候补、外部内容、改了定义，和不是工作流的任务（add-flows 4.3–4.6、4.8）：真实中枢。 */
+/** 汇合、候补、外部内容、途中改了做法，和不是工作流的任务（add-flows 4.3–4.6、4.8）：真实中枢。 */
 
 const APP = 'ws/demo-app'
 const fresh = flowBench([APP], {
@@ -24,43 +30,20 @@ const fresh = flowBench([APP], {
 })
 const LIMITS = { hours: 24, parallel: 3 }
 const gives = { text: 'doc' } as const
-const flowOf = (
-  places: Record<string, string[] | { who: string[]; backup: string[] }>,
-  steps: FlowStep[],
-): FlowDefinition => ({
-  ...{ id: 'demo', name: '示例', use_when: '测试', limits: LIMITS, steps },
-  places: Object.fromEntries(
-    Object.entries(places).map(([k, p]) => [k, Array.isArray(p) ? { who: p } : p]),
-  ),
-})
+/** 每步一个岗位，名字同步骤；人数多出来的是候补。 */
+const pageOf = (posts: FlowPage['posts'], steps: PageStep[]) =>
+  flowPage('demo', posts, steps, { limits: LIMITS })
+const end = (after: string[], over: Partial<PageStep> = {}) =>
+  pageStep('end', '收尾', gives, { after, ...over })
 const fail = (h: Pick<FlowHub, 'lose'>, run: string, step: string, n = 1) =>
   h.lose(run, step, n, '额度用完')
 
-test('有一支按条件跳过：汇合照开，不写成缺席，也不停下', async () => {
-  const h = await fresh()
-  const def = flowOf({ sort: ['aa'], long: ['bb'], end: ['cc'] }, [
-    { id: 'sort', by: 'sort', goal: '分路', gives: { kind: ['x', 'y'] } },
-    { id: 'long', by: 'long', goal: '走长的', gives, after: ['sort'], when: { 'sort.kind': 'x' } },
-    { id: 'end', by: 'end', goal: '收尾', gives, after: ['sort', 'long'] },
-  ])
-  const run = await h.start(APP, def)
-  await h.submit(run, 'sort', 1, { fields: { kind: 'y' } })
-  const v = h.view(run)
-  expect([v.status, v.pauses]).toEqual(['running', []])
-  expect(stepStates(h, run)).toEqual([
-    ['sort', 'done'],
-    ['long', 'skipped'],
-    ['end', 'running'],
-  ])
-  const { data } = await h.claim(run, 'end')
-  expect(data.brief.flow.missing ?? []).toEqual([])
-  await h.submit(run, 'end')
-  expect(h.view(run).status).toBe('done')
-})
-
 test('工作流的一步全是只读的：来问点头被拒，交的时候带做了什么不收；什么都没记，任务照常', async () => {
   const h = await fresh()
-  const def = flowOf({ make: ['aa'] }, [{ id: 'make', by: 'make', goal: '做出来', gives }])
+  const def = pageOf({ make: ['aa'], end: ['bb'] }, [
+    pageStep('make', '做出来', gives),
+    end(['make']),
+  ])
   const run = await h.start(APP, def)
   const { task } = await h.claim(run, 'make')
   const seq = h.store.seq()
@@ -77,28 +60,22 @@ test('工作流的一步全是只读的：来问点头被拒，交的时候带�
   }
   expect(h.store.seq()).toBe(seq)
   await h.submit(run, 'make')
-  expect(h.view(run).status).toBe('done')
+  expect(h.seatOf(run, 'end').state).toBe('open')
 })
 
 const gated = () =>
-  flowOf({ make: ['aa'], check: ['bb'], ship: ['cc'] }, [
-    { id: 'make', by: 'make', goal: '做出来', gives },
-    {
-      ...{ id: 'check', by: 'check', goal: '核一遍', after: ['make'], not_by: ['make'] },
-      ...{ gives: { verdict: ['ok', 'fix'], 'reason?': 'list' } },
-      back: { when: { verdict: 'fix' }, max: 1 },
-    },
-    {
-      id: 'ship',
-      by: 'ship',
-      goal: '发出去',
-      gives,
-      after: ['check'],
-      when: { 'check.verdict': 'ok' },
-    },
+  pageOf({ make: ['aa'], check: ['bb'], ship: ['cc'] }, [
+    pageStep('make', '做出来', gives),
+    pageStep(
+      'check',
+      '核一遍',
+      { verdict: ['ok', 'fix'], 'reason?': 'list' },
+      { after: ['make'], not_by: ['make'], back: { when: { verdict: 'fix' }, max: 1 } },
+    ),
+    pageStep('ship', '发出去', gives, { after: ['check'] }),
   ])
 
-test('复核没成、下一步写着"通过才做"：停下等换人，不当成条件不满足跳过', async () => {
+test('复核没成：停下等换人，下一步不开始', async () => {
   const h = await fresh()
   const run = await h.start(APP, gated())
   await h.submit(run, 'make')
@@ -111,7 +88,7 @@ test('复核没成、下一步写着"通过才做"：停下等换人，不当成
   expect(h.view(run).status).toBe('done')
 })
 
-test('退回用完，点了就用这一版：写着"通过才做"的下一步照做', async () => {
+test('退回用完，点了就用这一版：下一步照做', async () => {
   const h = await fresh()
   const run = await h.start(APP, gated())
   for (let i = 0; i < 2; i++) {
@@ -133,9 +110,9 @@ for (const [backup, states] of [
 ] as const)
   test(`独立的两份都没成，共用候补 ${backup.join('、')}：一个人只顶一份`, async () => {
     const h = await fresh()
-    const def = flowOf({ draft: { who: ['aa', 'bb'], backup: [...backup] }, end: ['demo-bot'] }, [
-      { id: 'draft', by: 'draft', goal: '各写一份', gives, separate: true },
-      { id: 'end', by: 'end', goal: '合起来', gives, after: ['draft'] },
+    const def = pageOf({ draft: ['aa', 'bb', ...backup], end: ['demo-bot'] }, [
+      pageStep('draft', '各写一份', gives, { copies: 2 }),
+      end(['draft']),
     ])
     const run = await h.start(APP, def)
     await fail(h, run, 'draft', 1)
@@ -149,9 +126,8 @@ for (const [backup, states] of [
 
 test('候补的模型改成和合稿的一样：不换上他，停下，写明原因', async () => {
   const h = await fresh()
-  const def = threeDrafts()
-  Object.assign(def.places.reviewer as object, { backup: ['ee'] })
-  const run = await h.start(APP, def)
+  const page = threeDrafts()
+  const run = await h.start(APP, { ...page, posts: { ...page.posts, reviewer: ['bb', 'ee'] } })
   for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
   await h.submit(run, 'merge')
   h.edit('ee', { model: 'model-d' })
@@ -166,9 +142,9 @@ test('候补的模型改成和合稿的一样：不换上他，停下，写明�
 
 test('提问时带来外部内容：换不了读不了的，重启以后也换不了；自动换候补也跳过他', async () => {
   const h = await fresh()
-  const def = flowOf({ make: { who: ['out-1'], backup: ['bb', 'out-2'] }, end: ['out-3'] }, [
-    { id: 'make', by: 'make', goal: '写一份', gives },
-    { id: 'end', by: 'end', goal: '收尾', gives, after: ['make'] },
+  const def = pageOf({ make: ['out-1', 'bb', 'out-2'], end: ['out-3'] }, [
+    pageStep('make', '写一份', gives),
+    end(['make']),
   ])
   const run = await h.start(APP, def)
   const { task, claim } = await h.claim(run, 'make')
@@ -192,9 +168,9 @@ test('提问时带来外部内容：换不了读不了的，重启以后也换�
 
 test('外部内容里拆开写的密钥：摘要、长文、提问、缺席的原因给出去时都遮住', async () => {
   const h = await fresh({ inbox: true })
-  const def = flowOf({ make: ['out-1', 'out-2'], end: ['out-3'] }, [
-    { id: 'make', by: 'make', goal: '写一份', gives },
-    { id: 'end', by: 'end', goal: '收尾', gives, after: ['make'], at_least: 1 },
+  const def = pageOf({ make: ['out-1', 'out-2'], end: ['out-3'] }, [
+    pageStep('make', '写一份', gives, { copies: 2 }),
+    end(['make'], { at_least: 1 }),
   ])
   const key = ['AKIA', '0123456789ABCDEF'].join('')
   const split = `${key.slice(0, 8)}\u200b${key.slice(8)}`
@@ -229,10 +205,10 @@ test('外部内容里拆开写的密钥：摘要、长文、提问、缺席的�
 
 test('开跑后写稿的改成能读外部内容：后面两步轮到谁就停下换谁，走得完', async () => {
   const h = await fresh()
-  const def = flowOf({ make: ['out-1'], mid: ['out-2'], end: ['out-3'] }, [
-    { id: 'make', by: 'make', goal: '写一份', gives },
-    { id: 'mid', by: 'mid', goal: '改一遍', gives, after: ['make'] },
-    { id: 'end', by: 'end', goal: '收尾', gives, after: ['mid'] },
+  const def = pageOf({ make: ['out-1'], mid: ['out-2'], end: ['out-3'] }, [
+    pageStep('make', '写一份', gives),
+    pageStep('mid', '改一遍', gives, { after: ['make'] }),
+    end(['mid']),
   ])
   const run = await h.start(APP, def)
   // 后面两步的人开跑以后都改成读不了的。
@@ -249,24 +225,28 @@ test('开跑后写稿的改成能读外部内容：后面两步轮到谁就停�
   expect(h.view(run).status).toBe('done')
 })
 
-test('跑到一半改了定义、删了工作流：正在跑的照开跑时的走完，下一次用新的', async () => {
+test('跑到一半改了做法、删了那一页：正在跑的照开始时的走完，下一次用新的', async () => {
   const h = await fresh()
-  const def = threeDrafts()
-  const run = await h.start(APP, def)
-  const { version } = await must(await h.service.get(APP, def.id))
-  const changed = threeDrafts({ name: '改过的' })
-  ;(changed.steps.find((s) => s.id === 'merge') as { goal: string }).goal = '按新的写法合'
-  const saved = await must(await h.service.save(APP, changed, version))
+  const page = threeDrafts()
+  const run = await h.start(APP, page)
+  const goal = '按新的写法合'
+  const changed = {
+    ...page,
+    description: '改过的',
+    steps: page.steps.map((s) => (s.id === 'merge' ? { ...s, do: goal } : s)),
+  }
+  await h.prepare(APP, changed)
   for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
   const { data } = await h.claim(run, 'merge')
-  expect(data.brief.goal).not.toContain('按新的写法合')
-  expect(h.view(run).name).not.toBe('改过的')
-  await must(await h.service.remove(APP, def.id, saved.version))
+  expect(data.brief.goal).not.toContain(goal)
+  expect(h.view(run).name).toBe(page.description)
+  rmSync(join(raindownPaths(h.home).brain, 'skills', page.id), { recursive: true })
+  await commitAll(h.home)
+  expect((await h.service.preview(APP, page.id)).ok).toBe(false)
   await h.submit(run, 'merge')
   await h.submit(run, 'review')
   expect(h.view(run).status).toBe('your_turn')
-  const next = await h.start(APP, changed)
-  expect(h.view(next).name).toBe('改过的')
+  expect(h.view(await h.start(APP, changed)).name).toBe('改过的')
 })
 
 test('缺席以后再重试那张：不收，已经按缺席处理', async () => {

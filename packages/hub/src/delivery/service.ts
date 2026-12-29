@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   ASSIGNEE_FIX,
   acceptTaskRequest,
@@ -36,6 +36,7 @@ import {
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
+  EVERY_KEY_PREFIX,
   type EventOf,
   type EventPayload,
   type EvidenceAck,
@@ -45,6 +46,7 @@ import {
   exitReceipt,
   fail,
   fixedRoleOnly,
+  gonePinnedPages,
   type HandoffBasis,
   type HandoffTaskData,
   handedContract,
@@ -64,7 +66,6 @@ import {
   loadPrincipal,
   loadPrincipalSync,
   localDate,
-  lostPinnedPages,
   matchPolicyRules,
   mustRead,
   type NormalizedSheet,
@@ -131,7 +132,9 @@ import {
 import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
+import { sameStart } from '../flows/again.ts'
 import { flowBasisOf } from '../flows/basis.ts'
+import type { FlowRuntime } from '../flows/service.ts'
 import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
 import { playbookRoom, talkRoom, talkTask } from '../ledger/brief-room.ts'
 import { blockedByUnclear, shownOf, unclearNorms } from '../ledger/norm-reviews.ts'
@@ -295,6 +298,8 @@ export interface DeliveryServiceOptions {
    * 必须写明：null 是没有总入口，角色一律不能建。
    */
   entry: Pick<EntryService, 'mayCreate' | 'quotaLeft'> | null
+  /** 按几步的做法开工时开的是一次运行（add-playbook-flows F7）；不给就开不了。 */
+  runs?: Pick<FlowRuntime, 'startRun' | 'startedWith'>
   /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
   approvals?: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
@@ -327,6 +332,8 @@ interface Arrival {
 
 export interface DeliveryService {
   createTask(body: unknown, opts: CreateDeliveryOptions): Promise<Result<CreateTaskData>>
+  /** 角色来领之前先异步核好的，不带编号的是领下一件；不行就返回原因。 */
+  prepareClaim(caller: Caller, id?: string): Promise<Result<unknown>>
   /** 带编号领取。角色领自己名下的就是接手：旧领取作废、换新编号（add-bot-connect D11）；本人照旧返回现有领取。 */
   claimTask(id: string, body: unknown, opts: { caller: Caller } & Arrival): Result<ClaimTaskData>
   /**
@@ -825,6 +832,30 @@ const pagesLost = (ids: readonly string[]): Result<never> =>
     `这张任务固定的页已不在知识库里：${ids.join('、')}。没有收下，请用 status: "blocked" 报卡住，由使用者处理`,
     { pages: ids },
   )
+
+/** 运行里兑现不了的几项：一次列全，各写明在运行里怎么做到，不悄悄丢掉。 */
+function runCannot(c: DeliveryContract): Result<never> | null {
+  const asked: [field: string, there: boolean, message: string][] = [
+    ['assignee', c.assignee !== undefined, '指定谁做：由谁做写在项目的岗位里'],
+    ['skills', (c.skills ?? []).length > 0, '另加技能：写进做法里那一步的必读页'],
+    ['context', (c.context ?? []).length > 0, '参考资料：写进要求里，或者写成做法的必读页'],
+    ['parent', c.parent !== undefined, '上级任务：把那张任务的情况写进要求里'],
+    [
+      'owner_sign_off',
+      c.owner_sign_off === true,
+      '我要亲自看：在做法页的“怎么跑”里写 checks: [human_confirm]',
+    ],
+  ]
+  const found = asked.filter(([, there]) => there)
+  return found.length === 0
+    ? null
+    : fail(
+        'usage',
+        'invalid_arguments',
+        `这一页做法开出来的是一次运行，不能带这几样，没有开始。${found.map(([, , m]) => m).join('；')}`,
+        found.map(([field, , message]) => ({ field, code: 'invalid_field', message })),
+      )
+}
 
 /** 领取、重发、权限都过了，是一份新结果：先去查这几页的内容还在不在，再从头判一遍。 */
 interface PagesToCheck {
@@ -1744,7 +1775,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           '接在后面的任务没能一起写下，这次没有收，领取还在。请用同一个重发号原样再交一次；还是不行就停手，告诉使用者',
         )
 
-  const service: Omit<DeliveryService, 'report'> & {
+  const service: Omit<DeliveryService, 'report' | 'prepareClaim'> & {
     report(
       id: string,
       body: unknown,
@@ -1803,7 +1834,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           field: 'owner',
         })
       }
-      const { readonly: _readonly, ...contractInput } = request
+      const { readonly: _readonly, seen, ...contractInput } = request
       // 新任务永远写明要不要亲自看：没有这一项的只会是旧任务，旧任务一律等本人签收。
       let contract: DeliveryContract = {
         kind: 'delivery',
@@ -1838,11 +1869,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         contract = { ...contract, deliverable: scope.data.deliverable }
       }
       const original = contract.idempotency_key
-      if (original !== undefined && isReservedIdempotencyKey(original)) {
+      if (
+        original !== undefined &&
+        (isReservedIdempotencyKey(original) || original.startsWith(EVERY_KEY_PREFIX))
+      ) {
         return fail(
           'failure',
           'reserved_idempotency_key',
-          '幂等键前缀 role: 保留给中枢内部，交付任务不能使用',
+          '幂等键前缀 role: 和 every: 保留给中枢内部，交付任务不能使用',
           { field: 'idempotency_key' },
         )
       }
@@ -1863,9 +1897,27 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               owner_sign_off: contract.owner_sign_off === true,
             })
       }
+      /** 同一个号开过一次运行：一样的就是那一次，不一样的不建。 */
+      const startedRun = (): Result<CreateTaskData> | null => {
+        const prior =
+          relayed || original === undefined
+            ? null
+            : (o.runs?.startedWith(contract.workspace, original) ?? null)
+        if (prior === null) return null
+        // 运行做不到的先说，不因为开过就当成功。
+        const cannot = contract.playbook === prior.page ? runCannot(contract) : null
+        return cannot ?? sameStart(prior, { page: contract.playbook, ask: contract.goal, seen })
+      }
+      const run = startedRun()
+      if (run !== null) return run
       const early = dedupe()
       if (!early.ok) return early
-      if (early.data) return ok({ task: early.data, created: false })
+      // 换了一页做法、或看的是一次运行：要先看这一页开出来的是什么，不能当成原来那张任务的重发。
+      const retried =
+        relayed ||
+        (seen === undefined &&
+          (contract.playbook === undefined || contract.playbook === early.data?.contract.playbook))
+      if (early.data && retried) return ok({ task: early.data, created: false })
 
       // 知识库快照（add-reviewed-knowledge D15）：在同步写段之前取好；下面的同步段只用它构造，不再等待。
       const snapshot = await knowledge.take()
@@ -1878,11 +1930,31 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         contract.playbook === undefined
           ? ok(undefined)
           : playbookOf(snapshot, contract.playbook, contract.workspace)
+      if (early.data && seen === undefined && !(book.ok && book.data?.opens === 'run'))
+        return ok({ task: early.data, created: false })
       if (!book.ok) return book
+      const page = book.data
+      if (page?.opens === 'run') {
+        if (caller.kind !== 'user' || opts.suggestion !== undefined || o.runs === undefined)
+          return fail('failure', 'user_only', '按几步的做法开工，现在只有使用者本人能用')
+        const cannot = runCannot(contract)
+        if (cannot !== null) return cannot
+        return o.runs.startRun({
+          workspace: contract.workspace,
+          page: page.graph.id,
+          by: { kind: 'user' },
+          ask: contract.goal,
+          key: original ?? randomUUID(),
+          seen,
+        })
+      }
+      // 他看到的是一次运行，此刻这一页开出来的却是一张普通任务。
+      if (seen !== undefined)
+        return fail('failure', 'flow_changed', '这一页刚才变了，请看过现在的样子再开始')
       // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
       // 做法里写不了 hub_probe。
       const probeSnapshot =
-        book.data === undefined
+        page === undefined
           ? await hubProbeSnapshot(o.home, contract.deliverable, contract.workspace, {
               registry,
               registeredSecrets,
@@ -1931,6 +2003,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const late = dedupe()
       if (!late.ok) return late
       if (late.data) return ok({ task: late.data, created: false })
+      const lateRun = startedRun()
+      if (lateRun !== null) return lateRun
       // 角色的父任务已在上面核完（含同项目）；其他身份照原规则。
       if (contract.parent !== undefined && caller.kind !== 'role') {
         const parent = ledger.getTask(contract.parent)
@@ -1941,9 +2015,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (isTrial(parent)) return trialParent()
       }
       const pinned =
-        book.data === undefined
+        page === undefined
           ? loadDeliverable(o.home, contract.deliverable, { registry, registeredSecrets })
-          : pinnedSpec(book.data.deliverable, { registry, registeredSecrets })
+          : pinnedSpec(page.deliverable, { registry, registeredSecrets })
       if (!pinned.ok) {
         return caller.kind === 'user'
           ? pinned
@@ -1964,7 +2038,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           caller.kind === 'role'
             ? { kind: 'role', workspaces: caller.principal.workspaces }
             : { kind: 'user' },
-        ...(book.data === undefined ? {} : { book: book.data }),
+        ...(page === undefined ? {} : { book: page }),
       })
       if (!fixed.ok) return fixed
       // 指派时就按领取规则检查（D11），不等到领取才失败。
@@ -3044,6 +3118,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
   return {
     createTask: async (body, opts) => hide(await service.createTask(body, opts)),
+    async prepareClaim(caller, id) {
+      if (caller.kind !== 'role' || hooks?.prepareClaim === undefined) return ok(null)
+      const task = id === undefined ? ok(null) : deliveryTask(id, caller)
+      // 看不到、不是交付任务的，由领取那边说。
+      return task.ok ? hide(await hooks.prepareClaim(caller.principal, task.data)) : ok(null)
+    },
     claimTask(id, body, opts) {
       const caller = callerNow(opts.caller, '没有领到任务')
       return caller.ok
@@ -3098,7 +3178,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const first = await judge(null, ids.length > 0 || settle !== undefined)
       if (!('pages' in first)) return hide(first)
-      const second = await judge(await lostPinnedPages(o.home, first.pages), true)
+      const lost = await gonePinnedPages(o.home, first.pages)
+      if (!lost.ok) return lost
+      const second = await judge(lost.data, true)
       if ('pages' in second) return fail('failure', 'internal_error', '固定的页没有核对完')
       return hide(second)
     },

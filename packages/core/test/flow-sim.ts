@@ -1,5 +1,5 @@
+import { pagesOfStep } from '../src/flows/check.ts'
 import {
-  checkFlow,
   decisionProblem,
   type FlowDecision,
   type FlowDefinition,
@@ -17,6 +17,7 @@ import {
   type RunFacts,
   type RunState,
   readRun,
+  type StepPages,
   samePause,
   seatUnfit,
 } from '../src/index.ts'
@@ -30,7 +31,7 @@ import {
 export const HOUR = 3_600_000
 export const WS = 'ws/demo-app'
 
-export const REAL = { checkFlow, readRun, nextMoves, seatUnfit, decisionProblem }
+export const REAL = { readRun, nextMoves, seatUnfit, decisionProblem }
 export type Algo = typeof REAL
 
 export const role = (id: string, over: Partial<FlowRole> = {}): FlowRole => ({
@@ -106,6 +107,9 @@ export class World {
   facts: FlowFact[] = []
   tasks = new Map<string, SimTask>()
   external = new Set<string>()
+  /** 每一步要读的页；`lost` 是历史里已经没有的。 */
+  pages: StepPages = {}
+  lost: string[] = []
   noted: FlowPause[] = []
   ended: 'done' | 'stopped' | null = null
   seq = 10
@@ -123,8 +127,9 @@ export class World {
     readonly algo: Algo = REAL,
   ) {}
 
-  static start(def: FlowDefinition, roles: FlowRole[], algo: Algo = REAL): World {
-    const w = new World(def, roles, algo)
+  static start(def: FlowDefinition, roles: FlowRole[], pages: StepPages = {}): World {
+    const w = new World(def, roles)
+    w.pages = pages
     w.settle()
     return w
   }
@@ -135,6 +140,8 @@ export class World {
     w.tasks = structuredClone(this.tasks)
     w.external = new Set(this.external)
     w.noted = [...this.noted]
+    w.pages = this.pages
+    w.lost = this.lost
     w.ended = this.ended
     w.seq = this.seq
     w.now = this.now
@@ -151,6 +158,8 @@ export class World {
       started_at: this.started,
       facts: this.facts,
       roles: this.roles,
+      pages: this.pages,
+      lost: this.lost,
       external: [...this.external],
     }
   }
@@ -279,10 +288,13 @@ export class World {
     const unfit = this.algo.seatUnfit(this.run(), this.now, ask)
     if (unfit) checkWords(this, t, found, unfit.message)
     if (unfit?.message.includes('补填')) {
-      // 照着做得通才能这么说：真的是没登记，而且提问收得下。
+      // 照着做得通才能这么说：真的是没登记，提问收得下，填了以后也不会因为读不到页又被拒。
       const asking = this.algo.seatUnfit(this.run(), this.now, { ...ask, act: 'ask' })
-      if (found.model || asking !== null)
-        throw new Broken('让他补填也没用', `${unfit.message}（${asking?.message ?? found.model}）`)
+      const filled = { ...ask, role: { ...found, model: 'just-filled' } }
+      const again = this.algo.seatUnfit(this.run(), this.now, filled)
+      const still = again?.message.includes('读不到') ? again : asking
+      if (found.model || still)
+        throw new Broken('让他补填也没用', `${unfit.message}（${still?.message ?? found.model}）`)
     }
     return unfit?.code ?? null
   }
@@ -442,13 +454,6 @@ export class World {
 
 // ---------- 写下时查的 ----------
 
-const skippedIn = (w: World) =>
-  new Set(
-    w
-      .state()
-      .steps.filter((s) => s.state === 'skipped')
-      .map((s) => s.id),
-  )
 /** 和"不同模型"有关的步骤：自己写了要求，或者有步骤要求和它不同。 */
 const needsModel = (w: World, s: FlowWorkStep): boolean =>
   placeOfStep(w.def, s)?.different_models === true ||
@@ -461,13 +466,14 @@ const modelOf = (w: World, t: SimTask): string | undefined =>
 function checkGiven(w: World, t: SimTask): void {
   const at = `${t.step}.${t.seat} 给了 ${t.to}`
   const no = (why: string) => new Broken('指给了不合适的人', `${at}：${why}`)
+  const s = w.workStep(t.step)
   const r = w.roleOf(t.to)
   if (r === undefined) throw no('他已经不在了')
   if (!r.workspaces.includes(WS)) throw no('他不在这个项目里')
   if (r.can.length > 0) throw no('他能派活')
+  if (pagesOfStep(w.pages, s.id).some((p) => p.needs?.some((ws) => !r.workspaces.includes(ws))))
+    throw no('他读不到要读的页')
   if (w.external.has(t.id) && !r.reads_external) throw new Broken('给了读不了外部内容的人', at)
-  const s = w.workStep(t.step)
-  const skipped = skippedIn(w)
   const latest = (id: string) =>
     [1, 2, 3, 4, 5, 6, 7, 8].flatMap((seat) => w.latest(id, seat) ?? [])
   const beside = latest(s.id).filter(
@@ -479,15 +485,13 @@ function checkGiven(w: World, t: SimTask): void {
     if (others.some(didBy) || beside.some((x) => LIVE.includes(x.status) && x.to === t.to))
       throw no('另一份也是他的')
   }
-  const before = (ids: readonly string[] | undefined) =>
-    (ids ?? []).filter((id) => !skipped.has(id))
-  for (const id of before(s.not_by))
+  for (const id of s.not_by ?? [])
     if ([...w.tasks.values()].some((x) => x.step === id && didBy(x))) throw no(`他做过 ${id}`)
   if (!needsModel(w, s)) return
   if (!r.model) throw no('他没登记模型')
   const rivals = [
     ...(placeOfStep(w.def, s)?.different_models ? beside : []),
-    ...before(s.other_model).flatMap((id) => latest(id).filter((x) => x.status === 'done')),
+    ...(s.other_model ?? []).flatMap((id) => latest(id).filter((x) => x.status === 'done')),
   ]
   if (rivals.some((x) => modelOf(w, x) === r.model)) throw no(`${r.model} 已经有人用了`)
 }
@@ -655,7 +659,6 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
     const gone: string[] = []
     for (const up of s.after ?? []) {
       const step = steps.get(up)
-      if (step?.state === 'skipped') continue
       for (const seat of step?.seats ?? [])
         if (seat.submission_id !== null)
           now.push(key({ step: up, seat: seat.seat }, seat.submission_id))
@@ -675,7 +678,6 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
   function checkPeople(s: FlowWorkStep) {
     const good = (steps.get(s.id)?.seats ?? []).filter((x) => x.state === 'submitted')
     const by = (step: string, seat: number) => w.latest(step, seat)?.submissions.at(-1)
-    const ran = (id: string) => steps.get(id)?.state !== 'skipped'
     for (const seat of good) {
       const mine = by(s.id, seat.seat)
       if (needsModel(w, s) && mine?.model === undefined)
@@ -684,13 +686,11 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
         ...(placeOfStep(w.def, s)?.different_models
           ? good.filter((x) => x !== seat).map((x) => by(s.id, x.seat))
           : []),
-        ...(s.other_model ?? [])
-          .filter(ran)
-          .flatMap((id) =>
-            (steps.get(id)?.seats ?? [])
-              .filter((x) => x.state === 'submitted')
-              .map((x) => by(id, x.seat)),
-          ),
+        ...(s.other_model ?? []).flatMap((id) =>
+          (steps.get(id)?.seats ?? [])
+            .filter((x) => x.state === 'submitted')
+            .map((x) => by(id, x.seat)),
+        ),
       ]
       if (rivals.some((r) => r?.model === undefined || r.model === mine?.model))
         bad('同一个模型', `${s.id}.${seat.seat} 的 ${mine?.model}`)
@@ -698,9 +698,8 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
   }
 }
 
-/** 另一种算法核一遍：每一步是不是真的做完、该跳过、看过了。只看账本，不看 `readRun`。 */
+/** 另一种算法核一遍：每一步是不是真的做完、看过了。只看账本，不看 `readRun`。 */
 function checkDone(w: World, bad: (rule: Rule, message: string) => never): void {
-  const skipped = new Set<string>()
   const lastSubmitted = (step: string, seat: number) => {
     const t = w.latest(step, seat)
     return t?.status === 'done' ? t.submissions.at(-1) : undefined
@@ -716,25 +715,13 @@ function checkDone(w: World, bad: (rule: Rule, message: string) => never): void 
     const [s] = left.splice(i, 1)
     if (s === undefined) return
     checked.add(s.id)
-    const ups = (s.after ?? []).filter((id) => !skipped.has(id))
-    const [ref, value] = s.when ? (Object.entries(s.when)[0] as [string, string]) : ['', '']
-    const [on, field] = ref.split('.') as [string, string]
-    const seen = skipped.has(on) ? undefined : lastSubmitted(on, 1)?.choices[field]
-    const judge = w.def.steps.find((x) => x.id === on)
-    const back = judge && !isOwnerStep(judge) ? judge.back?.when : undefined
-    // 走到了这里还说要改，就是使用者说了就用这一版：按通过算。
-    const passed = back !== undefined && seen !== undefined && back[field] === seen
-    const met = ref === '' || (passed ? value !== seen : seen === value)
+    const ups = s.after ?? []
     const total = ups.reduce((n, id) => n + seatsOf(id), 0)
     const got = ups
       .flatMap((id) => Array.from({ length: seatsOf(id) }, (_, k) => lastSubmitted(id, k + 1)))
       .filter((x) => x !== undefined).length
     if (got < ((isOwnerStep(s) ? undefined : s.at_least) ?? total) && ups.length > 0)
       bad('没走完就结束', `${s.id} 的前面只到了 ${got} 份`)
-    if ((s.after?.length ?? 0) > 0 && (ups.length === 0 || !met)) {
-      skipped.add(s.id)
-      continue
-    }
     const decided = (op: string) =>
       w.facts.findLast(
         (f) =>
@@ -866,10 +853,10 @@ function clickThrough(from: World): void {
 export function goodChoices(step: FlowWorkStep, n: number): Record<string, string> {
   const fix = step.back ? Object.entries(step.back.when)[0] : undefined
   return Object.fromEntries(
-    Object.entries(step.gives).flatMap(([key, give]) => {
-      if (!Array.isArray(give)) return []
-      const name = key.replace('?', '')
-      const fine = give.filter((v) => !(fix && fix[0] === name && fix[1] === v))
+    step.gives.flatMap((give) => {
+      if (give.type !== 'choice') return []
+      const { name } = give
+      const fine = give.options.filter((v) => !(fix && fix[0] === name && fix[1] === v))
       return [[name, fine[n % fine.length] as string]]
     }),
   )

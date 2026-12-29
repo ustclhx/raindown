@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
+import { type FlowLive, flowLive, LIVE_PAGE, LIVE_PEOPLE } from './flow-live.ts'
 import { hubBrowser, sayTo } from './hub-browser.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, commitPrincipals, roleRecord, writePrincipal } from './roles-fixtures.ts'
@@ -18,11 +18,11 @@ const roots: string[] = []
 const clock = new FakeClock(new Date(2026, 11, 28, 10).getTime())
 let h: EntryHub
 let f: FlowLive
-let flow = ''
+let flow: Awaited<ReturnType<FlowLive['addFlow']>>
 
 const fileOf = (p: object) => ({
   kind: 'automated',
-  workspaces: [WS],
+  workspaces: [WS, 'ws/global'],
   max_active: 20,
   claim_minutes: 10_080,
   ...p,
@@ -34,19 +34,8 @@ beforeAll(async () => {
     hub: { clock },
   })
   commitPrincipals(h.home)
-  f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: LIVE_PEOPLE })
-  flow = await f.addFlow(
-    WS,
-    'three-drafts',
-    {
-      'who.writer.1': 'aa',
-      'who.writer.2': 'bb',
-      'who.writer.3': 'dd',
-      'who.lead.1': 'demo-bot',
-      'who.reviewer.1': 'bb',
-    },
-    { dd: 'model-d2' },
-  )
+  f = await flowLive({ url: h.hub.url, home: h.home, userToken: h.userToken, people: LIVE_PEOPLE })
+  flow = await f.addFlow(WS, LIVE_PAGE)
 }, 60_000)
 afterAll(async () => {
   await h?.hub.stop()
@@ -143,7 +132,7 @@ test('一次运行从有人提问、停下来到轮到你看：始终算一件�
   await f.decide(run, 'swap', { step: 'draft', seat: 1 }, { to: 'cc' })
   await everywhere([], [])
   await f.submit(await f.claim('cc'), '写好了', plan('cc'))
-  await f.submit(dd, '写好了', plan('dd'), 'model-d2')
+  await f.submit(dd, '写好了', plan('dd'))
   await f.submit(await f.claim('demo-bot'), '合好了', { plan: '# 合稿', choices: '取了一份' })
   await f.submit(await f.claim('bb'), '可以', { verdict: 'ok' })
   expect(await everywhere([run], ['轮到你看'])).toHaveLength(1)
@@ -152,7 +141,7 @@ test('一次运行从有人提问、停下来到轮到你看：始终算一件�
   const other = await f.start(flow, '写一份方案乙')
   await f.report(await f.claim('aa'), ask('丙要问的'))
   await everywhere([run, other], ['轮到你看', '丙要问的'])
-  await f.decide(run, 'seen', { step: 'read' })
+  await f.decide(run, 'seen', { step: 'confirm' })
   await everywhere([other], ['丙要问的'])
   await f.decide(other, 'stop')
   await everywhere([], [])
@@ -256,9 +245,6 @@ test('领了到时间没交：提醒上的按钮去那次运行，在那里换�
 }, 60_000)
 
 test('设置坏到了时限：提醒写明去修哪里，修好以后随清扫去掉这一句', async () => {
-  // 时限改成 1 小时：模拟的钟每 30 秒清扫一次，走满 24 小时太慢。
-  const at = join(h.home, 'config', 'flows', 'demo', `${flow.split('/').at(-1)}.yaml`)
-  writeFileSync(at, readFileSync(at, 'utf8').replace(/hours: \d+/, 'hours: 1'))
   const run = await f.start(flow, '写一份方案辛')
   const file = join(h.home, 'config', 'principals', 'aa.yaml')
   const good = readFileSync(file)
@@ -271,12 +257,13 @@ test('设置坏到了时限：提醒写明去修哪里，修好以后随清扫�
     for (let i = 0; i < 20 && !done(await said()); i++) await clock.advance(30_000)
   }
   writeFileSync(file, 'name: [')
-  await clock.advance(3_600_000)
+  // 模拟的钟每 30 秒清扫一次，走满 24 小时太慢。
+  await clock.sleep(24 * 3_600_000)
   await swept((body) => body !== undefined)
   expect(await said()).toContain('设置暂时读不出来：角色文件 config/principals/aa.yaml')
   writeFileSync(file, good)
   await swept((body) => !body?.includes('读不出来'))
-  expect(await said()).toContain('1 小时的时限')
+  expect(await said()).toContain('24 小时的时限')
   expect(await said()).not.toContain('读不出来')
   await f.decide(run, 'stop')
 }, 60_000)

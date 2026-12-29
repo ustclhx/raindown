@@ -149,11 +149,11 @@ playbooks:
 |---|---|---|
 | 取不到新快照，固定的内容还读得到 | 照收 | 照走 |
 | 固定的内容暂时读不出来 | 可重试的错误，不记 | 不推进，读得出来再走 |
-| 固定的内容丢了，或此刻没有权限 | 不收新的，可以报卡住；已经收下的重发仍回原来的回执 | 没领的那份停下，按"没有合适的人"处理 |
+| 固定的正文丢了，或此刻没有权限 | 不收新的，可以报卡住；已经收下的重发仍回原来的回执 | 没领的那份停下，按"没有合适的人"处理 |
 
-没领就失权的，运行停下写明是谁、读不到哪一页，本人能换成读得到的人；候补合格就照现有规则自动换上。历史丢了谁都读不到，写明只能停掉重开。页面改版、被取代、被删，或岗位名单后来改了，不算失权，照旧版走完。
+没领就失权的，运行停下写明是谁、读不到哪一页，本人能换成读得到的人；候补合格就照现有规则自动换上。历史丢了谁都读不到，写明只能停掉重开。领取之前、推进之前都现核正文在不在，不靠上次清扫的结果；停因里记下没了的是哪一页（`lost_page`），重启后看到的也一样。页面改版、被取代、被删，或岗位名单后来改了，不算失权，照旧版走完。
 
-读没读过按每次领取算：同一个角色放下再领，领取编号换了就要重读；退回重做而领取没换的不用。走完以后显示的是有效那次提交所属领取的读取记录，不会因为没有人在领就变成没读。
+读没读过按每次领取算：同一个角色重新领，领取编号换了就要重读；运行里退回重做、换人都是重新领，一律要重读；普通任务退回重做而领取没换的不用。走完以后显示的是有效那次提交所属领取的读取记录，不会因为没有人在领就变成没读。
 
 ### F5 自己开始
 
@@ -161,7 +161,7 @@ playbooks:
 
 **同一个计划时刻，`started` 和 `missed` 合计只有一条。** 号是 `every:<页>:<本地计划时刻>`，写在 `flow.started.key` 或 `flow.missed.key`。写入时账本在同一个事务里查这两种事件；重放时不再核，只照着投影。中枢用这个开头，本人的号不能用，总管的号照旧由中枢加上它的角色标识，谁也撞不到谁。
 
-写入前在同一段里重核：页面和固定的那几页没变、项目还开着、岗位和权限还合格。本人和总管开始时也一样；本人的请求带着他看到的那一版（各页版本加岗位的摘要），变了就不开，写好的字留着，请他重看。
+写入前在同一段里重核：页面和固定的那几页没变、项目还开着、岗位和权限还合格。本人和总管开始时也一样；本人的请求带着他看到的那一版（各页版本、岗位和每一步适用规范的摘要），变了就不开，写好的字留着，请他重看。
 
 到点时这一页在这个项目还有没走完的运行（包括停着等本人的），就记没开成；上一次已经走完就照常开，不管它是本人刚开的还是总管开的。"现在开一次"就是本人普通地开始一次，是新的一件，不顶替错过的那次。
 
@@ -297,21 +297,30 @@ playbooks:
 
 ```ts
 // core
-readSteps(page: Playbook): Result<StepGraph>                  // 保存时，没有人
-staff(graph: StepGraph, posts: Posts, roles): Result<FlowDefinition>  // 开始时，每步有人
-pinRun(snapshot, page, graph): Result<RunPinned>
-stepKnowledge(pinned: RunPinned, step: string): TaskKnowledge
-finalResult(definition, facts): Submission | null             // 唯一的取法
-runVerdict(definition, result): 'as_expected' | 'differs' | 'no_expectation' | 'no_result'
+playbook.graph: StepGraph | null                       // 保存时就编好，没有人；开普通任务或写坏了的是 null
+staff(graph, { workspace, posts, broken, roles, pages })
+  : { definition: FlowDefinition | null, problems: FlowProblem[], notes: FlowProblem[] }
+                                                       // 开始时，每步有人；全部问题一次给全，notes 是不挡开始的候补
+pinRun(snapshot, page, { workspace, today, creator }): Result<RunPinned>
+stepKnowledge(pinned, step): TaskKnowledge
+finalResult(run, state): FinalResult | null            // 唯一的取法；state 是 readRun 算出来的
+runVerdict(definition, result): RunVerdict
 builtinDeliverable(name: 'general' | 'triage' | 'review'): PinnedDeliverable
 
-// hub：三种开始走同一个
-startRun({ workspace, page, ask, key,
-  by: { kind: 'user', seen: string } | { kind: 'entry', role } | { kind: 'every', planned } })
-  : Result<{ run_id, created }>
-recordMissed({ workspace, page, key, reason }): Result<{ seq }>
-isLegacyRun(run_id): boolean        // 领取、清扫、候补、叫醒、收件箱都用它
-runPeople(workspace, page): string[]  // 用到的全部人，含候补；总管核名单用
+// hub（packages/hub/src/flows/types.ts）
+preview(workspace, page): Promise<Result<StartPreview>>  // 会是谁做、有什么要先处理的、这一版的编号 seen
+startRun({ workspace, page } & (                       // 三种开始走同一个
+  | { by: { kind: 'user' }, ask, key, seen? }          // 看过页面的带 seen，变了不开；命令行可以不带
+  | { by: { kind: 'entry', role }, ask, key }
+  | { by: { kind: 'every', planned } }                 // 要求和号由它自己写
+)): Promise<Result<{ run_id, created }>>
+startedWith(workspace, key): { run_id, page, ask, seen? } | null  // 这个号开过的那一次
+sameStart(prior, { page, ask, seen })                  // 同一个号再来算不算同一次；开始和建任务共用
+recordMissed({ workspace, page, planned, reason, detail? }): Result<{ seq }>
+isLegacyRun(run_id): boolean                           // 领取、清扫、候补、叫醒、收件箱都用它
+runPeople(workspace, page): Promise<Result<string[]>>  // 用到的全部人，含候补；总管核名单用
+// 项目文件里的岗位和开关（packages/core/src/workspaces-write.ts），改一项、保留注释
+readWorkspaceItemsSync(home, ref), saveWorkspaceItem(home, ref, edit, seen, check)  // 写之前先核这一项
 
 // 建任务的回执两种，客户端和生成的模式一起改
 { task, created } | { run_id, created }

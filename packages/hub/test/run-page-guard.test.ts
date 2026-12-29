@@ -30,7 +30,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'delivery/evidence.ts: ensure': '中枢查完了自动完成',
   'delivery/expiry.ts: writeClaimExpiry': '中枢写的到期',
   'delivery/norm-review.ts: afterReview':
-    '规范复核都核完了，中枢完成或退回原任务；工作流的步骤不开复核',
+    '规范复核都核完了，中枢完成或退回原任务；工作流不带要由角色核的规范',
   'delivery/norm-review.ts: lapseReview': '中枢收掉到时间的规范复核',
   'delivery/norm-review.ts: dropReviews': '原任务处理了，中枢收掉它没结束的规范复核',
   'delivery/service.ts: report': '做这张的人上报',
@@ -41,6 +41,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'delivery/service.ts: trialFinishDrafts': '试单没有来源',
   'flows/apply-moves.ts: flowDrafts（认不出写的是哪种事件）': '中枢照算法推进工作流',
   'flows/apply-moves.ts: swapDraft': '就是运行页上的换人',
+  'flows/service.ts: stopLegacy': '就是运行页上的停掉，升级前开始的',
 }
 
 type Fn = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression
@@ -93,7 +94,8 @@ function unasked(text: string, file = 'x.ts'): string[] {
     for (let p: ts.Node | undefined = n; p !== undefined; p = p.parent) {
       if (!isFn(p)) continue
       const name = nameOf(p)
-      if (name !== null && !/^create[A-Z].*(Service|Reactor|Automation)$/.test(name)) found = name
+      if (name !== null && !/^create[A-Z].*(Service|Reactor|Automation|Runtime)$/.test(name))
+        found = name
     }
     return found
   }

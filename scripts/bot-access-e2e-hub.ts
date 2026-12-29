@@ -5,7 +5,7 @@
  *
  * - 时钟起点取 `RAINDOWN_E2E_CLOCK_START`（毫秒）；之后只在测试发来指令时前进。
  * - 标准输入每行一条指令：`advance <毫秒> <标签>` 推进时钟（期间到点的定时器依次执行完），
- *   完成后在标准输出写 `advanced <标签>`。
+ *   完成后在标准输出写 `advanced <标签>`；`sleep <毫秒> <标签>` 像电脑睡了一觉，到期的醒来各走一次。
  * - 就绪后在标准输出写一行 `ready <地址>`；收到 SIGTERM / SIGINT 照常停机后退出。
  * - 中枢日志照生产写法打到标准错误；测试把它留在临时目录里，不打印。
  */
@@ -34,11 +34,11 @@ process.stdout.write(`ready ${hub.url}\n`)
 const lines = createInterface({ input: process.stdin })
 let queue = Promise.resolve()
 lines.on('line', (line) => {
-  const m = /^advance (\d+) (\S+)$/.exec(line.trim())
+  const m = /^(advance|sleep) (\d+) (\S+)$/.exec(line.trim())
   if (!m) return
-  const [ms, tag] = [Number(m[1]), m[2]]
+  const [how, ms, tag] = [m[1] as 'advance' | 'sleep', Number(m[2]), m[3]]
   queue = queue.then(async () => {
-    await clock.advance(ms)
+    await clock[how](ms)
     process.stdout.write(`advanced ${tag}\n`)
   })
 })

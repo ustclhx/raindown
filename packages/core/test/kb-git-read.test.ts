@@ -6,6 +6,7 @@ import { git } from '../src/git.ts'
 import {
   blobObjectId,
   listTreeAtCommit,
+  readAddedAt,
   readFileAt,
   readHeadCommit,
   readPathChanges,
@@ -224,6 +225,29 @@ test('brain 不是仓库时不读上级仓库的 HEAD 和树', async () => {
     readTreeId(nested, c1, 'skills/hello', opts),
   ]))
     expect(!result.ok && result.error.code).toBe('git_failed')
+})
+
+describe('一个文件最近一次从没有到有', () => {
+  test('改过不算，删了又用同名重建的算重建那次；没有过的是空的', async () => {
+    const dir = tempDir()
+    await run(dir, ['init', '-q', '-b', 'main'])
+    const path = 'skills/daily/SKILL.md'
+    const on = async (day: string, change: () => void) => {
+      change()
+      await run(dir, ['add', '-A'])
+      const env = { ...ENV, GIT_COMMITTER_DATE: `${day}T12:00:00Z` }
+      const r = await git(dir, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x'], { env })
+      if (r.code !== 0) throw new Error(r.stderr)
+      const at = await readAddedAt(dir, await run(dir, ['rev-parse', 'HEAD']), path, opts)
+      if (!at.ok) throw new Error(at.error.message)
+      return at.data === null ? null : new Date(at.data).toISOString().slice(0, 10)
+    }
+    expect(await on('2026-12-01', () => put(dir, 'norms/a.md', '甲\n'))).toBeNull()
+    expect(await on('2026-12-02', () => put(dir, path, '第一版\n'))).toBe('2026-12-02')
+    expect(await on('2026-12-03', () => put(dir, path, '第二版\n'))).toBe('2026-12-02')
+    await on('2026-12-04', () => rmSync(join(dir, path)))
+    expect(await on('2026-12-05', () => put(dir, path, '第二版\n'))).toBe('2026-12-05')
+  })
 })
 
 describe('知识文件最近被哪几次提交改过', () => {

@@ -13,7 +13,6 @@ import { type Algo, REAL, RULES, type Rule } from './flow-sim.ts'
 interface Break {
   rule: Rule
   what: string
-  file?: 'next' | 'check'
   from: string
   to: string
 }
@@ -54,12 +53,6 @@ const BREAKS: Break[] = [
     what: '序号从事实里取最大的，不是账本给的：旧页面还能点',
     from: 'seq: run.seq,',
     to: 'seq: run.facts.at(-1)?.seq ?? 0,',
-  },
-  {
-    rule: '没走完就结束',
-    what: '先判跳过再判够不够：复核没成，看它结论的下一步被跳过',
-    from: 'if (!step.begun && !step.seen && reachable < needed(step, ups))',
-    to: 'if (step.ups.every(settled) && !holds(walk, step)) skipped.add(step)\n    else if (!step.begun && !step.seen && reachable < needed(step, ups))',
   },
   {
     rule: '没走完就结束',
@@ -129,10 +122,9 @@ const BREAKS: Break[] = [
   },
   {
     rule: '轮到使用者看却没有稿',
-    what: '保存时不查要看的那一步会不会跳过',
-    file: 'check',
-    from: 'if (!surelyRan({ ...def, steps: all }, s, id))',
-    to: 'if (false as boolean)',
+    what: '前面还没做完就轮到使用者看',
+    from: 'else if (step.ups.every(settled)) turn.add(step)',
+    to: 'else if (step.work === null || step.ups.every(settled)) turn.add(step)',
   },
   {
     rule: '给了读不了外部内容的人',
@@ -177,6 +169,12 @@ const BREAKS: Break[] = [
     to: '',
   },
   {
+    rule: '指给了不合适的人',
+    what: '不查要读的页读不读得到',
+    from: 'if (closed !== undefined)',
+    to: 'if (closed !== undefined && w.steps.length > 99)',
+  },
+  {
     rule: '没登记模型就收了稿',
     what: '没登记模型的照收',
     from: "if (!role.model) return act === 'ask' ? null : { ...own('还没填用的是什么模型'), register: true }",
@@ -195,12 +193,6 @@ const BREAKS: Break[] = [
     to: 'if (before && !role.reads_external)',
   },
   {
-    rule: '停因没有能解除它的动作',
-    what: '跳过的步骤也拿来核模型',
-    from: 'x.work !== null && !s.out.has(x))',
-    to: 'x.work !== null)',
-  },
-  {
     rule: '都配合也走不完',
     what: '重做过的稿子，看过了点不了',
     from: "if (d.op === 'seen') return stepState(s, step) === 'owner_turn' ? null",
@@ -213,22 +205,10 @@ const BREAKS: Break[] = [
     to: '` + why.why',
   },
   {
-    rule: '没走完就结束',
-    what: '说了就用这一版，看它结论的下一步仍按要改算',
-    from: 'if (key === field) return value !== fix',
-    to: '',
-  },
-  {
     rule: '点来点去解不开',
     what: '给一格选好人，旁边选好的又变回原来那位',
     from: "if (decision.op === 'swap' && seat.state === 'waiting') assign(seat, decision.to)",
     to: "if (decision.op === 'swap' && seat.state === 'waiting') {\n    for (const x of step.seats) if (x.state === 'waiting') x.who = x.tried[0] as string\n    assign(seat, decision.to)\n  }",
-  },
-  {
-    rule: '点了没有生效',
-    what: '边走边算哪些跳过：页面核对时知道，真正选人时还不知道',
-    from: '!s.out.has(x))',
-    to: '!s.skipped.has(x))',
   },
   {
     rule: '写下后还有事可做',
@@ -245,10 +225,6 @@ const BREAKS: Break[] = [
 ]
 /** 有几条要改两处才算弄坏。 */
 const ALSO: Record<string, [from: string, to: string]> = {
-  '边走边算哪些跳过：页面核对时知道，真正选人时还不知道': [
-    "if (seat.state !== 'failed') return unfit(s, step, seat, role, 'take')",
-    "if (seat) return unfit(s, step, seat, role, 'take')",
-  ],
   '记在算法自己身上，不从事实里算': ['deadline: w.deadline,', 'deadline: w.deadline + calls++,'],
   '已经带了外部内容，还因为后面的人不能读而拦': [
     'if (after && !before && role.reads_external)',
@@ -274,15 +250,14 @@ const swapOnce = (text: string, from: string, to: string): string => {
 }
 
 async function broken(b: Break): Promise<Algo> {
-  const file = b.file ?? 'next'
-  let text = swapOnce(readFileSync(new URL(`${file}.ts`, SRC), 'utf8'), b.from, b.to)
+  let text = swapOnce(readFileSync(new URL('next.ts', SRC), 'utf8'), b.from, b.to)
   const also = ALSO[b.what]
   if (also) text = swapOnce(text, ...also)
   text = text.replace(/from '(\.[^']+)'/g, (_, path: string) => `from '${new URL(path, SRC).href}'`)
   // 一个版本一个目录：Bun 记着目录里有过哪些文件，后写进去的找不到。
   const dir = mkdtempSync(join(tmpdir(), 'flow-broken-'))
   dirs.push(dir)
-  const out = join(dir, `${file}.ts`)
+  const out = join(dir, 'next.ts')
   writeFileSync(out, text)
   return { ...REAL, ...((await import(out)) as Partial<Algo>) }
 }

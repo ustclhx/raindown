@@ -1,16 +1,13 @@
 import {
   type FlowWorkStep,
   isOwnerStep,
-  type KnowledgeSnapshot,
-  localDate,
   type Moves,
-  ok,
   type Principal,
-  type Result,
   type RunFacts,
+  type RunPinned,
   roleActor,
   stepDeliverable,
-  taskKnowledgeOf,
+  stepKnowledge,
   type WakePlan,
 } from '@raindown/core'
 import { awaitPickupOf } from '../delivery/await-pickup.ts'
@@ -22,24 +19,18 @@ import { generateTaskId } from '../ledger/tasks.ts'
 /** 等多久只看是不是工作流的任务。 */
 const FLOW_TASK = { basis: { kind: 'flow' } } as const
 
-/** 建单要用、得先异步读好的：知识库快照和此刻的策略版本。 */
-export interface FlowMaterials {
-  knowledge: KnowledgeSnapshot
-  policyVersion: string
-}
-
 /**
  * 把算法说的接下来做什么换成账本事件（add-flows 4.3），都由 `hub` 写。次序是定死的：先停掉不算数的，再清停因、
  * 记停因，然后重做、换候补、建新的，最后才是运行结束：账本不收"结束了还有没做完的任务"。
  */
 export function flowDrafts(
-  run: RunFacts,
+  run: RunFacts & { pinned: RunPinned },
   moves: Moves,
-  materials: FlowMaterials,
+  policyVersion: string,
   roles: readonly Principal[],
   at: number,
-): Result<EventInput[]> {
-  const { run_id, workspace, definition } = run
+): EventInput[] {
+  const { run_id, workspace, definition, pinned } = run
   const flow = (type: string, payload: object) =>
     ({ type, workspace, payload: { run_id, ...payload } }) as EventInput
   const task = (type: string, task_id: string, payload: object) =>
@@ -56,28 +47,21 @@ export function flowDrafts(
     const step = definition.steps.find(
       (s): s is FlowWorkStep => s.id === id && !isOwnerStep(s),
     ) as FlowWorkStep
-    const deliverable = stepDeliverable(definition.id, step)
-    const knowledge = taskKnowledgeOf(materials.knowledge, {
-      workspace,
-      deliverable,
-      today: localDate(new Date(at)),
-      creator: { kind: 'hub' },
-    })
-    if (!knowledge.ok) return knowledge
     created.push(
       basisTaskCreated(generateTaskId(at), {
         workspace,
         goal: step.goal,
-        deliverable,
+        deliverable: stepDeliverable(step),
+        playbook: definition.id,
         role: to,
-        policyVersion: materials.policyVersion,
-        knowledge: knowledge.data,
+        policyVersion,
+        knowledge: stepKnowledge(pinned, id),
         basis: { kind: 'flow', run_id, step: id, seat, round, inputs, missing },
         wakePlan: plan(to),
       }),
     )
   }
-  return ok([
+  return [
     ...moves.cancel.map((id) => task('task.cancelled', id, {})),
     ...moves.clear.map((pause) => flow('flow.pause_cleared', pause)),
     ...moves.pause.map((pause) => flow('flow.paused', pause)),
@@ -87,7 +71,7 @@ export function flowDrafts(
     ...moves.backup.map(({ task_id, to }) => requeued(task_id, to, { reason: 'flow_backup' })),
     ...created,
     ...(moves.finish === null ? [] : [flow('flow.ended', { how: moves.finish })]),
-  ])
+  ]
 }
 
 /**

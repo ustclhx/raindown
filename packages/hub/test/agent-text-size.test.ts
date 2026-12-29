@@ -10,7 +10,7 @@ import {
   writeSampleKnowledge,
 } from './agent-text-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
-import { filledIn, flowHome, openFlowHub } from './flow-hub-fixtures.ts'
+import { flowHome, openFlowHub, type PageStep, threeDrafts } from './flow-hub-fixtures.ts'
 import { hubBrowser, sayTo } from './hub-browser.ts'
 import { callMsg, type EntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
@@ -301,18 +301,18 @@ test('工作流的一步：说明里的结构不超过上限，普通任务一�
   const f = await openFlowHub(await flowHome([ws], people))
   try {
     const [draft, merge, review] = ['draft', 'merge', 'review'].map((s) => s.padEnd(20, 'x'))
-    const def = filledIn(
-      'three-drafts',
-      { writer: writers, lead: [lead], reviewer: [reviewer] },
-      { limits: { hours: 24, parallel: 8 } },
-    )
+    const page = threeDrafts({
+      posts: { writer: writers, lead: [lead], reviewer: [reviewer] },
+      limits: { hours: 24, parallel: 8 },
+    })
+    const first = page.steps[0] as PageStep
+    first.copies = 8
     const rename = (text: string) =>
       text
         .replaceAll('"draft"', `"${draft}"`)
         .replaceAll('"merge"', `"${merge}"`)
         .replaceAll('"review"', `"${review}"`)
-        .replaceAll('"merge.plan"', `"${merge}.plan"`)
-    const run = await f.start(ws, JSON.parse(rename(JSON.stringify(def))))
+    const run = await f.start(ws, JSON.parse(rename(JSON.stringify(page))))
     const [m, r] = [merge as string, review as string]
     for (const n of writers.keys()) await f.submit(run, draft as string, n + 1)
     await f.submit(run, m)

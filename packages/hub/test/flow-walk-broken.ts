@@ -7,11 +7,7 @@ const BREAKS: Break<WalkRule>[] = [
     rule: '该走的没走',
     what: '交了结果，下一步没有一起写',
     edits: [
-      [
-        'flows/service.ts',
-        'return draftsNow(factsOf(run_id, people, pending) as RunFacts, roles, made, when)',
-        'return ok([])',
-      ],
+      ['flows/service.ts', 'return ok(draftsNow(facts, roles, policy, when))', 'return ok([])'],
     ],
   },
   {
@@ -191,13 +187,13 @@ const BREAKS: Break<WalkRule>[] = [
   },
   {
     rule: '服务出错',
-    what: '连着两步都是使用者来看，后一步的提醒算不出编号',
-    near: 21,
+    what: '轮到使用者看，提醒算不出编号',
+    near: 2,
     edits: [
       [
         'flows/service.ts',
-        "f.decision.op === 'seen' && after.includes(f.decision.step)",
-        "f.decision.op === 'seen' && after.length > 99",
+        'inputs.some((i) => i.submission_id === f.submission_id)',
+        'inputs.length > 99',
       ],
     ],
   },
@@ -256,7 +252,7 @@ const BREAKS: Break<WalkRule>[] = [
   {
     rule: '到时没催',
     what: '没登记通知的人不催',
-    near: 2,
+    near: 104,
     edits: [
       [
         'wake/service.ts',
@@ -269,7 +265,7 @@ const BREAKS: Break<WalkRule>[] = [
     rule: '读不出来当成人不在了',
     what: '设置读不出来，照样当成人不合适',
     near: 2,
-    edits: [['flows/service.ts', '...(unreadable.length > 0 ? { unreadable } : {})', '']],
+    edits: [['flows/service.ts', '...(unreadable.length > 0 ? { unreadable } : {}),', '']],
   },
   {
     rule: '到了时限没停',
@@ -278,15 +274,15 @@ const BREAKS: Break<WalkRule>[] = [
     edits: [
       [
         'flows/service.ts',
-        'if (!stuck(run_id)) continue',
-        'if (!stuck(run_id) || factsOf(run_id)?.unreadable) continue',
+        'if (made.ok && !stuck(run_id, made.data.lost)) continue',
+        'if (made.ok && (!stuck(run_id, made.data.lost) || factsOf(run_id)?.unreadable)) continue',
       ],
     ],
   },
   {
     rule: '日报带出了工作流',
     what: '日报里不记算进了工作流',
-    near: 4,
+    near: 102,
     edits: [
       [
         'reports/daily.ts',

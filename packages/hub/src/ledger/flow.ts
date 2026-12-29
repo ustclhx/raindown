@@ -1,5 +1,5 @@
 import {
-  type FlowDefinition,
+  type EventOf,
   type FlowFact,
   type FlowInput,
   type FlowMissing,
@@ -9,27 +9,30 @@ import {
   type NormalizedField,
   parseRoleActor,
   type RunFacts,
+  type RunPinned,
   type SqlValue,
   type Statement,
   samePause,
-  type UncheckedNorm,
 } from '@raindown/core'
 import type { SettleOutcome } from '../delivery/hooks.ts'
 import type { FlowRunRow } from '../flows/types.ts'
-import { uncheckedInStep } from './norm-reviews.ts'
 import { FLOW_EVENTS_WHERE } from './schema.ts'
 
 /**
- * 工作流运行在账本里的投影和读法（add-flows 3.2）。`flow_runs` 只由五种 `flow.*` 事件得出；
+ * 工作流运行在账本里的投影和读法（add-flows 3.2）。`flow_runs` 只由 `flow.*` 事件得出；
  * 走到哪了由 `flowFacts` 给的事实现算。读法只给中枢自己推进和使用者的页面，不直接给角色。
  */
 
 // ---------- 投影 ----------
 
-type RawRun = Omit<FlowRunRow, 'pauses'> & { pauses: string }
-const rowOf = (r: RawRun): FlowRunRow => ({ ...r, pauses: JSON.parse(r.pauses) as FlowPause[] })
+type RawRun = Omit<FlowRunRow, 'pauses' | 'legacy'> & { pauses: string; legacy: number }
+const rowOf = (r: RawRun): FlowRunRow => ({
+  ...r,
+  legacy: r.legacy === 1,
+  pauses: JSON.parse(r.pauses) as FlowPause[],
+})
 const RUN_COLUMNS =
-  'r.run_id, r.workspace, r.flow_id, r.state, r.started_seq, r.seats, r.pauses, r.ended_seq'
+  'r.run_id, r.workspace, r.flow_id, r.state, r.started_seq, r.seats, r.legacy, r.pauses, r.ended_seq'
 
 /** 由 `apply.ts` 对每条事件调用；不是工作流的事件不管。 */
 export function createFlowApplier(stmt: (sql: string) => Statement): (e: LedgerEvent) => void {
@@ -46,14 +49,15 @@ export function createFlowApplier(stmt: (sql: string) => Statement): (e: LedgerE
     switch (e.type) {
       case 'flow.started':
         stmt(
-          `INSERT INTO flow_runs (run_id, workspace, flow_id, state, started_seq, seats, pauses)
-           VALUES (?, ?, ?, 'running', ?, ?, '[]')`,
+          `INSERT INTO flow_runs (run_id, workspace, flow_id, state, started_seq, seats, legacy, pauses)
+           VALUES (?, ?, ?, 'running', ?, ?, ?, '[]')`,
         ).run(
           e.payload.run_id,
           e.workspace ?? null,
           e.payload.flow_id,
           e.seq,
           flowSeats(e.payload.definition),
+          'pinned' in e.payload ? 0 : 1,
         )
         return
       case 'flow.paused': {
@@ -92,14 +96,14 @@ export const findRun = (q: FlowQuery, run_id: string): FlowRunRow | null => {
   return row === undefined ? null : rowOf(row)
 }
 
-/** 开跑那一刻固定下来的定义。 */
-export const definitionOf = (q: FlowQuery, run: FlowRunRow): FlowDefinition =>
+/** 开始那一条写的；升级前的没有 `pinned`。 */
+export const startedOf = (q: FlowQuery, run: FlowRunRow): EventOf<'flow.started'>['payload'] =>
   JSON.parse(
-    q.get<{ definition: string }>(
-      `SELECT json_extract(payload_json, '$.definition') AS definition FROM events WHERE seq = ?`,
+    q.get<{ payload: string }>(
+      'SELECT payload_json AS payload FROM events WHERE seq = ?',
       run.started_seq,
-    )?.definition as string,
-  ) as FlowDefinition
+    )?.payload as string,
+  )
 
 /**
  * 这次运行和它全部任务最新一条事件的序号，只看 `bound` 之前的。检查结果、自动完成这些不转成事实的也算；
@@ -128,23 +132,17 @@ export type FlowPending = { at: number } & (
   | { kind: 'report'; task_id: string; outcome: SettleOutcome }
 )
 
-/** 除角色以外的事实；角色由调用方此刻读好再放进来。`external` 按建的先后排。 */
-export type LedgerRunFacts = Omit<RunFacts, 'roles'>
+/** 只看账本的事实；角色和读不读得到固定的页，由调用方此刻读好再放进来。`external` 按建的先后排。 */
+export type LedgerRunFacts = Omit<RunFacts, 'roles' | 'pages' | 'lost'> & { pinned: RunPinned }
 
 const choicesOf = (fields: readonly NormalizedField[]): Record<string, string> =>
   Object.fromEntries(fields.flatMap((f) => (f.type === 'choice' ? [[f.name, f.choice]] : [])))
-
-const uncheckedPart = (e: LedgerEvent | undefined): { unchecked?: UncheckedNorm[] } => {
-  const found = e?.type === 'task.created' ? uncheckedInStep(e.payload.knowledge) : []
-  return found.length === 0 ? {} : { unchecked: found }
-}
 
 /** 逐条转成事实。`external` 记着每张任务到这一条为止累计的外部标记，和投影里的规则相同。 */
 function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFact[] {
   const facts: FlowFact[] = []
   /** 每个位置此刻最新的一张。 */
   const latest = new Map<string, string>()
-  const created = new Map<string, LedgerEvent>()
   const inherit = (id: string, inputs: readonly FlowInput[], missing: readonly FlowMissing[]) => {
     const absent = missing.map((m) => latest.get(`${m.step}/${m.seat}`))
     if (
@@ -160,7 +158,6 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
         const basis = e.payload.basis
         if (basis?.kind !== 'flow') break
         if (e.payload.provenance !== undefined) external.add(task.task_id)
-        created.set(task.task_id, e)
         const { step, seat, round, inputs, missing } = basis
         inherit(task.task_id, inputs, missing)
         latest.set(`${step}/${seat}`, task.task_id)
@@ -188,7 +185,6 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
           choices: choicesOf(p.fields),
           model: p.model ?? null,
           external: external.has(task.task_id),
-          ...uncheckedPart(created.get(task.task_id)),
         })
         break
       }
@@ -262,6 +258,9 @@ export interface FlowReads {
     limit?: number
   }): FlowRunRow[]
   flowSeatsBetween(workspace: string, fromIso: string, toIso: string): number
+  isLegacyRun(run_id: string): boolean
+  flowRunSeq(run_id: string): number
+  flowTasks(run_id: string): string[]
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
 }
 
@@ -277,7 +276,6 @@ export function createFlowReads(
     run_id: string,
     p: FlowPending,
     external: ReadonlySet<string>,
-    events: readonly LedgerEvent[],
   ): { facts: FlowFact[]; seq: number } => {
     let seq = q.nextSeq()
     if (p.kind === 'decided')
@@ -300,7 +298,6 @@ export function createFlowReads(
       return { facts, seq }
     }
     const s = outcome.submission
-    const created = events.find((e) => e.type === 'task.created' && e.task_id === task_id)
     facts.push({
       ...own,
       kind: 'submitted',
@@ -308,7 +305,6 @@ export function createFlowReads(
       choices: choicesOf(s.fields),
       model: s.model ?? null,
       external: external.has(task_id) || s.external,
-      ...uncheckedPart(created),
     })
     // 后面紧跟检查结果和自动完成：工作流的任务交了当场就判完（D2）。
     return { facts, seq: seq + 2 }
@@ -344,9 +340,17 @@ export function createFlowReads(
         fromIso,
         toIso,
       )?.n ?? 0,
+    isLegacyRun: (run_id) => findRun(q, run_id)?.legacy === true,
+    flowRunSeq: (run_id) => runSeq(q, run_id, q.nextSeq()),
+    flowTasks: (run_id) =>
+      q
+        .all<{ id: string }>('SELECT id FROM tasks WHERE flow_run = ? ORDER BY created_seq', run_id)
+        .map((t) => t.id),
     flowFacts(run_id, pending) {
       const run = findRun(q, run_id)
       if (run === null) return null
+      const started = startedOf(q, run)
+      if (!('pinned' in started)) return null
       const events = q.events(
         `SELECT * FROM events
           WHERE ${FLOW_EVENTS_WHERE} AND json_extract(payload_json, '$.run_id') = ?
@@ -359,7 +363,7 @@ export function createFlowReads(
       )
       const external = new Set<string>()
       const facts = toFacts(events, external)
-      const more = pending === undefined ? null : pendingFacts(run_id, pending, external, events)
+      const more = pending === undefined ? null : pendingFacts(run_id, pending, external)
       const marking =
         pending?.kind === 'report' &&
         (pending.outcome.kind === 'failed'
@@ -370,7 +374,8 @@ export function createFlowReads(
       return {
         run_id,
         workspace: run.workspace,
-        definition: definitionOf(q, run),
+        definition: started.definition,
+        pinned: started.pinned,
         seq: more?.seq ?? (events.at(-1)?.seq as number),
         started_at: Date.parse(events[0]?.ts as string),
         facts: more === null ? facts : [...facts, ...more.facts],

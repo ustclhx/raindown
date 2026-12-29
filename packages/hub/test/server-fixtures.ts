@@ -71,6 +71,12 @@ export class FakeClock implements HubClock {
   get pending() {
     return this.timers.size
   }
+  /** 像电脑睡了一觉：中间的都没走，到期的醒来各走一次。 */
+  async sleep(ms: number) {
+    this.time += ms
+    for (const t of this.timers.values()) t.at = Math.max(t.at, this.time)
+    await this.advance(0)
+  }
   async advance(ms: number) {
     const target = this.time + ms
     for (;;) {

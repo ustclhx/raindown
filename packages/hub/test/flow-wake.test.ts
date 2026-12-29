@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
-import type { FlowDefinition } from '@raindown/core'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
 import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
 import {
   type FlowHubOptions,
+  type FlowPage,
   flowBench,
   HOUR,
+  type PageStep,
   PEOPLE,
   type Person,
   sideBySide,
@@ -57,7 +58,7 @@ async function hub(o: FlowHubOptions = {}) {
     },
   }
 }
-const limited = (parallel: number, over: Partial<FlowDefinition> = {}) =>
+const limited = (parallel: number, over: Partial<FlowPage> = {}) =>
   threeDrafts({ limits: { hours: 24, parallel }, ...over })
 
 beforeAll(() => {
@@ -132,12 +133,14 @@ test('换人空出来的位置，先叫排在前面的；换上来的等下一�
 }, 20_000)
 
 /** 八个位置、同时做一个的一步，之后合稿。 */
-const eight = (): FlowDefinition => {
-  const def = limited(1)
+const eight = (): FlowPage => {
+  const page = limited(1)
+  const [draft, ...rest] = page.steps as [PageStep, ...PageStep[]]
   return {
-    ...def,
-    places: { ...def.places, writer: { who: EIGHT, different_models: true } },
-  } as FlowDefinition
+    ...page,
+    posts: { ...page.posts, writer: EIGHT },
+    steps: [{ ...draft, copies: 8 }, ...rest],
+  }
 }
 
 test('八个位置同时做一个：每人恰好叫一次，来了都领得到', async () => {
@@ -209,7 +212,7 @@ test('催领从轮到那一刻起算；重启沿用，按那一轮回收', async
 
 test('没登记通知的也按轮次：没轮到的不催，叫不到的 5 分钟后让给下一个', async () => {
   const { h, nth } = await hub()
-  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP] }
+  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP, 'ws/global'] }
   h.edit('aa', {})
   const run = await h.start(APP, limited(1))
   h.wake?.refreshSlots()
@@ -351,7 +354,7 @@ const reminded = async (h: Pick<Hub, 'store' | 'wake'>) => {
 
 test('没登记通知的人轮到了也催，从轮到那一刻算；没轮到的不催', async () => {
   const { h, nth } = await hub()
-  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP], claim_minutes: 120 }
+  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP, 'ws/global'], claim_minutes: 120 }
   h.edit('aa', {})
   const run = await h.start(APP, limited(1))
   h.wake?.refreshSlots()

@@ -45,6 +45,7 @@ import {
   playbookIssues,
   playbookProblemText,
   playbookRefProblems,
+  playbookWorkKinds,
 } from '../kb/playbook.ts'
 import { checkSkillFolderSize, isCurrent, validateKbFile } from '../kb/schema.ts'
 import { entryVisible, supersededById, supersededProblem } from '../kb/superseded.ts'
@@ -519,17 +520,15 @@ const playbookWorks = (entries: readonly TrustedEntry[]): NormWork[] =>
   entries.flatMap((e) => {
     if (e.tier !== 'skill') return []
     const { text, body, header } = e
-    const run = parsePlaybook({ text, body, description: header.description })?.deliverable
-    return run
-      ? [
-          {
-            label: `做法 ${header.name}`,
-            kind: run.name,
-            workspace: e.workspaces[0],
-            required: requiredFieldsOf(run.spec),
-          },
-        ]
-      : []
+    const book = parsePlaybook({ text, body, header })
+    return book === null
+      ? []
+      : playbookWorkKinds(book).map(({ step, kind, spec }) => ({
+          label: `做法 ${header.name}${step === null ? '' : ` 的 ${step.id} 这一步`}`,
+          kind,
+          workspace: e.workspaces[0],
+          required: requiredFieldsOf(spec),
+        }))
   })
 
 /**
@@ -686,7 +685,7 @@ async function playbookProblem(
   const self = trustedEntryOf(kbFilePath(id), utf8(after))
   if (!self.ok || self.entry.tier !== 'skill') return ok(null)
   const { header, body } = self.entry
-  const book = parsePlaybook({ text: after, body, description: header.description })
+  const book = parsePlaybook({ text: after, body, header })
   if (book === null) return ok(null)
   const find = await entryFinder(home, opts)
   if (!find.ok) return find

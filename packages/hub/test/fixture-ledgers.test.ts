@@ -16,6 +16,7 @@ const DIGESTS: Readonly<Record<string, string>> = {
   'before-playbook/ledger.db': 'e309ae0af1a9e0e5257bf1b7871ebeec992d9659b12d3667b5437447041c4944',
   'claims-v1/ledger.db': '0131aedc1707098bc3b11691170d08d3c2a3224b2eb1b457f305e7af79e978b7',
   'claims-v2/ledger.db': 'e712843da4d93201a20067567292afe767d8c42a33c3ff8ff3e53406adfff218',
+  'flows-v1/ledger.db': '019fdba6f51860a43b594dec54142a35e52e442037aa8febc824164c95f629c2',
   'ledger-v1/empty/ledger.db': '4af8b3ba04137419461bef60722b56f9a63b96da3f3c55771b63452679133afe',
   'ledger-v1/empty/ledger.db-shm':
     'fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb',

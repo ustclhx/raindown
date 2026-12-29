@@ -163,24 +163,18 @@ test('读出来确实不在了才停；弄坏的是不相干的人不影响', as
   expect(items(h)).toHaveLength(1)
 })
 
-test('读不出来时开跑、保存、选人都说明原因，不说人不在了', async () => {
+test('读不出来时看能不能开始、开始都说明原因，不说人不在了', async () => {
   const { h } = await hub()
-  const saved = await h.service.save(APP, threeDrafts(), null)
-  if (!saved.ok) throw new Error(saved.error.message)
+  await h.prepare(APP, threeDrafts())
   const go = () =>
-    h.service.start({
-      workspace: APP,
-      flow: 'three-drafts',
-      version: saved.data.version,
-      ask: '写一份',
-      key: 'k1',
+    h.runtime.startRun({
+      ...{ workspace: APP, page: 'three-drafts', by: { kind: 'user' } },
+      ...{ ask: '写一份', key: 'k1' },
     })
   for (const how of ['项目文件只写了一半', '角色文件只写了一半']) {
     const fix = BREAKS[how]?.(h)() as () => void
-    for (const r of [await go(), await h.service.save(APP, threeDrafts(), saved.data.version)])
-      expect(JSON.stringify(r)).toContain(LATER)
-    const people = await h.service.people(APP)
-    expect([how, JSON.stringify(people)]).toEqual([how, expect.stringContaining(LATER)])
+    for (const r of [await go(), await h.service.preview(APP, 'three-drafts')])
+      expect([how, JSON.stringify(r)]).toEqual([how, expect.stringContaining(LATER)])
     fix()
   }
   expect((await go()).ok).toBe(true)

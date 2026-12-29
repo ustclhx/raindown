@@ -18,8 +18,14 @@ import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { DATASET_SECTIONS } from './dataset.ts'
 import { bodyLinksResearch, isResearchSource } from './links.ts'
-import { classifyBrainPath, classifyEntryId, type KbTier, SKILL_NAME_RE } from './paths.ts'
-import { PLAYBOOK_FENCE, PLAYBOOK_READS_MAX } from './playbook.ts'
+import {
+  classifyBrainPath,
+  classifyEntryId,
+  type KbTier,
+  PLAYBOOK_FENCE,
+  PLAYBOOK_READS_MAX,
+  SKILL_NAME_RE,
+} from './paths.ts'
 import { codePoints, utf8Bytes } from './text.ts'
 
 /**

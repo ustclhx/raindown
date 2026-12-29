@@ -31,6 +31,11 @@ export const flowPauseShapes = {
     reason: z.literal('person_unfit').meta({ description: '这个位置没有合适的人' }),
     step: flowKey,
     seat: flowSeat,
+    lost_page: z
+      .string()
+      .min(1)
+      .optional()
+      .meta({ description: '开始时固定的这一页在知识库历史里已经没有，谁都做不了' }),
   },
 } as const satisfies Record<FlowPauseReason, z.ZodRawShape>
 
@@ -46,7 +51,8 @@ export type FlowPause = z.infer<typeof flowPause>
 export const samePause = (a: FlowPause, b: FlowPause): boolean =>
   a.reason === b.reason &&
   ('step' in a ? a.step : null) === ('step' in b ? b.step : null) &&
-  ('seat' in a ? a.seat : null) === ('seat' in b ? b.seat : null)
+  ('seat' in a ? a.seat : null) === ('seat' in b ? b.seat : null) &&
+  ('lost_page' in a ? a.lost_page : undefined) === ('lost_page' in b ? b.lost_page : undefined)
 
 const at = { step: flowKey, seat: flowSeat }
 

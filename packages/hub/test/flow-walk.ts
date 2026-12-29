@@ -1,20 +1,24 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
-  checkFlow,
   type FlowDecision,
   type FlowDefinition,
-  giveName,
   isOwnerStep,
-  type KnowledgeSnapshots,
   loadPrincipal,
-  parseFlow,
   peopleNeeded,
   raindownPaths,
   type TaskView,
 } from '@raindown/core'
-import { definitionOf, POOL, type Rng, rngOf } from '../../core/test/flow-random.ts'
-import { goodChoices, REAL } from '../../core/test/flow-sim.ts'
+import {
+  definitionOf,
+  type Page,
+  POOL,
+  type Rng,
+  rngOf,
+  staffed,
+} from '../../core/test/flow-random.ts'
+import { goodChoices } from '../../core/test/flow-sim.ts'
+import { internalHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
 import { isClaimDue, sweepExpiredClaims } from '../src/delivery/expiry.ts'
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
@@ -28,16 +32,18 @@ import {
   copyHome,
   type FlowHome,
   type FlowHub,
+  type FlowPage,
   flowHome,
   HOUR,
   type Json,
-  onceKnowledge,
   openFlowHub,
+  type PageStep,
   type Person,
   type Reply,
   type WakeReads,
   wakeQuiet,
 } from './flow-hub-fixtures.ts'
+import { commitAll } from './playbook-fixtures.ts'
 import { roleRecord, writeRegistry } from './roles-fixtures.ts'
 
 /**
@@ -101,7 +107,7 @@ const MINUTE = 60_000
 const person = (id: string, i: number): Person => ({
   name: `示例 ${id}`,
   model: `model-${id}`,
-  workspaces: [APP],
+  workspaces: [APP, OTHER, 'ws/global'],
   // 有的人一次只能做一两份。
   max_active: i % 4 === 1 ? 1 : i % 4 === 2 ? 2 : 20,
   // 有的人领了一个小时就到期；没登记通知的都是，等他也就等一个小时。
@@ -124,7 +130,7 @@ const CODES = /\b[a-z]{1,3}[-_][0-9a-f]{8,}|\bt-\d{8}|\b[a-z]+_[a-z_]+\b/
 
 /** 这样走会遇到的拒绝；别的都不该有。 */
 const EXPECTED = new Set([
-  ...['flow_full', 'flow_paused', 'flow_person_unfit', 'model_mismatch'],
+  ...['flow_full', 'flow_paused', 'flow_person_unfit', 'model_mismatch', 'pages_unreadable'],
   ...['not_found', 'claim_inactive', 'readonly_task', 'role_unavailable', 'claim_limit'],
 ])
 
@@ -136,18 +142,19 @@ interface Choice {
 
 export interface WalkBase {
   at: FlowHome
-  knowledge: KnowledgeSnapshots
 }
 /** 大家共用的一份数据目录，没有角色文件。 */
 export async function walkBase(): Promise<WalkBase> {
   const at = await flowHome([APP, OTHER], {})
+  writeKbFile(at.home, `${RULES}.md`, internalHeaderOf('note'), '先看过再写\n')
+  await commitAll(at.home)
   writeRegistry(
     at.home,
     EVERYONE.map((id, i) =>
       roleRecord(i + 1, id, 'automated', OUTSIDE.has(id) ? { reads_external: true } : {}),
     ),
   )
-  return { at, knowledge: onceKnowledge(at) }
+  return { at }
 }
 export const dropBase = ({ at }: WalkBase) =>
   rmSync(dirname(at.home), { recursive: true, force: true })
@@ -162,7 +169,7 @@ export async function walk(base: WalkBase, seed: number, acts = 26): Promise<voi
     const said = [
       e.message,
       `种子 ${seed}`,
-      JSON.stringify(w.def),
+      JSON.stringify(w.page),
       ...w.log.map((l) => `  ${l}`),
       e instanceof WalkBroken ? '' : (e.stack ?? ''),
     ].join('\n')
@@ -172,43 +179,48 @@ export async function walk(base: WalkBase, seed: number, acts = 26): Promise<voi
   }
 }
 
-/** 步骤写成别的次序，先后只看依赖；一半的定义里，同时做的比位置少。 */
-function scrambled(def: FlowDefinition, r: Rng): FlowDefinition {
-  const steps = [...def.steps]
+/** 有的步骤要先读这一页，开始时人人都读得到。 */
+const RULES = 'internal/rules'
+/** 步骤写成别的次序，先后只看依赖；一半里，同时做的比位置少，一半里，把几个位置换成同一个人。 */
+function pageOf(seed: number): FlowPage {
+  const { run, posts, def, pages } = definitionOf(rngOf(seed))
+  const r = rngOf(seed ^ 0x2f6e2b1)
+  const { kind: _kind, steps: written, ...top } = run
+  const steps = written.map((s) => (pages[s.id] === undefined ? s : { ...s, reads: [RULES] }))
   for (let i = steps.length - 1; i > 0; i--) {
     const j = r() % (i + 1)
     ;[steps[i], steps[j]] = [steps[j], steps[i]] as [(typeof steps)[0], (typeof steps)[0]]
   }
   const parallel = r() % 2 === 0 ? 1 + (r() % 2) : def.limits.parallel
-  return { ...def, steps, limits: { ...def.limits, parallel } }
+  return {
+    ...{ id: 'random', description: '随机的一页', steps: steps as PageStep[], top },
+    ...{ posts: doubled(run, posts, rngOf(seed ^ 0x51c3a77)), limits: { hours: 24, parallel } },
+  }
 }
 
-/** 一半的定义里，把几个位置换成同一个人；核不过的不换。 */
-function doubled(def: FlowDefinition, r: Rng): FlowDefinition {
-  let out = def
+/** 核不过的不换。 */
+function doubled(run: Page['run'], posts: Page['posts'], r: Rng): Page['posts'] {
+  let out = posts
   if (r() % 2 === 0) return out
+  const roles = EVERYONE.map((id, n) => ({
+    ...{ id, can: [], reads_external: OUTSIDE.has(id) },
+    ...(person(id, n) as { name: string; model: string; workspaces: string[] }),
+  }))
   for (let i = 0; i < 8; i++) {
-    const ids = Object.values(out.places).flatMap((p) => p.who)
+    const ids = Object.values(out).flat()
     const next = structuredClone(out)
-    const { who } = pick(r, Object.values(next.places)) as { who: string[] }
+    const who = pick(r, Object.values(next))
     who[r() % who.length] = pick(r, ids)
-    const roles = EVERYONE.map((id, n) => ({
-      id,
-      can: [],
-      reads_external: OUTSIDE.has(id),
-      ...(person(id, n) as { name: string; model: string; workspaces: string[] }),
-    }))
-    if (parseFlow(next).ok && checkFlow(next, { workspace: APP, roles }).length === 0) out = next
+    if (new Set(who).size < who.length) continue
+    if (staffed({ run, posts: next }, roles) !== null) out = next
   }
   return out
 }
 
 async function open(base: WalkBase, seed: number) {
   const r = rngOf(seed)
-  const def = doubled(
-    scrambled(definitionOf(r, REAL), rngOf(seed ^ 0x2f6e2b1)),
-    rngOf(seed ^ 0x51c3a77),
-  )
+  const page = pageOf(seed)
+  let def: FlowDefinition | undefined
   const at = copyHome(base.at)
   const log: string[] = []
   const warned: string[] = []
@@ -240,7 +252,6 @@ async function open(base: WalkBase, seed: number) {
   }
   const reads: WakeReads = { gate: null, now: 0 }
   const options = {
-    knowledge: base.knowledge,
     hooks,
     inbox: true,
     wake,
@@ -258,7 +269,7 @@ async function open(base: WalkBase, seed: number) {
     present.add(id)
     h.edit(id, over)
   }
-  const named = new Set(Object.values(def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])]))
+  const named = new Set(Object.values(page.posts).flat())
   for (const id of named) put(id)
   let run = ''
 
@@ -532,7 +543,7 @@ async function open(base: WalkBase, seed: number) {
   function checkWords(v: RunView): void {
     const said = [
       ...v.pauses.flatMap((p) => [p.message, ...p.offers.map((o) => o.blocked)]),
-      ...v.rows.flat().flatMap((s) => [s.skipped, ...s.missing.map((m) => m.why)]),
+      ...v.rows.flat().flatMap((s) => s.missing.map((m) => m.why)),
       ...seats(v).flatMap((s) => [s.why, s.question]),
       ...choices(v).map((c) => c.blocked),
       ...h.runtime.inbox(run).map((i) => i.body.replace(/^去处理：.*$/m, '')),
@@ -635,7 +646,7 @@ async function open(base: WalkBase, seed: number) {
 
   /** 同时独立做的另一份：这件事前后，它看到的一字不差。 */
   async function unseen(step: string, seat: number, act: () => Promise<void>): Promise<void> {
-    const s = def.steps.find((x) => x.id === step)
+    const s = def?.steps.find((x) => x.id === step)
     const peer =
       s && !isOwnerStep(s) && s.separate
         ? seats().find((x) => x.step === step && x.seat !== seat && x.task_id !== null)
@@ -672,7 +683,7 @@ async function open(base: WalkBase, seed: number) {
       if ((await since(before)) !== '') bad('出错时写了一半', `领取被拒 ${code}，却写了东西`)
       const others = statesOf('working').length
       const full =
-        (code === 'flow_full' && others >= def.limits.parallel) ||
+        (code === 'flow_full' && others >= (def?.limits.parallel ?? 0)) ||
         (code === 'claim_limit' && freeOf(who) <= 0)
       if (ready.has(task) && !full)
         bad('叫来了却领不到', `${who} ${code}，此刻在做的有 ${others} 个`)
@@ -707,6 +718,8 @@ async function open(base: WalkBase, seed: number) {
       const extra = await since(before)
       if (extra !== '') bad('出错时写了一半', `上报被拒 ${code}，却写了 ${extra}`)
     })
+    // 来交时才记上到期的，这个人这时又不合适了，由下一次清扫停下请人换。
+    if (code === 'claim_inactive') await h.runtime.sweep()
     return code
   }
 
@@ -716,9 +729,9 @@ async function open(base: WalkBase, seed: number) {
     const m = mark(who, task)
     const chosen = goodChoices(step, r())
     if (fix && step.back) Object.assign(chosen, step.back.when)
-    const doc = Object.keys(step.gives).find((k) => step.gives[k] === 'doc')
+    const doc = step.gives.find((g) => g.type === 'doc')?.name
     const o = { summary: `写好了 ${m}`, fields: { ...chosen } }
-    if (doc) o.fields[giveName(doc)] = `# ${m}\n\n${'写清楚要做什么、为什么。'.repeat(30)}`
+    if (doc) o.fields[doc] = `# ${m}\n\n${'写清楚要做什么、为什么。'.repeat(30)}`
     const code = await report(s, h.readyBody(run, s.step, who, o))
     if (code !== null) return code
     const sheet = h.store.taskSubmissions(task).at(-1)
@@ -998,7 +1011,9 @@ async function open(base: WalkBase, seed: number) {
         const id = pick(r, [...present])
         const was = person(id, EVERYONE.indexOf(id))
         const over = pick<Partial<Person>>(r, [
-          { workspaces: [OTHER] },
+          { workspaces: [OTHER, 'ws/global'] },
+          // 还在项目里，做法页和要读的页读不到了。
+          { workspaces: [APP] },
           { model: `model-${pick(r, [...present])}` },
           { model: undefined },
           // 能读外部内容的开不了“建任务”。
@@ -1105,10 +1120,11 @@ async function open(base: WalkBase, seed: number) {
   }
 
   return {
-    def,
+    page,
     log,
     async run(acts: number) {
-      run = await h.start(APP, def)
+      run = await h.start(APP, page)
+      def = view().definition
       await check()
       for (let i = 0; i < acts && view().ended_at === null; i++) {
         await pick(r, wheel)()

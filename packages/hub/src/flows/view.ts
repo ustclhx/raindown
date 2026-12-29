@@ -4,27 +4,31 @@ import {
   FLOW_UNREADABLE,
   type FlowDecision,
   type FlowPause,
+  type FlowStartedBy,
   type FlowStep,
-  type FlowWorkStep,
+  finalResult,
   flowPersonName,
   formatEvidenceRef,
-  giveName,
   isOwnerStep,
+  mustRead,
   type NormalizedField,
   type RunFacts,
   type RunState,
   readRun,
+  runVerdict,
   type SeatState,
   type StepState,
   seatUnfit,
-  type UncheckedNorm,
 } from '@raindown/core'
 import { blockedText } from '../inbox/blocked.ts'
+import type { LedgerRunFacts } from '../ledger/flow.ts'
+import { knowledgeIn, pageRead } from '../ledger/page-reads.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { contentOf, noteBetween, opinionIn, roundOf, type Sheet, sheetsOf, shown } from './doc.ts'
-import { inOrder, lastStep, rowsOf } from './order.ts'
+import { inOrder, rowsOf } from './order.ts'
 import type {
   RunDocView,
+  RunFinalView,
   RunOffer,
   RunPauseView,
   RunPerson,
@@ -38,15 +42,17 @@ import type {
 /** 运行页和列表的样子（add-flows D12）：都从此刻的事实现算，句子在这里写好。 */
 
 export interface ViewInput {
-  ledger: Pick<LedgerStore, 'taskSubmissions' | 'latestTaskEvent'>
-  facts: RunFacts
+  ledger: Pick<LedgerStore, 'taskSubmissions' | 'latestTaskEvent' | 'taskEvents'>
+  facts: RunFacts & Pick<LedgerRunFacts, 'pinned'>
   ask: string
+  by: FlowStartedBy
   ended_at: string | null
   now: number
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
-export const goalOf = (step: FlowStep) => (isOwnerStep(step) ? '你来看' : step.goal)
+export const OWNER_GOAL = '你来看'
+const goalOf = (step: FlowStep) => (isOwnerStep(step) ? OWNER_GOAL : step.goal)
 
 /** 页面格子里的一项：长文只写多少字。 */
 const plain = (f: NormalizedField): string => {
@@ -109,6 +115,19 @@ export function runReader(v: ViewInput) {
     if (seat.state !== 'asking' || seat.task_id === null) return null
     const e = ledger.latestTaskEvent(seat.task_id, 'task.blocked')
     return e?.type === 'task.blocked' ? shown(true)(blockedText(e.payload)) : null
+  }
+
+  function readOf(seat: SeatState): string[] | null {
+    if (seat.task_id === null) return null
+    const claim =
+      seat.claim_id ??
+      ledger.taskSubmissions(seat.task_id).find((s) => s.submission_id === seat.submission_id)
+        ?.claim_id
+    if (claim === undefined) return null
+    const events = ledger.taskEvents(seat.task_id)
+    return mustRead(knowledgeIn(events)).flatMap(({ id }) =>
+      pageRead(events, claim, id) === undefined ? [] : [id],
+    )
   }
 
   function swapOffer(step: string, seat: SeatState): RunOffer {
@@ -177,6 +196,7 @@ export function runReader(v: ViewInput) {
       back: backOf(step, seat),
       why: seat.why,
       question: questionOf(seat),
+      read: readOf(seat),
       offers: seatOffers(step, seat),
     }
   }
@@ -188,7 +208,6 @@ export function runReader(v: ViewInput) {
       goal: goalOf(step),
       owner: isOwnerStep(step),
       state: at.state,
-      skipped: at.state === 'skipped' ? '按前面的结果，这次用不着做这一步' : null,
       as_is: at.as_is,
       missing: at.missing.map((m) => ({
         who: person(seatOf(m.step, m.seat)?.who ?? ''),
@@ -219,7 +238,7 @@ export function runReader(v: ViewInput) {
   /** 份数不够停在哪几格：少的是前面的，还是最后一步自己的。 */
   function shortOf(id: string) {
     const step = stepOf(id)
-    const ups = (step.after ?? []).filter((up) => stateAt(up).state !== 'skipped')
+    const ups = step.after ?? []
     const lostIn = (at: string) =>
       stateAt(at)
         .seats.filter((s) => s.state === 'failed')
@@ -234,13 +253,6 @@ export function runReader(v: ViewInput) {
     }
   }
 
-  const uncheckedText = (n: UncheckedNorm): string =>
-    'role' in n
-      ? `规范 ${n.id} 要由 ${called(n.role)} 核，工作流里还不能复核`
-      : n.id === null
-        ? `${n.problem}，不知道有没有漏掉的规范`
-        : `规范 ${n.id} 没带上：${n.problem}`
-
   function pauseMessage(pause: FlowPause): string {
     switch (pause.reason) {
       case 'not_enough': {
@@ -250,21 +262,8 @@ export function runReader(v: ViewInput) {
       }
       case 'back_exhausted': {
         const { backs, seats } = stateAt(pause.step)
-        const unchecked = new Set(
-          seats.flatMap((s) => sheetOf(s.submission_id)?.unchecked ?? []).map(uncheckedText),
-        )
         const sheet = sheetOf(seats[0]?.submission_id ?? null)
-        const said = [
-          ...(unchecked.size === 0
-            ? []
-            : [`${goalAt(pause.step)}交了，有规范没核过：${[...unchecked].join('；')}`]),
-          ...(problemOf({ op: 'once_more', step: pause.step }) === null || unchecked.size === 0
-            ? [
-                `已经退回改过 ${backs} 次，${called(sheet?.who ?? '')} 还是说要改：${wordsOf(sheet)}`,
-              ]
-            : []),
-        ]
-        return said.join('。')
+        return `已经退回改过 ${backs} 次，${called(sheet?.who ?? '')} 还是说要改：${wordsOf(sheet)}`
       }
       case 'deadline': {
         const left = state.steps
@@ -309,11 +308,11 @@ export function runReader(v: ViewInput) {
         return shortOf(pause.step).lost.map((l) => swap(l.step, l.seat))
       case 'back_exhausted': {
         const { step } = pause
-        return (['once_more', 'use_as_is'] as const).flatMap((op) => {
-          const blocked = problemOf({ op, step })
-          // 没说要改的，"再改一次"用不上：退回重做在那一份自己的按钮里。
-          return op === 'once_more' && blocked !== null ? [] : [{ op, step, blocked }]
-        })
+        return (['once_more', 'use_as_is'] as const).map((op) => ({
+          op,
+          step,
+          blocked: problemOf({ op, step }),
+        }))
       }
       case 'deadline':
         return [{ op: 'more_time', blocked: problemOf({ op: 'more_time', hours: 1 }) }]
@@ -354,9 +353,7 @@ export function runReader(v: ViewInput) {
 
   function summary(): RunSummary {
     const { ended, pauses } = state
-    const current = inOrder(def.steps).find(
-      (s) => !['done', 'skipped'].includes(stateAt(s.id).state),
-    )
+    const current = inOrder(def.steps).find((s) => stateAt(s.id).state !== 'done')
     return {
       run_id: run.run_id,
       flow_id: def.id,
@@ -367,15 +364,29 @@ export function runReader(v: ViewInput) {
       at: ended === null && current !== undefined ? goalOf(current) : null,
       started_at: iso(run.started_at),
       ended_at: v.ended_at,
+      by: v.by,
+      verdict: ended === 'done' ? runVerdict(def, finalResult(run, state)) : null,
+      legacy: false,
     }
   }
 
-  function final(): RunDocView | null {
-    const last = lastStep(def.steps)
-    if (state.ended !== 'done') return null
-    if (isOwnerStep(last)) return docView(last.shows)
-    const key = Object.keys(last.gives).find((k) => (last as FlowWorkStep).gives[k] === 'doc')
-    return key === undefined ? null : docView(`${last.id}.${giveName(key)}`)
+  function final(): RunFinalView | null {
+    const result = state.ended === 'done' ? finalResult(run, state) : null
+    const sheet = result === null ? undefined : sheetOf(result.submission_id)
+    if (sheet === undefined) return null
+    const { summary, fields } = content(sheet)
+    const doc = fields.find((f) => f.type === 'doc')
+    return {
+      step: sheet.step,
+      seat: sheet.seat,
+      who: person(sheet.who),
+      round: sheet.round,
+      task_id: sheet.task_id,
+      submission_id: sheet.submission_id,
+      summary,
+      fields: fields.map((f) => ({ name: f.name, text: plain(f) })),
+      doc: doc?.type === 'doc' ? { field: doc.name, text: doc.doc } : null,
+    }
   }
 
   return {
@@ -385,6 +396,9 @@ export function runReader(v: ViewInput) {
     pauseMessage,
     view: (): RunView => ({
       ...summary(),
+      legacy: false,
+      definition: def,
+      pinned: run.pinned,
       workspace: run.workspace,
       seq: state.seq,
       deadline_at: iso(state.deadline),

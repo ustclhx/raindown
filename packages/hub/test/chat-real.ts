@@ -262,7 +262,9 @@ export async function createChatReal(
         const { key: idempotency_key, ...rest } = i
         const body = { workspace, idempotency_key, ...rest }
         const r = await delivery.createTask(body, { caller: caller(role) })
-        return r.ok ? ok(r.data.task) : r
+        if (!r.ok) return r
+        if (!('task' in r.data)) throw new Error('该建成一张任务')
+        return ok(r.data.task)
       },
       async disconnect(role: string) {
         const r = await tokens.revoke(credId(credsOf(role)[0]))

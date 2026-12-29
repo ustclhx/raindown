@@ -28,6 +28,7 @@ import { z } from 'zod'
 import type { ConnectService } from '../connect/types.ts'
 import { deliveryDetail } from '../delivery/service.ts'
 import { flowBasisOf } from '../flows/basis.ts'
+import type { FlowService } from '../flows/types.ts'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
 import { respond, statusOf } from '../ledger/routes.ts'
@@ -41,7 +42,7 @@ import { type ChatPagesDeps, mountChatPages } from './chat-routes.tsx'
 import { mountConnectPages } from './connect-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import { errorPages } from './error-views.tsx'
-import { type FlowPagesDeps, mountFlowPages } from './flow-routes.tsx'
+import { mountFlowPages } from './flow-routes.tsx'
 import { runHref } from './flow-words.ts'
 import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
@@ -160,10 +161,10 @@ export interface UiAppDeps {
   /** bot 平台上的进度（add-platform-progress D6）：看板与任务页，与接口同一个服务。需要同时提供 `delivery`。 */
   progress?: ProgressReader
   /**
-   * 工作流的几页（add-flows D12）：选模板、选人、运行页，和项目页、任务页、看板上通往它们的链接。需要同时提供
+   * 工作流的几页（add-flows D12）：运行页，和项目页、任务页、看板上通往它们的链接。需要同时提供
    * `delivery`；未提供时页面不挂载，也没有任何入口。
    */
-  flows?: Pick<FlowPagesDeps, 'flows' | 'fillModels'>
+  flows?: { flows: FlowService }
 }
 
 const uiActRequest = z.strictObject({

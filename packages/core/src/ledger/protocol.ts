@@ -65,6 +65,7 @@ import { kbGetOutput, kbGetRequest, kbSearchOutput, kbSearchRequest } from '../s
 import { shownSchema } from '../schema/shown.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { RETURN_UNASSIGNED_REASONS } from './auto-accept.ts'
+import { flowRunId } from './basis.ts'
 import { isChatEventType } from './chat-events.ts'
 import { actor, RESERVED_ACTORS, taskId, timestamp } from './common.ts'
 import {
@@ -87,6 +88,7 @@ import {
   type LedgerEvent,
   ledgerEvent,
 } from './events.ts'
+import { flowSeen } from './flow-events.ts'
 import { isKnowledgeEventType } from './knowledge-events.ts'
 import {
   ACCEPT_EVIDENCE_EXTENSION,
@@ -186,7 +188,7 @@ export const HEADERS = {
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，旧进程收不到的除外（新客户端在请求里写明要才给的项，如
  * `roleListTasksRequest` 的 `chats`、`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
  */
-export const ROLE_CLIENT_PROTOCOL = '8'
+export const ROLE_CLIENT_PROTOCOL = '9'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -266,8 +268,7 @@ export const PROTOCOL_ERRORS = {
   use_run_page: { status: 409, kind: 'failure' },
   /** 要看着原因签收的，只能在这张任务的页面上签（add-conversation D12）；details.url 是那一页。 */
   use_task_page: { status: 409, kind: 'failure' },
-  // 工作流（add-flows）。查不到定义、查不到运行。
-  flow_not_found: { status: 404, kind: 'failure' },
+  // 工作流（add-flows）。
   flow_run_not_found: { status: 404, kind: 'failure' },
   // 定义有问题，存不了、开不了：`details.problems` 是全部问题。
   invalid_flow: { status: 422, kind: 'failure' },
@@ -275,6 +276,8 @@ export const PROTOCOL_ERRORS = {
   flow_changed: { status: 409, kind: 'failure' },
   flow_run_changed: { status: 409, kind: 'failure' },
   // 同时跑的次数或今天的位置数到了上限，不开。
+  /** 自己开始时，同一页在这个项目的上一次还没走完（add-playbook-flows F5）。 */
+  flow_running: { status: 409, kind: 'failure' },
   flow_limit: { status: 409, kind: 'failure' },
   // 使用者的这个决定此刻不成立，说明里写为什么。
   flow_not_allowed: { status: 409, kind: 'failure' },
@@ -746,14 +749,23 @@ export const createDeliveryTaskRequest = z
       .meta({
         description: `只读任务（只有使用者本人能选）：只能诊断和交结果单，开了${quotedCapability('task_create')}的角色不能领；能读外部内容的角色只能领只读任务`,
       }),
+    seen: flowSeen.optional(),
   })
   .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
 export type CreateDeliveryTaskRequest = z.input<typeof createDeliveryTaskRequest>
+/** 按几步的做法开工：开出来的是一次运行，不是任务。 */
+const startedRunShape = {
+  run_id: flowRunId,
+  created: z.boolean().meta({ description: 'false 表示命中幂等键，返回的是已经开的那次' }),
+}
 export const createTaskData = z
-  .object({
-    task: taskView,
-    created: z.boolean().meta({ description: 'false 表示命中幂等键，返回的是已有任务' }),
-  })
+  .union([
+    z.object({
+      task: taskView,
+      created: z.boolean().meta({ description: 'false 表示命中幂等键，返回的是已有任务' }),
+    }),
+    z.object(startedRunShape),
+  ])
   .meta({ title: 'POST /v1/delivery-tasks' })
 export type CreateTaskData = z.infer<typeof createTaskData>
 
@@ -781,10 +793,13 @@ export const roleCreatedTask = z
   .meta({ description: '角色建的任务（不含授权依据）' })
 export type RoleCreatedTask = z.infer<typeof roleCreatedTask>
 export const roleCreateTaskData = z
-  .strictObject({
-    task: roleCreatedTask,
-    created: z.boolean().meta({ description: 'false 表示命中你用过的幂等键，返回的是已有任务' }),
-  })
+  .union([
+    z.strictObject({
+      task: roleCreatedTask,
+      created: z.boolean().meta({ description: 'false 表示命中你用过的幂等键，返回的是已有任务' }),
+    }),
+    z.strictObject(startedRunShape),
+  ])
   .meta({ title: 'POST /v1/delivery-tasks（角色）' })
 export type RoleCreateTaskData = z.infer<typeof roleCreateTaskData>
 

@@ -17,7 +17,3 @@ export function rowsOf(steps: readonly FlowStep[]): FlowStep[][] {
   return rows
 }
 export const inOrder = (steps: readonly FlowStep[]): FlowStep[] => rowsOf(steps).flat()
-
-/** 最后一步：没有谁接着它的那一步。能存的工作流恰好有一个。 */
-export const lastStep = (steps: readonly FlowStep[]): FlowStep =>
-  steps.find((s) => !steps.some((x) => x.after?.includes(s.id))) as FlowStep

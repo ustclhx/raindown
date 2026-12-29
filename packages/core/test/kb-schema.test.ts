@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import { parseFrontmatter } from '../src/frontmatter.ts'
 import { DATASET_SECTIONS } from '../src/kb/dataset.ts'
-import { PLAYBOOK_FENCE, parsePlaybook } from '../src/kb/playbook.ts'
+import { PLAYBOOK_FENCE } from '../src/kb/paths.ts'
+import { parsePlaybook } from '../src/kb/playbook.ts'
 import {
   aliasesOf,
   checkSkillFolderSize,
@@ -592,7 +593,11 @@ describe('JSON Schema 与字段说明出自同一份模式', () => {
     const text = /^~~~~markdown\n([\s\S]*?)^~~~~$/m.exec(kbFieldDocs())?.[1] ?? ''
     const parsed = parseFrontmatter(text)
     if (!parsed.ok) throw new Error(parsed.error.message)
-    const page = parsePlaybook({ text, body: parsed.data.body, description: '写一份周报' })
+    const page = parsePlaybook({
+      text,
+      body: parsed.data.body,
+      header: { name: 'weekly-report', description: '写一份周报', metadata: undefined },
+    })
     expect(page?.problems).toEqual([])
     expect(page?.deliverable?.name).toBe('weekly-report')
     expect(validateKbFile('skills/weekly-report/SKILL.md', text).ok).toBe(true)

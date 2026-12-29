@@ -121,8 +121,8 @@ export interface SourcePagesDeps {
   keyFile: (keyId: string) => string
   registeredSecrets: RegisteredSecrets
   now: () => number
-  /** 项目页的"工作流"一节（add-flows D12）；没接上时不显示。 */
-  flows?: Pick<FlowService, 'list' | 'runs'>
+  /** 项目页上最近几次运行（add-flows D12）；没接上时不显示。 */
+  flows?: Pick<FlowService, 'runs'>
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
   reports?: Pick<
     DailyReports,
@@ -633,16 +633,6 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     }
   }
 
-  /** 项目页的"工作流"一节：几个工作流和最近几次运行。 */
-  const projectFlows = async (ref: string): Promise<ProjectModel['flows']> => {
-    if (!deps.flows) return null
-    const listed = await deps.flows.list(ref)
-    return redactDeep(
-      { flows: listed.ok ? listed.data : null, runs: deps.flows.runs(ref, PROJECT_RUNS_SHOWN) },
-      hide,
-    )
-  }
-
   const projectPage = async (c: Context, ref: string, name: string) => {
     const sources = await allSources()
     const roles = roleNames(await readRoles(deps.home), hide)
@@ -684,7 +674,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                         ],
                   ),
           suggestions,
-          flows: await projectFlows(ref),
+          runs: redactDeep(deps.flows?.runs(ref, PROJECT_RUNS_SHOWN) ?? [], hide),
           outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
           reports: recentReports(),
           reportTime: reportTime(),

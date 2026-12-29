@@ -1,5 +1,4 @@
 import { WS } from './delivery-fixtures.ts'
-import { FLOW_FAKE } from './flow-fake.ts'
 import { approveFields, type UiEnv } from './ui-fixtures.ts'
 import type { PageWorld, UiPage } from './ui-pages.ts'
 
@@ -64,7 +63,7 @@ const LONG_BODY = [
   '日志：https://example.test/builds/2026/12/22/9f3a7c1e5b2d8f6a4c0e7b9d1f3a5c7e/logs?step=3&view=full&sort=newest',
 ].join('\n')
 
-async function prepare({ o, u }: PageWorld): Promise<Ready> {
+async function prepare({ o, u, runs }: PageWorld): Promise<Ready> {
   // 一条提醒都没有时的样子。
   const list = o.store.listInboxItems
   o.store.listInboxItems = () => []
@@ -88,10 +87,10 @@ async function prepare({ o, u }: PageWorld): Promise<Ready> {
   // 工作流停下来等使用者定：按钮去那次运行，正文里不留地址。
   remind('flow.demo', {
     source: 'flow',
-    source_ref: FLOW_FAKE.runs.two_pauses,
+    source_ref: runs.two_pauses,
     level: 'interrupt',
     title: '等你定：写一份方案',
-    body: `示例甲（aa） 报失败：额度用完\n去处理：/ui/runs/${FLOW_FAKE.runs.two_pauses}`,
+    body: `示例甲（aa） 报失败：额度用完\n去处理：/ui/runs/${runs.two_pauses}`,
   })
   // 以前的隔离检查留下的提醒：只能看、能收起。
   remind('demo.isolation', {

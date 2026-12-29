@@ -11,6 +11,7 @@ import {
   readRun,
   seatUnfit,
 } from '../src/index.ts'
+import { flowOf, gives, workStep } from './flow-def.ts'
 import { checkWorld, finishTogether, HOUR, role, World } from './flow-sim.ts'
 
 /**
@@ -18,17 +19,9 @@ import { checkWorld, finishTogether, HOUR, role, World } from './flow-sim.ts'
  * 随机次序在 `flow-random.ts`；这里是说得出名字的情形。
  */
 
-const step = (id: string, by: string, over: Partial<FlowWorkStep> = {}): FlowStep =>
-  ({ id, by, goal: `做 ${id}`, gives: { text: 'doc' }, ...over }) as FlowStep
-const verdict = { gives: { verdict: ['ok', 'fix'], 'must?': 'list' } } as Partial<FlowWorkStep>
-const flow = (places: FlowDefinition['places'], ...steps: FlowStep[]): FlowDefinition => ({
-  id: 'demo-flow',
-  name: '示例',
-  use_when: '测试',
-  places,
-  limits: { hours: 24, parallel: 4 },
-  steps,
-})
+const step = (id: string, by: string, over: Partial<FlowWorkStep> = {}) => workStep(id, by, over)
+const verdict = { gives: gives({ verdict: ['ok', 'fix'], 'must?': 'list' }) }
+const flow = (places: FlowDefinition['places'], ...steps: FlowStep[]) => flowOf(places, steps)
 /** 三人各写一份、一人合、一人核、使用者看。 */
 const drafts = (reviewer: FlowDefinition['places'][string] = { who: ['ee'] }): FlowDefinition =>
   flow(
@@ -141,51 +134,22 @@ describe('一步什么时候开始', () => {
     expect(w.ended).toBe('done')
   })
 
-  test('三、先看够不够再判跳过：复核没成，写着"通过才做"的下一步不会跳过', () => {
-    const w = start(
-      flow(
-        { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
-        step('make', 'a'),
-        step('check', 'b', { after: ['make'], ...verdict }),
-        step('ship', 'c', { after: ['check'], when: { 'check.verdict': 'ok' } }),
-      ),
-    )
-    write(w, 'make')
-    lose(w, 'check')
-    expect(w.state().pauses).toEqual([{ reason: 'not_enough', step: 'ship' }])
-    expect(stepOf(w, 'ship')?.state).toBe('waiting')
-    pass(w.decide(swap('check', 1, 'ff')))
-    write(w, 'check', 1, fix)
-    // 这回真的不通过：跳过，整次就走完了。
-    expect(states(w)).toEqual({ make: 'done', check: 'done', ship: 'skipped' })
-    expect(w.ended).toBe('done')
-  })
-
   const branch = () =>
     start(
       flow(
         { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] }, d: { who: ['dd'] } },
-        step('sort', 'a', { gives: { kind: ['long', 'short'] } }),
-        step('long', 'b', { after: ['sort'], when: { 'sort.kind': 'long' } }),
+        step('sort', 'a'),
+        step('long', 'b', { after: ['sort'] }),
         step('polish', 'c', { after: ['long'] }),
         step('plain', 'c', { after: ['sort'] }),
         step('end', 'd', { after: ['polish', 'plain'] }),
       ),
     )
-  test('三、有一支跳过：接在它后面的跟着跳过，汇合不等它，也不写成缺席', () => {
-    const w = branch()
-    write(w, 'sort', 1, { kind: 'short' })
-    expect(states(w)).toMatchObject({ long: 'skipped', polish: 'skipped', plain: 'running' })
-    write(w, 'plain')
-    expect(stepOf(w, 'end')).toMatchObject({ state: 'running', missing: [] })
-    expect(stepOf(w, 'end')?.inputs.map((i) => i.step)).toEqual(['plain'])
-    expect(reasons(w)).toEqual([])
-  })
 
-  test('四、没有先后关系的同时放行', () => {
+  test('三、没有先后关系的同时放行', () => {
     const w = branch()
     const before = w.facts.length
-    write(w, 'sort', 1, { kind: 'long' })
+    write(w, 'sort')
     const made = w.facts.slice(before).flatMap((f) => (f.kind === 'created' ? [f.step] : []))
     expect(made.sort()).toEqual(['long', 'plain'])
   })
@@ -462,28 +426,24 @@ describe('退回', () => {
     checkWorld(w)
   })
 
-  test('就用这一版算通过：看这份结论的按通过判，结论照实留着；再重来就作废', () => {
-    const judged = (value: string) => {
-      const w = start(
-        flow(
-          { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
-          step('make', 'a'),
-          step('check', 'b', {
-            after: ['make'],
-            back: { when: { verdict: 'fix' }, max: 1 },
-            ...verdict,
-          }),
-          step('ship', 'c', { after: ['check'], when: { 'check.verdict': value } }),
-        ),
-      )
-      write(w, 'make')
-      write(w, 'check', 1, fix)
-      write(w, 'make')
-      write(w, 'check', 1, fix)
-      pass(w.decide({ op: 'use_as_is', step: 'check' }))
-      return w
-    }
-    const w = judged('ok')
+  test('就用这一版算通过，结论照实留着；再重来就作废', () => {
+    const w = start(
+      flow(
+        { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
+        step('make', 'a'),
+        step('check', 'b', {
+          after: ['make'],
+          back: { when: { verdict: 'fix' }, max: 1 },
+          ...verdict,
+        }),
+        step('ship', 'c', { after: ['check'] }),
+      ),
+    )
+    write(w, 'make')
+    write(w, 'check', 1, fix)
+    write(w, 'make')
+    write(w, 'check', 1, fix)
+    pass(w.decide({ op: 'use_as_is', step: 'check' }))
     expect(stepOf(w, 'ship')?.state).toBe('running')
     expect(stepOf(w, 'check')?.as_is).toBe(true)
     pass(w.decide({ op: 'rework', step: 'make', seat: 1, note: '还是改一下' }))
@@ -492,9 +452,6 @@ describe('退回', () => {
     write(w, 'check', 1, fix)
     expect(reasons(w)).toEqual(['back_exhausted'])
     expect(stepOf(w, 'ship')?.state).toBe('waiting')
-    const other = judged('fix')
-    expect(stepOf(other, 'ship')?.state).toBe('skipped')
-    expect(other.ended).toBe('done')
   })
 
   test('使用者退回不占复核的次数', () => {
@@ -674,11 +631,11 @@ describe('换人', () => {
     return start(
       flow(
         { a: place('a', 'aa'), b: place('b', 'bb'), c: place('c', 'cc'), d: place('d', 'dd') },
-        step('one', 'a', { gives: { kind: ['yes', 'no'] } }),
+        step('one', 'a', { gives: gives({ kind: ['yes', 'no'] }) }),
         step('two', 'b', { after: ['one'] }),
         step('three', 'c', {
           after: ['one'],
-          gives: { verdict: ['ok', 'fix'] },
+          gives: gives({ verdict: ['ok', 'fix'] }),
           back: { when: { verdict: 'fix' }, max: 1 },
           ...three,
         }),
@@ -689,24 +646,19 @@ describe('换人', () => {
   const readers = (w: World, ...ids: string[]) => {
     for (const id of ids) update(w, id, { reads_external: true })
   }
-  test('跳过的那一支不挡换人：说能点的，点了就真的换上', () => {
-    for (const end of [{}, { not_by: ['two'] }]) {
-      const w = forked({ when: { 'one.kind': 'yes' } }, end)
-      readers(w, 'cc', 'dd')
-      write(w, 'one', 1, { kind: 'no' })
-      expect(states(w)).toMatchObject({ three: 'skipped' })
-      if (end.not_by) update(w, 'cc', { workspaces: [] })
-      lose(w, 'two')
-      expect(w.state().pauses).toEqual([{ reason: 'not_enough', step: 'end' }])
-      // 每一个能点的都真的换上；不能读的 ee 也在里面。
-      const can = w.roles.filter((r) => w.clone().decide(swap('two', 1, r.id)) === null)
-      expect(can.map((r) => r.id)).toContain('ee')
-      for (const { id } of can) {
-        const c = w.clone()
-        pass(c.decide(swap('two', 1, id)))
-        expect(c.seat('two')).toMatchObject({ who: id, state: 'open' })
-        expect(reasons(c)).toEqual([])
-      }
+  test('说能换的，点了就真的换上', () => {
+    const w = forked({}, {})
+    readers(w, 'cc', 'dd')
+    write(w, 'one', 1, { kind: 'no' })
+    lose(w, 'two')
+    expect(w.state().pauses).toEqual([{ reason: 'not_enough', step: 'end' }])
+    const can = w.roles.filter((r) => w.clone().decide(swap('two', 1, r.id)) === null)
+    expect(can.length).toBeGreaterThan(0)
+    for (const { id } of can) {
+      const c = w.clone()
+      pass(c.decide(swap('two', 1, id)))
+      expect(c.seat('two')).toMatchObject({ who: id, state: 'open' })
+      expect(reasons(c)).toEqual([])
     }
   })
   test('两支先后没成：后一支换上的让前一支也能换，同一批就都换好', () => {
@@ -867,24 +819,6 @@ describe('不是同一个', () => {
     )
   })
 
-  test('跳过的步骤不看：它的人被移走了，汇合处照样开始、也换得了人', () => {
-    const w = start(
-      flow(
-        { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
-        step('sort', 'a', { gives: { kind: ['yes', 'no'] } }),
-        step('extra', 'b', { after: ['sort'], when: { 'sort.kind': 'yes' } }),
-        step('end', 'c', { after: ['sort', 'extra'], other_model: ['extra'], not_by: ['extra'] }),
-      ),
-    )
-    w.roles = w.roles.filter((r) => r.id !== 'bb')
-    write(w, 'sort', 1, { kind: 'no' })
-    expect(states(w)).toMatchObject({ extra: 'skipped', end: 'running' })
-    expect(reasons(w)).toEqual([])
-    pass(w.decide(swap('end', 1, 'ff')))
-    write(w, 'end')
-    expect(w.ended).toBe('done')
-  })
-
   test('自报的模型对不上不收，任务还在做；没报、没登记的不核', () => {
     const w = start()
     pass(w.claim('draft', 1))
@@ -978,18 +912,54 @@ describe('结束', () => {
     expect(w.seq).toBeGreaterThan(w.facts.at(-1)?.seq as number)
   })
 
-  test('步骤、位置、字段叫 constructor、toString 也照样走完', () => {
+  test('步骤、位置、字段叫 constructor、valueof 也照样走完', () => {
     const def = flow(
       { constructor: { who: ['aa'] }, tostring: { who: ['bb'] } } as FlowDefinition['places'],
-      step('constructor', 'constructor', { gives: { valueof: ['yes', 'no'] } }),
+      step('constructor', 'constructor', { gives: gives({ text: 'doc' }) }),
       step('next', 'tostring', {
         after: ['constructor'],
-        when: { 'constructor.valueof': 'yes' },
+        gives: gives({ valueof: ['yes', 'no'] }),
+        back: { when: { valueof: 'no' }, max: 1 },
       }),
     )
     const w = start(def)
     finishTogether(w, 0)
-    write(w, 'constructor', 1, {})
-    expect(stepOf(w, 'next')?.state).toBe('skipped')
+    write(w, 'constructor')
+    write(w, 'next', 1, {})
+    expect(w.ended).toBe('done')
+  })
+
+  test('要读的页读不到：不收也不交给他，仍能提问和报失败；历史里没有了只能停掉', () => {
+    const page = { id: 'internal/rules', needs: ['ws/demo-rules'] }
+    const both = ROLES.map((r) => ({ ...r, workspaces: [...r.workspaces, 'ws/demo-rules'] }))
+    const def = flow(
+      { a: { who: ['aa'], backup: ['bb', 'cc'] }, b: { who: ['dd'] } },
+      step('make', 'a'),
+      step('check', 'b', { after: ['make'] }),
+    )
+    const w = World.start(def, both, { make: [page], check: [] })
+    pass(w.claim('make'))
+    update(w, 'aa', { workspaces: ['ws/demo-app'] })
+    update(w, 'bb', { workspaces: ['ws/demo-app'] })
+    const ask = { step: 'make', seat: 1, role: w.roleOf('aa') as FlowRole }
+    const said = seatUnfit(w.run(), w.now, { ...ask, act: 'continue' })
+    expect(said).toEqual({
+      code: 'flow_person_unfit',
+      message: 'aa 现在读不到这一份要读的页。请使用者处理',
+    })
+    expect(w.submit('make')).toBe('flow_person_unfit')
+    expect(seatUnfit(w.run(), w.now, { ...ask, act: 'ask' })).toBeNull()
+    // 第一个候补也读不到，换上第二个。
+    pass(w.fail('make'))
+    expect(w.seat('make')).toMatchObject({ who: 'cc', state: 'open' })
+    expect(w.clone().decide(swap('make', 1, 'bb'))).toContain('读不到这一步要读的 internal/rules')
+    w.lost = ['internal/rules']
+    w.settle()
+    expect(w.state().pauses).toEqual([
+      { reason: 'person_unfit', step: 'make', seat: 1, lost_page: 'internal/rules' },
+    ])
+    expect(w.decide(swap('make', 1, 'dd'))).toContain('只能停掉')
+    pass(w.decide({ op: 'stop' }))
+    expect(w.ended).toBe('stopped')
   })
 })

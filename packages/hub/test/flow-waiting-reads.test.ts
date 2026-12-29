@@ -58,7 +58,7 @@ test('数“等你”时一次也不读结果单，也不拼运行页；看板�
   await h.decide(run, { op: 'use_as_is', step: 'review' })
   expect(h.view(run).status).toBe('your_turn')
   expect(await counted()).toBe(1)
-  await h.decide(run, { op: 'seen', step: 'read' })
+  await h.decide(run, { op: 'seen', step: 'confirm' })
   expect(await counted()).toBe(0)
 }, 60_000)
 

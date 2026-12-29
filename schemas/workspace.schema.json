@@ -39,9 +39,14 @@
               }
             },
             "deliverable": {
-              "description": "从对话起的、它派出的活用哪份交付约定；不写就是 general",
+              "description": "升级前写的交付约定名；general 等同没写，别的名字要改选 playbook",
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            },
+            "playbook": {
+              "description": "它派出的活按哪一页做法；不写就用自带的通用约定",
+              "type": "string",
+              "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
             },
             "paused": {
               "description": "暂停：不再派活，也不能建任务",
@@ -53,6 +58,53 @@
           ],
           "additionalProperties": false,
           "description": "项目的总入口"
+        },
+        "posts": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+            "description": "工作流或步骤的标识"
+          },
+          "additionalProperties": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            "description": "由谁担任，有先后：要几份就用前几个，后面的是候补",
+            "uniqueItems": true
+          },
+          "description": "每个岗位由谁担任"
+        },
+        "playbooks": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "description": "什么时候打开的自己开始",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "entry": {
+                "description": "什么时候让总入口能用它开工",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "哪几页做法可以自己开始、总入口能用哪几页"
         },
         "kind": {
           "type": "string",
@@ -115,9 +167,14 @@
               }
             },
             "deliverable": {
-              "description": "从对话起的、它派出的活用哪份交付约定；不写就是 general",
+              "description": "升级前写的交付约定名；general 等同没写，别的名字要改选 playbook",
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            },
+            "playbook": {
+              "description": "它派出的活按哪一页做法；不写就用自带的通用约定",
+              "type": "string",
+              "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
             },
             "paused": {
               "description": "暂停：不再派活，也不能建任务",
@@ -129,6 +186,53 @@
           ],
           "additionalProperties": false,
           "description": "项目的总入口"
+        },
+        "posts": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+            "description": "工作流或步骤的标识"
+          },
+          "additionalProperties": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            "description": "由谁担任，有先后：要几份就用前几个，后面的是候补",
+            "uniqueItems": true
+          },
+          "description": "每个岗位由谁担任"
+        },
+        "playbooks": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "description": "什么时候打开的自己开始",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "entry": {
+                "description": "什么时候让总入口能用它开工",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "哪几页做法可以自己开始、总入口能用哪几页"
         },
         "kind": {
           "type": "string",

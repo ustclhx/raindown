@@ -11,6 +11,7 @@ import {
   playbookIssues,
   playbookProblemText,
   playbookRefProblems,
+  playbookWorkKinds,
 } from './playbook.ts'
 import {
   checkSkillFolderSize,
@@ -192,7 +193,7 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
         valid: true,
       })
       if (file.tier === 'skill') {
-        const book = parsePlaybook({ text, body: file.body, description: file.header.description })
+        const book = parsePlaybook({ text, body: file.body, header: file.header })
         if (book !== null) books.set(p.id, book)
       }
       if (file.tier === 'norm') {
@@ -293,17 +294,17 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
     const refs = playbookRefProblems({ id, workspace }, book.reads, pageOf)
     for (const p of playbookIssues(book, refs))
       issues.push(issueAt('playbook_broken', id, playbookProblemText(p)))
-    if (book.deliverable === null) continue
-    const { name: kind, spec } = book.deliverable
-    kinds.add(kind)
-    const work = {
-      label: id,
-      kind,
-      workspace: workspace === GLOBAL_WORKSPACE_REF ? undefined : workspace,
-      required: requiredFieldsOf(spec),
+    for (const { step, kind, spec } of playbookWorkKinds(book)) {
+      kinds.add(kind)
+      const work = {
+        label: step === null ? id : `${id} 的 ${step.id} 这一步`,
+        kind,
+        workspace: workspace === GLOBAL_WORKSPACE_REF ? undefined : workspace,
+        required: requiredFieldsOf(spec),
+      }
+      for (const text of missingNormFields(normRecords, work))
+        issues.push(issueAt('playbook_broken', id, text))
     }
-    for (const text of missingNormFields(normRecords, work))
-      issues.push(issueAt('playbook_broken', id, text))
   }
 
   // 断链：目标条目不在快照里、raw 文件不存在、规范里的检查器/交付约定没登记。
