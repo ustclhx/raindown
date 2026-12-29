@@ -1,0 +1,6 @@
+title: 要人签收的活
+fields:
+  - { name: output, label: 产出, type: text }
+checks:
+  - { checker: required_fields, params: { fields: [output] } }
+  - { checker: hub_probe, params: { source: site } }

@@ -1,0 +1,9 @@
+# 数据源：数据从哪来、归哪个项目、存多久、谁能写。只有使用者本人能改。
+name: 示例站点
+workspace: ws/demo
+origin: internal
+retention_days: 7
+max_samples: 10000
+probe:
+  url: http://127.0.0.1:57569/healthz
+  every_minutes: 1440

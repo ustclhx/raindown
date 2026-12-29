@@ -141,7 +141,7 @@ export function createBasisChecks(q: {
     if (canonicalJson(p.knowledge?.norms) !== canonicalJson(wanted))
       return invalid('规范复核要带、也只带要这个角色核的那几条规范')
     return q.reviews.opened(basis.task, basis.submission_id, assignee)
-      ? invalid('同一份结果单、同一个角色只开一张规范复核')
+      ? invalid('同一份结果单、同一个角色只建一张规范复核')
       : null
   }
   /** 规范复核指给谁；别的任务为 null。 */

@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   AUTO_APPLY_TRIAL_SAMPLES,
   AUTO_APPLY_TRIAL_WRONG_MAX,
+  DATASET_EXAMPLE,
   EXPERIENCE_MAX_ITEMS,
   formatValidationReport,
   RESEARCH_ACTIVE_MAX,
@@ -24,7 +26,8 @@ import {
 } from '../packages/core/src/kb/schema.ts'
 import { SKILLS_PER_TASK_MAX } from '../packages/core/src/kb/skills.ts'
 import { CAPABILITIES } from '../packages/core/src/principals/types.ts'
-import { LIBRARIAN_RULES } from './demo-knowledge.ts'
+import { OPENED } from '../packages/hub/test/web-wording.ts'
+import { LIBRARIAN_RULES, PLAYBOOK_SAMPLES } from './demo-knowledge.ts'
 import { DEMO_ROLES } from './demo-observations.ts'
 
 /**
@@ -129,4 +132,48 @@ test('整理员的规则：文档里的和演示用的是同一份；自动生�
   expect(knowledge).toContain(`\`\`\`yaml\n${LIBRARIAN_RULES}\`\`\``)
   const gate = `攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条，其中内容有误的不超过 ${AUTO_APPLY_TRIAL_WRONG_MAX} 条`
   expect(missing(knowledge, [gate])).toEqual([])
+})
+
+test('做法、规范、资料库页的样例：文档里的就是演示环境真的存进去的那几份', () => {
+  // `init` 用本人写入口存这几份（demo-knowledge.test.ts 跑过，还按这页做法做完一张任务），所以都是能直接用的。
+  const samples = [...Object.values(PLAYBOOK_SAMPLES), DATASET_EXAMPLE]
+  const absent = samples.filter((x) => !knowledge.includes(`markdown\n${x.text}\`\`\``))
+  expect(absent.map((x) => x.id)).toEqual([])
+})
+
+/** 别的旧叫法。现在写：按哪几页做、只提醒／由程序核／由角色核、要你签收、按建任务时的版本。 */
+const RENAMED = /规范与技能|需要人核对|人工确认|按(?:建立|开单)时的版本|左侧的\*\*对话/
+
+test('文档里没有改掉的旧叫法', () => {
+  const dir = new URL('../docs/', import.meta.url)
+  const found = readdirSync(dir)
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((f) =>
+      read(f)
+        .split('\n')
+        .flatMap((line, i) => {
+          const hit = OPENED.exec(line) ?? RENAMED.exec(line)
+          return hit ? [`${f}:${i + 1} ${hit[0]}`] : []
+        }),
+    )
+  expect(found).toEqual([])
+})
+
+test('网页、命令行、接口、日报、推送给人看的文字都写建任务，不写开任务', () => {
+  // 注释不是给人看的，不查。
+  const root = join(import.meta.dir, '..', 'packages')
+  const found = ['core', 'cli', 'mcp', 'hub', 'ui'].flatMap((pkg) =>
+    readdirSync(join(root, pkg, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.tsx?$/.test(f))
+      .flatMap((f) =>
+        readFileSync(join(root, pkg, 'src', f), 'utf8')
+          .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ''))
+          .split('\n')
+          .flatMap((line, i) => {
+            const hit = OPENED.exec(line.replace(/(^|\s)\/\/.*$/, ''))
+            return hit ? [`${pkg}/src/${f}:${i + 1} ${hit[0]}`] : []
+          }),
+      ),
+  )
+  expect(found).toEqual([])
 })

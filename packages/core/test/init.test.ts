@@ -63,6 +63,8 @@ describe('raindown init', () => {
     for (const dir of ['norms/', 'internal/', 'skills/', 'research/']) expect(agents).toContain(dir)
     expect(agents).toContain('### type: decision')
     expect(agents).toContain('`expected_outcome`（必填）')
+    expect(agents).toContain('账号和资料库除外')
+    expect(agents).toContain('新建资源')
     expect(agents.includes('kb_propose') || agents.includes('scope: personal')).toBe(false)
   })
 

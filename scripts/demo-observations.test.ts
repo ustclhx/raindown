@@ -191,7 +191,8 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     expect(envOut.includes('$(cat')).toBe(false)
   }, 30_000)
 
-  test('起不来中枢时说清楚、不留半截（端口被占用）', async () => {
+  /** 端口被占着时初始化一次，失败以后把端口让出来。 */
+  async function blockedOnce() {
     const fakeHome = tempDir()
     const demo = join(fakeHome, 'demo')
     const port = await freePort(2)
@@ -204,6 +205,11 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     expect(existsSync(roleEnvPath(demo))).toBe(false)
     expect(await main(['env'], r.deps)).toBe(EXIT.failure)
     await new Promise<void>((resolve) => srv.close(() => resolve()))
+    return { demo, r }
+  }
+
+  test('起不来中枢时说清楚、不留半截（端口被占用）；让出端口再初始化就补齐，写到一半断了也补得齐', async () => {
+    const { demo, r } = await blockedOnce()
     expect(await main(['init'], r.deps)).toBe(EXIT.ok)
     const credentials = () => snapshot(join(demo, 'state', 'credentials'))
     const before = credentials()
@@ -211,6 +217,10 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     expect(await main(['init'], r.deps)).toBe(EXIT.ok)
     expect(credentials()).toEqual(before)
     expect(await main(['env'], r.deps)).toBe(EXIT.ok)
+  }, 30_000)
+
+  test('起不来中枢以后也可以整个重来', async () => {
+    const { r } = await blockedOnce()
     expect(await main(['reset', '--yes'], r.deps)).toBe(EXIT.ok)
     expect(await main(['env'], r.deps)).toBe(EXIT.ok)
   }, 30_000)

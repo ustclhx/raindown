@@ -1,0 +1,11 @@
+# 角色：能领任务的身份。改这个文件立即生效。
+name: 角色 bb
+kind: automated
+owner: user
+workspaces:
+  - ws/demo
+  - ws/global
+can: []
+claim_minutes: 10080
+max_active: 20
+model: model-b

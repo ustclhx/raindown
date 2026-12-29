@@ -74,7 +74,7 @@ export const unclearNorms = (
   knowledge === undefined
     ? []
     : knowledge.state === 'unavailable'
-      ? [{ id: null, problem: '开单时读不到知识库' }]
+      ? [{ id: null, problem: '建任务时读不到知识库' }]
       : (knowledge.norms_broken ?? [])
 /** 有没有说不清的，所以不能自动完成。工作流的步骤在开始时就核过，照常完成。 */
 export const blockedByUnclear = (p: Pick<Created, 'knowledge' | 'basis'>): boolean =>

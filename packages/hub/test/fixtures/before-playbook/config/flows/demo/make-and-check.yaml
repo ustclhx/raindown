@@ -1,0 +1,43 @@
+# 工作流：几个 bot 怎么一起做一件事。改这个文件只影响之后开跑的。
+id: make-and-check
+name: 一人做一人核
+use_when: 一件事做完要有另一个人把关
+places:
+  maker:
+    who:
+      - aa
+  checker:
+    who:
+      - bb
+limits:
+  hours: 24
+  parallel: 4
+steps:
+  - id: make
+    by: maker
+    goal: 把这件事做出来，交完整的结果
+    gives:
+      result: doc
+  - id: check
+    by: checker
+    goal: 核一遍，有必须改的就退回，逐条写清要改什么
+    gives:
+      verdict:
+        - ok
+        - fix
+      must?: list
+    after:
+      - make
+    not_by:
+      - make
+    other_model:
+      - make
+    back:
+      when:
+        verdict: fix
+      max: 2
+  - id: read
+    by: owner
+    after:
+      - check
+    shows: make.result

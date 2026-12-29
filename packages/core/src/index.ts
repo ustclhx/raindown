@@ -68,6 +68,7 @@ export {
   entryIdToPath,
   KB_NAME_RE,
   type KbTier,
+  PLAYBOOK_FENCE,
   pathToEntryId,
   TIER_DIRS,
   type TrustedTier,

@@ -18,7 +18,7 @@ const OP_TEXT = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于'
 
 /** 所有规则共有的固定限制，写死，不能配置（命令行与网页角色页共用这一句）。 */
 export const RULE_FIXED_LIMITS =
-  '同一件事没处理完不会重复开；自动开的任务和角色写的数据不会再触发规则，也不会因为自己交的结果而触发。'
+  '同一件事没处理完不会重复建；自动建的任务和角色写的数据不会再触发规则，也不会因为自己交的结果而触发。'
 
 export function ruleWhenText(rule: AutomationRule): string {
   const w = rule.when
@@ -72,7 +72,7 @@ export function ruleThenText(
   rule: AutomationRule,
   titleOf: (name: string) => string = (n) => n,
 ): string {
-  return `开一张只读的${OPEN_TEXT[rule.then.open]}（交付约定：${titleOf(ruleDeliverable(rule))}）：${rule.then.goal}`
+  return `建一张只读的${OPEN_TEXT[rule.then.open]}（交付约定：${titleOf(ruleDeliverable(rule))}）：${rule.then.goal}`
 }
 
 /** 一条规则的三句话加每天上限，一行（命令行用）。 */

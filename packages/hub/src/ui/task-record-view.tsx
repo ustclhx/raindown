@@ -22,7 +22,7 @@ const ReviewLineView: FC<{ line: ReviewLine; nth: number; model: TaskPageModel }
     case 'waiting':
       return (
         <li data-review="waiting">
-          已开{link}
+          已建{link}
           {line.actor ? <>，由 {nameOf(line.actor, names)} 来审</> : null}。审查还没交。
         </li>
       )
@@ -59,14 +59,14 @@ const ReviewLineView: FC<{ line: ReviewLine; nth: number; model: TaskPageModel }
     case 'limit':
       return (
         <li data-review="limit">
-          {nth > 1 ? '这次重交' : '这份结果单'}没有开审查：今天的审查额度用完了（{who} 的规则{' '}
+          {nth > 1 ? '这次重交' : '这份结果单'}没有建审查任务：今天的审查额度用完了（{who} 的规则{' '}
           {line.rule}）。
         </li>
       )
     case 'misconfigured':
       return (
         <li data-review="misconfigured">
-          没有开审查：{who} 的规则 {line.rule} 配置有问题（{line.reason}）。
+          没有建审查任务：{who} 的规则 {line.rule} 配置有问题（{line.reason}）。
         </li>
       )
   }

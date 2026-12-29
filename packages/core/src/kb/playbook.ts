@@ -47,7 +47,7 @@ import { redactSecrets } from '../ledger/redact.ts'
 import { codePoints } from '../principals/types.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { sourceId } from '../sources/schema.ts'
-import { classifyEntryId, PLAYBOOK_READS_MAX } from './paths.ts'
+import { classifyEntryId, PLAYBOOK_FENCE, PLAYBOOK_READS_MAX } from './paths.ts'
 import type { SkillHeader } from './schema.ts'
 import { fitGraphemes, utf8Bytes } from './text.ts'
 
@@ -56,8 +56,6 @@ import { fitGraphemes, utf8Bytes } from './text.ts'
  * 这里认出它、把问题一次列全、编成交付约定的全文。只看文字，不读文件；必读页对不对由调用方给出条目后再核
  * （`playbookRefProblems`），两处的问题用 `playbookIssues` 合成一份。
  */
-
-export const PLAYBOOK_FENCE = 'yaml raindown-run'
 
 const ONE_KEYS = ['kind', 'gives', 'reads', 'checks', 'acts', 'post', 'every', 'expect'] as const
 const STEPS_KEYS = ['kind', 'reads', 'steps', 'result', 'checks', 'every', 'expect'] as const
@@ -673,7 +671,7 @@ export function parsePlaybook(skill: {
 }
 
 const ACTS_IN_RUN =
-  '运行里的每一步都是只读的，不能写 acts；要发布、花钱这类动作，走完后按结果另开一张普通任务'
+  '运行里的每一步都是只读的，不能写 acts；要发布、花钱这类动作，走完后按结果另建一张普通任务'
 const EMPTY_DRAFT: DraftStep = {
   id: null,
   post: null,

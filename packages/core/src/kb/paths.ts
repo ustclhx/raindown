@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { fail, ok, type Result } from '../result.ts'
 import { WORKSPACE_ID_RE } from '../schema/common.ts'
 
-/** 一步的必读页最多几页；做法页自己不算。放在这里，核做法的和固定知识的两处才不会互相引用。 */
+/** 做法块的信息串，和一步的必读页最多几页（做法页自己不算）。放在这里，核做法、固定知识和写字段说明的几处才不会互相引用。 */
+export const PLAYBOOK_FENCE = 'yaml raindown-run'
 export const PLAYBOOK_READS_MAX = 5
 
 /**

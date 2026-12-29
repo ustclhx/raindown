@@ -2147,7 +2147,7 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
                     { label: '满足什么', value: r.if_text },
                     { label: '做什么', value: r.then_text },
                     {
-                      label: '今天已开',
+                      label: '今天已建',
                       value: (
                         <span data-rule-today={String(r.today)}>
                           {r.today} / {r.per_day} 张

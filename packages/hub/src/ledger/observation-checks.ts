@@ -333,7 +333,7 @@ export function createObservationChecks(q: {
       if (a.group !== expected) return invalid('自动化任务的分组与规则、条件或审查对象对不上')
       if (c.assignee !== a.role) return invalid('自动化任务要指派给规则的主人')
       if (a.signals !== undefined && a.open !== 'task') {
-        return invalid('只有定时规则开的任务能带知识线索')
+        return invalid('只有定时规则建的任务能带知识线索')
       }
     }
     if (p.review_of !== undefined) {
@@ -476,12 +476,12 @@ export function createObservationChecks(q: {
           return invalid('只能把越线加到没结束的任务上')
         }
         if (p.outcome === 'opened') {
-          if (openedBefore(p.task, bound)) return invalid('这张任务已经由别的触发开过')
+          if (openedBefore(p.task, bound)) return invalid('这张任务已经由别的触发建过')
           if (
             batch !== null &&
             !batch.some((e) => e.type === 'task.created' && e.task_id === p.task)
           ) {
-            return invalid('opened 的越线要与它开的任务同批写入，并写在任务之后')
+            return invalid('opened 的越线要与它建的任务同批写入，并写在任务之后')
           }
         }
         return null
@@ -594,12 +594,12 @@ export function createObservationChecks(q: {
           ) {
             return invalid('触发种类与任务的自动化种类对不上')
           }
-          if (openedBefore(p.task, bound)) return invalid('这张任务已经由别的触发开过')
+          if (openedBefore(p.task, bound)) return invalid('这张任务已经由别的触发建过')
           if (
             batch !== null &&
             !batch.some((e) => e.type === 'task.created' && e.task_id === p.task)
           ) {
-            return invalid('opened 要与它开的任务同批写入，并写在任务之后')
+            return invalid('opened 要与它建的任务同批写入，并写在任务之后')
           }
         }
         return null
@@ -795,7 +795,7 @@ export function createObservationChecks(q: {
     const review = t?.payload.automation?.open === 'review' ? t.payload.review_of : undefined
     const normReview = reviews.targetOf(p.task) !== null
     if (t === null || (review === undefined && !normReview)) {
-      return transition(draft.type, '只有自动化开的审查任务和规范复核能自动结束', t?.status ?? null)
+      return transition(draft.type, '只有自动化建的审查任务和规范复核能自动结束', t?.status ?? null)
     }
     if (p.reason === 'review_submitted') {
       const sub = get<{ submission_id: string }>(
@@ -949,7 +949,7 @@ export function createObservationChecks(q: {
               (x.payload as { task?: string }).task === e.task_id,
           )
           if (pairs.length !== 1) {
-            return invalid('自动化建单要在同一批里恰有一条开它的越线或触发记录')
+            return invalid('自动化建单要在同一批里恰有一条建它的越线或触发记录')
           }
         }
         if (p.suggestion !== undefined) {

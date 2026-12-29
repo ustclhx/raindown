@@ -86,7 +86,7 @@ export const observationCrossedPayload = z
     source: sourceId,
     workspace: workspaceRef,
     outcome: z.enum(['opened', 'attached']).meta({
-      description: 'opened 同批新开了任务；attached 加到同一分组里没结束的任务上',
+      description: 'opened 同批新建了任务；attached 加到同一分组里没结束的任务上',
     }),
     task: taskId,
     n: ruleN,
@@ -247,7 +247,7 @@ export const reportAutomation = z.strictObject({
       task: taskId,
       subject_key: observationKey.shape.subject_key
         .optional()
-        .meta({ description: '数据规则开单时的对象摘要，日报只展示前六位' }),
+        .meta({ description: '数据规则建任务时的对象摘要，日报只展示前六位' }),
     }),
   ),
   observations: count.meta({ description: '加到已有任务上的观察条数' }),

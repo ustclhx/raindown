@@ -28,7 +28,6 @@ import { type FC, Fragment, type ReactNode } from 'react'
 import { AWAIT_ADVICE } from '../delivery/claim-again.ts'
 import { chatHref, KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
-import { buildTaskWords } from './wording.tsx'
 
 /**
  * "全部提醒"页（`/ui/inbox`，add-m1-inbox 6.1）：等你处理的在前，只是告诉你的在后。
@@ -361,10 +360,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
 
 const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   const { item } = entry
-  const plain = webBody(entry.body, tagOf(entry))
-  // 只换程序写的：bot 写的话原样给。
-  const full =
-    item.source === 'automation' || item.source === 'digest' ? buildTaskWords(plain) : plain
+  const full = webBody(entry.body, tagOf(entry))
   const found = entry.external ? null : linkInBody(entry, full)
   const next = found?.go ?? goOf(entry)
   const failed = model.failed?.id === item.id ? model.failed : undefined

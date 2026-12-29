@@ -6,8 +6,7 @@ effective_on: 2026-04-01
 owner: user
 deliverables:
   - code-change
-enforced_by:
-  checker: required_fields
+check: remind
 aliases:
   - 交结果单要写怎么测的
   - PR 验证记录怎么写

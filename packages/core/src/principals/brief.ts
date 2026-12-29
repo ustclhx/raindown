@@ -409,7 +409,7 @@ const briefExtraShape = {
   playbook: z
     .array(z.string())
     .optional()
-    .meta({ description: '按做法开的任务才有：先读哪几页、各是第几版' }),
+    .meta({ description: '按做法建的任务才有：先读哪几页、各是第几版' }),
 }
 const briefExtraSchema = z.strictObject(briefExtraShape)
 export type BriefExtra = z.infer<typeof briefExtraSchema>

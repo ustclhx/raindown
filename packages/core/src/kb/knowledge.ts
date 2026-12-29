@@ -147,7 +147,7 @@ export const taskKnowledgeSchema = z
       norms: z.array(normPinSchema),
       norms_omitted: z.number().int().min(0).meta({ description: '放不下而整条省略的规范条数' }),
       skills: z.array(skillPinSchema),
-      playbook: pinnedPageSchema.optional().meta({ description: '按哪一页做法开的单' }),
+      playbook: pinnedPageSchema.optional().meta({ description: '按哪一页做法建的任务' }),
       reads: z
         .array(pinnedPageSchema)
         .min(1)
@@ -163,7 +163,7 @@ export const taskKnowledgeSchema = z
         )
         .min(1)
         .optional()
-        .meta({ description: '适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有' }),
+        .meta({ description: '适用这张任务、但文件写坏了没带上的规范；只有中枢自动建的任务会有' }),
     }),
     z.strictObject({
       state: z.literal('unavailable'),
@@ -294,7 +294,7 @@ export interface KnowledgeSkill {
   run: SkillRun | null
 }
 
-/** 一页做法在这个提交里的"怎么跑"。`problems` 不为空就不能用来开单。 */
+/** 一页做法在这个提交里的"怎么跑"。`problems` 不为空就不能用来建任务。 */
 export interface SkillRun extends Pick<Playbook, 'opens' | 'deliverable' | 'graph' | 'post'> {
   /** 全部必读页，每一步另写的也在。 */
   reads: string[]
@@ -539,8 +539,8 @@ export interface PinnedRunPage {
   reads: PinnedPage[]
 }
 
-/** 读不到知识库时按做法开不了单。 */
-export const PLAYBOOK_UNAVAILABLE_MESSAGE = '现在读不到知识库，按做法开不了单，请稍后再试'
+/** 读不到知识库时按做法建不了任务。 */
+export const PLAYBOOK_UNAVAILABLE_MESSAGE = '现在读不到知识库，按做法建不了任务，请稍后再试'
 
 const badPlaybook = (message: string): Result<never> =>
   fail('usage', 'invalid_arguments', message, [
@@ -549,7 +549,7 @@ const badPlaybook = (message: string): Result<never> =>
 
 /**
  * 从快照取一页做法（add-playbook-pages P1、P3；add-playbook-flows F1）：写法合法、属于全局或任务的项目、必读页都现行，
- * 才能用来开单。开出来是普通任务还是一次运行，看 `opens`。
+ * 才能用来建任务。开出来是普通任务还是一次运行，看 `opens`。
  */
 export function playbookOf(
   snap: KnowledgeSnapshot,
@@ -562,11 +562,12 @@ export function playbookOf(
   if (!skill?.pin) return badPlaybook(skillMissingMessage(name))
   if (skill.workspace !== null && skill.workspace !== workspace)
     return badPlaybook(`做法 ${name} 属于别的项目，这个项目不能用`)
-  if (skill.run === null) return badPlaybook(`技能 ${name} 里没有“怎么跑”，只能查阅，不能用来开单`)
+  if (skill.run === null)
+    return badPlaybook(`技能 ${name} 里没有“怎么跑”，只供参考，不能用来建任务`)
   const { deliverable, graph, reads, problems } = skill.run
   if (problems.length > 0)
     return badPlaybook(
-      `做法 ${name} 现在不能用来开单，请先改好：${problems.map(playbookProblemText).join('；')}`,
+      `做法 ${name} 现在不能用来建任务，请先改好：${problems.map(playbookProblemText).join('；')}`,
     )
   const pinned = {
     playbook: pinPage(snap, `skills/${name}`),
@@ -593,7 +594,7 @@ function pinPage(snap: Extract<KnowledgeSnapshot, { state: 'ok' }>, id: string):
   return { id, content: tree, version: version as number | null, workspace: workspace as string }
 }
 
-/** 读不到知识库时，不知道要守哪些规范，本人和角色都开不了单。 */
+/** 读不到知识库时，不知道要守哪些规范，本人和角色都建不了任务。 */
 export const NORMS_UNAVAILABLE_MESSAGE =
   '现在读不到知识库，没法知道这张任务要守哪些规范，请稍后再试'
 /** 规范说不清时的说明：哪一条、怎么改。 */

@@ -340,7 +340,7 @@
                     "description": "任务 id，由中枢在创建时分配"
                   },
                   "subject_key": {
-                    "description": "数据规则开单时的对象摘要，日报只展示前六位",
+                    "description": "数据规则建任务时的对象摘要，日报只展示前六位",
                     "type": "string",
                     "pattern": "^[0-9a-f]{12}$"
                   }
