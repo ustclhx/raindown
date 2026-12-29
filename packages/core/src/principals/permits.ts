@@ -70,7 +70,7 @@ export const PERMIT_CODES = [
 ] as const
 export type PermitCode = (typeof PERMIT_CODES)[number]
 
-/** 角色读不到的是哪几页；写给使用者看的说明里用，不给角色。 */
+/** 角色读不到的是哪几页；写给派活的人看：使用者，或总入口（它只能指定技能，所以只会是它自己写的、它读得到的那几个）。不给领活的角色。 */
 export const unreadablePages = (
   role: Pick<PermitRole, 'workspaces'>,
   task: Pick<PermitTask, 'pages'>,

@@ -699,6 +699,8 @@ describe('技能按任务固定的版本读', () => {
     const body = { goal: '要全局技能', workspace: WS, skills: ['hello'], idempotency_key: 'k-aa' }
     const blind = await asRole(h, AA, 'POST', '/v1/delivery-tasks', { ...body, assignee: 'bb' })
     expect([blind.status, blind.body.error.code]).toEqual([403, 'pages_unreadable'])
+    // 说明里的页名只会是它自己写的技能。
+    expect(blind.body.error.details.pages).toEqual(['skills/hello'])
     const t = await createTask(h, { skills: ['hello'], assignee: 'gg' }, AA)
     expect((await knowledgeOf(h, t)).skills.map((s: Json) => s.id)).toEqual(['skills/hello'])
   }, 30_000)
