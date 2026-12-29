@@ -116,7 +116,7 @@ describe('全部正常', () => {
     expect(reportAllClear(r)).toBe(true)
     const text = renderDailyReport(r)
     expect(text.split('\n')[0]).toBe(
-      '2026-12-21 这一天一切正常：监测了 1 个数据源共 288 次，都正常；自动化没有开任务；没有在等你的事。',
+      '2026-12-21 这一天一切正常：监测了 1 个数据源共 288 次，都正常；自动化没有建任务；没有在等你的事。',
     )
     expect(text).toContain('- site（ws/demo）：计划探测 288 次正常；按间隔应有 288 次')
   })
@@ -615,7 +615,7 @@ describe('自动化与其他段', () => {
     const r = build({ sources: [] })
     expect(r.insufficient).toBe(false)
     expect(renderDailyReport(r).split('\n')[0]).toBe(
-      '2026-12-21 这一天一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。',
+      '2026-12-21 这一天一切正常：没有在监测的数据源；自动化没有建任务；没有在等你的事。',
     )
   })
 
@@ -638,7 +638,7 @@ describe('自动化与其他段', () => {
     expect(probe(r).planned.ok).toBe(181)
     expect(probe(r).gaps).toEqual([])
     expect(renderDailyReport(r, { today: true }).split('\n')[0]).toBe(
-      '今天到现在一切正常：监测了 1 个数据源共 181 次，都正常；自动化没有开任务；没有在等你的事。',
+      '今天到现在一切正常：监测了 1 个数据源共 181 次，都正常；自动化没有建任务；没有在等你的事。',
     )
   })
 })

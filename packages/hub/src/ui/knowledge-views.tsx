@@ -454,7 +454,7 @@ const AutoApply: FC<{ auto: KbAutoModel; now: number }> = ({
   <Section title="自动生效" id="auto" data-section="auto-apply" data-state={s.state}>
     <p>
       {s.state === 'on' ? '已开启。' : '还没开启。开启后，'}
-      只有新笔记、在笔记或普通资料末尾补的一段，才可能不用你批就写进知识库，还要出处靠得住、通过其他检查。决策、规范、账号类始终要你批。
+      只有新笔记、在笔记或普通资源末尾补的一段，才可能不用你批就写进知识库，还要出处靠得住、通过其他检查。规范、技能、决策、账号和资料库始终要你批。
     </p>
     {s.state === 'on' ? (
       <p data-auto-recent="">{autoRecentText(s.recent)}。错得多了会自动停用，改回由你批。</p>

@@ -325,7 +325,7 @@ async function principalChecks(
     const all = rulesConfigProblems(home, principal, principal.automation, workspaces)
     const file = `config/principals/${e.file}`
     const hint =
-      '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
+      '有问题的规则到点或数据变坏时不会建任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
     const failure = (list: typeof all): DoctorCheck => ({
       id: `principal.${e.id}.automation`,
       ok: false,

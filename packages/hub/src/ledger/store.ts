@@ -1903,7 +1903,7 @@ function createStore(
         }
         const settle = observation.settlement(taskId, p.submission_id, bound, { replaying })
         if (settle === null)
-          return invalidEvent('试单、自动化开的审查和规范复核有自己的结束方式，不能自动完成')
+          return invalidEvent('试单、自动化建的审查任务和规范复核有自己的结束方式，不能自动完成')
         if (settle.outcome === 'evidence') return invalidEvent('中枢还没查完，不能自动完成')
         if (settle.outcome === 'review') return invalidEvent('规范还没核完，不能自动完成')
         if (settle.outcome !== 'auto') {

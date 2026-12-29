@@ -150,7 +150,7 @@ describe('复核任务自己', () => {
 
   test('建单：每份结果每个角色只开一张，只读，只指给规范里写的角色，只带要它核的那几条', async () => {
     const { b, task, payload, again } = await made()
-    refused(b, [again({})], '只开一张规范复核')
+    refused(b, [again({})], '只建一张规范复核')
     refused(b, [again({ readonly: undefined })], '必须是只读的')
     const other = {
       contract: { ...payload.contract, assignee: 'legal' },

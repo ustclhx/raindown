@@ -1,0 +1,183 @@
+{
+  "credentials": {
+    "aa": "tok_8a2ba8fa0256",
+    "bb": "tok_60477b283f38",
+    "near": "tok_f840a11f49ab",
+    "curator": "tok_0659e0bc2505"
+  },
+  "tasks": {
+    "queued": "t-20261220-140000-979d5a",
+    "verifying": "t-20261220-140000-ad634c",
+    "running": "t-20261220-140000-4f7b4f",
+    "assigned": "t-20261220-140000-c5ce74",
+    "global_skill": "t-20261220-140000-24482f",
+    "returned": "t-20261220-140000-d0c560",
+    "asking": "t-20261220-140000-993740",
+    "cancelled": "t-20261220-140000-e2a81b",
+    "blocked": "t-20261220-140000-56c0fa",
+    "failed": "t-20261220-140000-0a62e4",
+    "done": "t-20261220-140000-ef5424",
+    "no_kb": "t-20261220-140000-6986c8",
+    "flow_make": "t-20261220-140000-5a9054",
+    "flow_check": "t-20261220-140000-731aff",
+    "evidence": "t-20261221-010000-7e8e53"
+  },
+  "held": {
+    "verifying": {
+      "role": "aa",
+      "task": "t-20261220-140000-ad634c",
+      "claim": "c-e8fe33b90ae40d1f"
+    },
+    "asking": {
+      "role": "aa",
+      "task": "t-20261220-140000-993740",
+      "claim": "c-bb732d475993f6d5"
+    },
+    "global_skill": {
+      "role": "near",
+      "task": "t-20261220-140000-24482f",
+      "claim": "c-a71e710d8f216e9c"
+    },
+    "returned": {
+      "role": "aa",
+      "task": "t-20261220-140000-d0c560",
+      "claim": "c-1938b5b9ea9fe0ab"
+    },
+    "blocked": {
+      "role": "aa",
+      "task": "t-20261220-140000-56c0fa",
+      "claim": "c-8c5e5e5ca32002e8"
+    },
+    "running": {
+      "role": "aa",
+      "task": "t-20261220-140000-4f7b4f",
+      "claim": "c-1dc34f69ed94c171"
+    },
+    "failed": {
+      "role": "aa",
+      "task": "t-20261220-140000-0a62e4",
+      "claim": "c-5ec1218a20fda2ea"
+    },
+    "done": {
+      "role": "aa",
+      "task": "t-20261220-140000-ef5424",
+      "claim": "c-43225876a053951b"
+    },
+    "no_kb": {
+      "role": "aa",
+      "task": "t-20261220-140000-6986c8",
+      "claim": "c-3bdd0e948307622e"
+    },
+    "flow_make": {
+      "role": "aa",
+      "task": "t-20261220-140000-5a9054",
+      "claim": "c-f8aada0cc21b4e0b"
+    },
+    "flow_check": {
+      "role": "bb",
+      "task": "t-20261220-140000-731aff",
+      "claim": "c-24280e9065da00a1"
+    },
+    "evidence": {
+      "role": "aa",
+      "task": "t-20261221-010000-7e8e53",
+      "claim": "c-5f072114ddee549f"
+    }
+  },
+  "suggestions": {
+    "note": "sg-b9493c375f48",
+    "skill": "sg-a50ae5b6c187",
+    "norm": "sg-4473e38d0cb0",
+    "task": "sg-558529fcba66"
+  },
+  "run": "r-9d0bfca8fa28a4e2",
+  "reportDate": "2026-12-20",
+  "statuses": {
+    "queued": "queued",
+    "verifying": "verifying",
+    "running": "running",
+    "assigned": "queued",
+    "global_skill": "running",
+    "returned": "running",
+    "asking": "blocked",
+    "cancelled": "cancelled",
+    "blocked": "blocked",
+    "failed": "failed",
+    "done": "done",
+    "no_kb": "running",
+    "flow_make": "done",
+    "flow_check": "running",
+    "evidence": "verifying"
+  },
+  "report": {
+    "date": "2026-12-20",
+    "planned_at": "2026-12-21T00:30:00.000Z",
+    "sources": [
+      {
+        "id": "site",
+        "workspace": "ws/demo",
+        "gaps": [],
+        "unknown_reasons": [],
+        "insufficient": true,
+        "kind": "probe",
+        "planned": {
+          "ok": 0,
+          "fail": 0,
+          "unknown": 0
+        },
+        "manual": {
+          "ok": 0,
+          "fail": 0,
+          "unknown": 0
+        }
+      }
+    ],
+    "invalid_sources": [],
+    "automation": {
+      "opened": [],
+      "observations": 0,
+      "limit_reached": [],
+      "misconfigured": [],
+      "observation_limit": []
+    },
+    "tasks": {
+      "created": 14,
+      "done": 2,
+      "auto_accepted": {
+        "count": 2,
+        "tasks": ["t-20261220-140000-5a9054", "t-20261220-140000-ef5424"]
+      },
+      "failed": ["t-20261220-140000-0a62e4"]
+    },
+    "waiting": {
+      "verifying": 1,
+      "questions": 2,
+      "suggestions": 4,
+      "unclaimed": 0
+    },
+    "other": {
+      "quiet_blocked": 0,
+      "quiet_pickups": 0,
+      "decide_items": 5
+    },
+    "attention": true,
+    "attention_reasons": ["task_failed"],
+    "insufficient": true,
+    "knowledge": {
+      "counts": {
+        "invalid": 0,
+        "legacy": 0,
+        "norm_too_long": 0,
+        "broken_link": 0,
+        "no_source": 0,
+        "stale": 0,
+        "orphan": 0,
+        "research_expired": 0
+      },
+      "keys": [],
+      "truncated": false,
+      "new": []
+    },
+    "basis_kinds": ["flow"]
+  }
+}

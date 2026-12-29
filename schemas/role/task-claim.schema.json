@@ -331,7 +331,7 @@
               ]
             },
             "playbook": {
-              "description": "按做法开的任务才有：先读哪几页、各是第几版",
+              "description": "按做法建的任务才有：先读哪几页、各是第几版",
               "type": "array",
               "items": {
                 "type": "string"

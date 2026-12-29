@@ -70,8 +70,8 @@ observation: null
  * 分诊约定（add-observations-and-triage D14）：自动化开的分诊任务缺省用它。发生了什么、影响、可能的原因、
  * 建议的修法，交上来等使用者确认。可直接被 `loadDeliverable` 加载。
  */
-const TRIAGE_DELIVERABLE_YAML = `# 分诊交付约定：数据源出了异常、自动化开出分诊任务时用它。
-# 改这个文件只影响之后新开的任务，已经开好的任务用开任务时固定的那一份。
+const TRIAGE_DELIVERABLE_YAML = `# 分诊交付约定：数据源出了异常、自动化建分诊任务时用它。
+# 改这个文件只影响之后新建的任务，已经建好的任务用建任务时固定的那一份。
 title: 分诊
 description: 数据源出了异常时，说清发生了什么、影响多大、可能的原因和建议的修法，交给你确认。
 fields:
@@ -106,8 +106,8 @@ observation: null
 `
 
 /** 审查约定（D14、D15）：自动化开的审查任务缺省用它。结论和意见，供原任务的负责人参考。 */
-const REVIEW_DELIVERABLE_YAML = `# 审查交付约定：有人交了结果单、自动化开出审查任务时用它。
-# 改这个文件只影响之后新开的任务，已经开好的任务用开任务时固定的那一份。
+const REVIEW_DELIVERABLE_YAML = `# 审查交付约定：有人交了结果单、自动化建审查任务时用它。
+# 改这个文件只影响之后新建的任务，已经建好的任务用建任务时固定的那一份。
 title: 审查
 description: 看一份交上来的结果单有没有问题，写下结论和意见。
 fields:

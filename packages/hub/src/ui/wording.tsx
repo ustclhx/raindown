@@ -33,16 +33,12 @@ const REPLACEMENTS: readonly [string | RegExp, string][] = [
   ['中枢', ' Raindown '],
 ]
 
-/** 日报和自动化提醒的文字命令行也在用，网页上统一叫"建任务"（"打开任务"不动）。 */
-export const buildTaskWords = (text: string): string =>
-  text.replaceAll('不能用来开单', '不能用来建任务').replace(/(?<!打)开任务/g, '建任务')
-
 /** 容量单位只换跟在数字后面的；反引号里的原文整段认出来，原样留下。 */
 const UNITS = /`[^`]*`|(\d\s*)([KM])iB\b/g
 
 /** 网页上的说法：中英文之间留空格，中文标点旁不留。 */
 export function webWording(text: string): string {
-  let s = buildTaskWords(text)
+  let s = text
   for (const [from, to] of REPLACEMENTS) {
     s = typeof from === 'string' ? s.replaceAll(from, to) : s.replace(from, to)
   }

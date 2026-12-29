@@ -29,7 +29,7 @@ describe('题面', () => {
       plain.replace('，可以', '，有 2 条规范没核过，可以'),
     )
     expect(signOffPrompt({ ...base, unchecked: null })).toBe(
-      plain.replace('，可以', '，开单时读不到知识库，规范没核过，可以'),
+      plain.replace('，可以', '，建任务时读不到知识库，规范没核过，可以'),
     )
   })
 

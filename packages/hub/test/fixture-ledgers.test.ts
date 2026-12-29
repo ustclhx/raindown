@@ -13,6 +13,7 @@ import { openDatabase } from '@raindown/core'
 const FIXTURES = join(import.meta.dir, 'fixtures')
 const DIGESTS: Readonly<Record<string, string>> = {
   'before-chat/ledger.db': '882f528da03db8f3159de9b2347fc0b907c415d789e79a788b629ea6c289769a',
+  'before-playbook/ledger.db': 'e309ae0af1a9e0e5257bf1b7871ebeec992d9659b12d3667b5437447041c4944',
   'claims-v1/ledger.db': '0131aedc1707098bc3b11691170d08d3c2a3224b2eb1b457f305e7af79e978b7',
   'claims-v2/ledger.db': 'e712843da4d93201a20067567292afe767d8c42a33c3ff8ff3e53406adfff218',
   'ledger-v1/empty/ledger.db': '4af8b3ba04137419461bef60722b56f9a63b96da3f3c55771b63452679133afe',

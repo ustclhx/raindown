@@ -937,7 +937,7 @@ export function mountRolePages(
   }
 
   /**
-   * 自动化区（D9、D18）：每条规则的三句话与每天上限；今天开了几张、今天没开成的原因取账本的当天计数；
+   * 自动化区（D9、D18）：每条规则的三句话与每天上限；今天建了几张、今天没建成的原因取账本的当天计数；
    * 此刻的配置问题与写入、触发时同一个判断，写明是哪一条哪一项。不是自动化类别的角色没有这一区。
    */
   const automationModel = async (
@@ -965,7 +965,7 @@ export function mountRolePages(
         const notes: string[] = []
         // 一到上限就写（不等下一次被拦）；受阻的不会补开：数据规则等下一批，定时规则错过的不补（D1）。
         if (counts.opened >= rule.per_day) {
-          notes.push(`今天已开满 ${counts.opened} 张：今天再满足条件也不开，明天也不会补开。`)
+          notes.push(`今天已建满 ${counts.opened} 张：今天再满足条件也不建，明天也不会补建。`)
         }
         const why: string[] = []
         if (
@@ -985,7 +985,7 @@ export function mountRolePages(
           why.push('今天来回变化太频繁，已暂停记录')
         }
         if (why.length > 0) {
-          notes.push(`今天有满足条件却没开成的：${why.join('；')}。跳过的不会补开。`)
+          notes.push(`今天有满足条件却没建成的：${why.join('；')}。跳过的不会补建。`)
         }
         const problems = ruleConfigProblems(
           rule,

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   CHECKER_ID_RE,
   DELIVERABLE_FIELD_NAME_RE,
+  DELIVERABLE_FIELD_TYPES,
   DELIVERABLE_NAME_RE,
   REQUIRED_FIELDS_MAX,
 } from '../deliverables/schema.ts'
@@ -15,8 +16,10 @@ import {
 import { PRINCIPAL_ID_RE } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
+import { DATASET_SECTIONS } from './dataset.ts'
 import { bodyLinksResearch, isResearchSource } from './links.ts'
 import { classifyBrainPath, classifyEntryId, type KbTier, SKILL_NAME_RE } from './paths.ts'
+import { PLAYBOOK_FENCE, PLAYBOOK_READS_MAX } from './playbook.ts'
 import { codePoints, utf8Bytes } from './text.ts'
 
 /**
@@ -218,7 +221,7 @@ export const normHeader = z
         { error: 'enforced_by 只能写 {checker: <检查器>}' },
       )
       .meta({
-        description: '由哪个检查器拦住：{checker: <检查器登记名>}；不写表示需要人核对',
+        description: '旧文件才有，不起作用，只作提醒；要拦的改写 check',
       })
       .optional(),
   })
@@ -801,6 +804,12 @@ export function kbJsonSchemas(): Record<string, JsonSchema> {
   )
 }
 
+/** 模式为了读得了旧文件标成可选、写入口另有要求的键。 */
+const WRITE_RULES: Readonly<Record<string, string>> = {
+  check: '新写、改动时必填；以前写的没有也读得了，只作提醒',
+  enforced_by: '新写的不能写',
+}
+
 function fieldLines(schema: z.ZodType): string[] {
   const json = z.toJSONSchema(schema) as JsonSchema
   const props = (json.properties ?? {}) as Record<string, JsonSchema>
@@ -809,9 +818,46 @@ function fieldLines(schema: z.ZodType): string[] {
     .filter(([name]) => !(['tier', ...DECISION_RESERVED_KEYS] as readonly string[]).includes(name))
     .map(([name, prop]) => {
       const desc = typeof prop.description === 'string' ? prop.description : ''
-      return `- \`${name}\`（${required.has(name) ? '必填' : '可选'}）：${desc}`
+      return `- \`${name}\`（${WRITE_RULES[name] ?? (required.has(name) ? '必填' : '可选')}）：${desc}`
     })
 }
+
+const DATASET_DOCS = `资料库页写 \`resource_kind: dataset\`，头部再加：
+
+${Object.entries(DATASET_FIELDS)
+  .map(([name, field]) => `- \`${name}\`（必填）：${field.meta()?.description ?? ''}`)
+  .join('\n')}
+
+正文要有这几个标题，每个下面都写上内容：${DATASET_SECTIONS.map((s) => `\`## ${s}\``).join('、')}。Raindown 不连接、不执行里面的查询。`
+
+const playbookDocs = () => `### 做法页
+
+正文里多写一段 \`${PLAYBOOK_FENCE}\` 代码块的技能是做法页，本人能按它建任务，交结果时就按它核。一页只能有一段：
+
+~~~~markdown
+---
+name: weekly-report
+description: 写一份周报
+metadata: { workspace: ws/demo }
+---
+先写做成了什么，再写没做到的和下周先做什么。
+
+\`\`\`${PLAYBOOK_FENCE}
+kind: weekly-report
+gives:
+  - { name: report, label: 周报正文, type: doc, required: true }
+  - { name: links, label: 相关链接, type: evidence }
+reads: [internal/report-terms]
+\`\`\`
+~~~~
+
+- \`kind\`（必填）：这类活的名字，规范的 \`deliverables\` 按它认
+- \`gives\`（必填）：要交什么；类型有 ${DELIVERABLE_FIELD_TYPES.join('、')}，\`text\` 要写 \`max_length\`；必须交的加 \`required: true\`
+- \`reads\`（可选）：必读哪几页，最多 ${PLAYBOOK_READS_MAX} 页，写内部知识或技能的标识，要先存好
+- \`checks\`（可选）：只能写 \`[human_confirm]\`，每张都要本人签收
+- \`acts\`（可选）：会做哪几种重要的事
+
+至少有一项必须交，或者写上 \`checks: [human_confirm]\`，不然存不进去。`
 
 /**
  * `brain/AGENTS.md` 里的字段说明（Markdown），由上面的模式生成；第 1B 节的 `init` 模板引用它。
@@ -823,13 +869,14 @@ export function kbFieldDocs(): string {
     `## 规范（norms/<名>.md）\n\n${fieldLines(normHeader).join('\n')}\n\n正文去掉首尾空白后不超过 ${NORM_BODY_MAX_BYTES} 字节；整个文件不超过 ${NORM_FILE_MAX_BYTES} 字节。`,
   )
   const internal = INTERNAL_TYPES.map(
-    (t) => `### type: ${t}\n\n${fieldLines(INTERNAL_HEADERS[t]).join('\n')}`,
+    (t) =>
+      `### type: ${t}\n\n${fieldLines(INTERNAL_HEADERS[t]).join('\n')}${t === 'resource' ? `\n\n${DATASET_DOCS}` : ''}`,
   ).join('\n\n')
   parts.push(
     `## 内部知识（internal/<名>.md 或 internal/<子目录>/<名>.md）\n\n${internal}\n\n决策不接受 ${DECISION_RESERVED_KEYS.join('、')}（${DECISION_RESERVED_MESSAGE}）。整个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节。`,
   )
   parts.push(
-    `## 技能（skills/<名>/SKILL.md 及文件夹里的其他文件）\n\n${fieldLines(skillHeader).join('\n')}\n\n每个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节、必须是 UTF-8 文本；整个文件夹不超过 ${SKILL_FILES_MAX} 个文件；其他文件的名字不能以点开头。Raindown 不执行技能里的任何文件。`,
+    `## 技能（skills/<名>/SKILL.md 及文件夹里的其他文件）\n\n${fieldLines(skillHeader).join('\n')}\n\n每个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节、必须是 UTF-8 文本；整个文件夹不超过 ${SKILL_FILES_MAX} 个文件；其他文件的名字不能以点开头。Raindown 不执行技能里的任何文件。\n\n${playbookDocs()}`,
   )
   parts.push(
     `## 外部调研（research/<项目>/r-<编号>.md，由 Raindown 生成）\n\n${fieldLines(researchHeader).join('\n')}\n\n整个文件不超过 ${RESEARCH_FILE_MAX_BYTES} 字节。未核实，默认检索查不到。`,

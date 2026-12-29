@@ -146,7 +146,7 @@ export function roleFileConflicts(
   if (rules > 0 && act) {
     out.push({
       path: 'can',
-      message: `写了自动化规则的角色不能开${quotedCapability('task_create')}：自动化开的任务都是只读的`,
+      message: `写了自动化规则的角色不能开${quotedCapability('task_create')}：自动化建的任务都是只读的`,
     })
   }
   return out

@@ -869,7 +869,7 @@ describe('原任务页与审查任务页', () => {
     })
   })
 
-  test('到了上限：重交不开新审查，原任务页写"这次重交没有开审查：今天的审查额度用完了"；从没有过审查记录的任务不显示审查一节', async () => {
+  test('到了上限：重交不开新审查，原任务页写"这次重交没有建审查任务：今天的审查额度用完了"；从没有过审查记录的任务不显示审查一节', async () => {
     const env = await start()
     setRules(env.h, SPECS.reviewer as WakeRoleSpec, [reviewRule({ per_day: 1 })])
     const { t, s, r } = await reviewed(env)
@@ -898,7 +898,7 @@ describe('原任务页与审查任务页', () => {
     const get = await browser(env.h)
     const page = await get(`/ui/tasks/${t}`)
     checks({
-      写明上限: page.text.includes('这次重交没有开审查：今天的审查额度用完了'),
+      写明上限: page.text.includes('这次重交没有建审查任务：今天的审查额度用完了'),
       被取代: page.text.includes('已被新的结果单取代'),
     })
     // 本人交的任务从没有审查记录：不显示审查一节。
@@ -1001,9 +1001,9 @@ test('自动开出的审查任务（9B）：任务页标只读、写明由谁的
     自动化区: role.html.includes('data-section="automation"'),
     什么时候: rule.includes('有人交了结果单时'),
     满足什么: rule.includes('交付约定是 ') && !rule.includes('之一') && !rule.includes('general'),
-    做什么: rule.includes('开一张只读的审查任务'),
+    做什么: rule.includes('建一张只读的审查任务'),
     今天开了一张: role.html.includes('data-rule-today="1"') && /1 \/ \d+ 张/.test(rule),
-    固定限额: role.text.includes('同一件事没处理完不会重复开'),
+    固定限额: role.text.includes('同一件事没处理完不会重复建'),
     配置没问题: !role.html.includes('data-rule-problems'),
     网页用语: [page, original, board, role].every((p) => webWordingProblems(p.html).length === 0),
   })

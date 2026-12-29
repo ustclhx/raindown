@@ -1,8 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
+import { parseFrontmatter } from '../src/frontmatter.ts'
+import { DATASET_SECTIONS } from '../src/kb/dataset.ts'
+import { PLAYBOOK_FENCE, parsePlaybook } from '../src/kb/playbook.ts'
 import {
   aliasesOf,
   checkSkillFolderSize,
+  DATASET_FIELDS,
   isCurrent,
   type KbIssue,
   kbFieldDocs,
@@ -575,8 +579,23 @@ describe('JSON Schema 与字段说明出自同一份模式', () => {
       expect(docs).toContain(s)
     }
     expect(docs).not.toContain('`verdict`（')
+    // 新写必填和旧文件读得了分开说；资料库页、做法块写全。
+    expect(docs).toContain('`check`（新写、改动时必填')
+    expect(docs).toContain('`enforced_by`（新写的不能写')
+    for (const key of Object.keys(DATASET_FIELDS)) expect(docs).toContain(`\`${key}\`（必填）`)
+    for (const name of DATASET_SECTIONS) expect(docs).toContain(`\`## ${name}\``)
+    expect(docs).toContain(`\`\`\`${PLAYBOOK_FENCE}\n`)
     expect(docs).toContain('`measure`（可选）')
     expect(docs).toContain('`judge_on`（可选）')
+  })
+  test('字段说明里的做法块照抄就能用', () => {
+    const text = /^~~~~markdown\n([\s\S]*?)^~~~~$/m.exec(kbFieldDocs())?.[1] ?? ''
+    const parsed = parseFrontmatter(text)
+    if (!parsed.ok) throw new Error(parsed.error.message)
+    const page = parsePlaybook({ text, body: parsed.data.body, description: '写一份周报' })
+    expect(page?.problems).toEqual([])
+    expect(page?.deliverable?.name).toBe('weekly-report')
+    expect(validateKbFile('skills/weekly-report/SKILL.md', text).ok).toBe(true)
   })
 })
 

@@ -78,7 +78,7 @@
             "opened",
             "attached"
           ],
-          "description": "opened 同批新开了任务；attached 加到同一分组里没结束的任务上"
+          "description": "opened 同批新建了任务；attached 加到同一分组里没结束的任务上"
         },
         "task": {
           "type": "string",

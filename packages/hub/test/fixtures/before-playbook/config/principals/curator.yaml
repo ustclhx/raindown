@@ -1,0 +1,12 @@
+# 角色：能领任务的身份。改这个文件立即生效。
+name: 角色 curator
+kind: automated
+owner: user
+workspaces:
+  - ws/demo
+  - ws/global
+can:
+  - kb_propose
+  - task_propose
+claim_minutes: 10080
+max_active: 20
