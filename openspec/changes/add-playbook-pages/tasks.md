@@ -29,15 +29,15 @@
 
 ## 1. 打通一条窄路
 
-- [ ] 1.1 定死全部模式：`core/src/kb/{playbook.ts,schema.ts}`（"怎么跑"、`check`、`dataset`）、`core/src/ledger/{task,events,basis,protocol}.ts`（`playbook`、固定的页带所属项目、`task.page_read`、来源 `norm_review`、中枢能写退回、约定号 8）、`core/src/schema/search.ts`（`version`）。技能版本收文字、空值和数字。验证：升级前的账本样例和旧规范全部读得进；请求只写约定、只写做法、都写、都不写四种各一例。
-- [ ] 1.2 `core/src/kb/playbook.ts` 解析并编成交付要求，写入口接上。验证：design 的样例由测试编过；"怎么跑"两条的场景，三个写入口各测一错一对。
-- [ ] 1.3 `core/src/kb/{knowledge,git-read,versions}.ts`：固定做法与必读页，全库第几版一次算出并缓存。验证：只改附件、改回原样、没提交、不是 git 仓库。
-- [ ] 1.4 `hub/src/delivery/service.ts`、`cli`：本人按做法开单，用现有试排函数核放得下；角色请求拒绝。验证："按做法页建任务"全部场景。
-- [ ] 1.5 一条权限：`core/src/principals/{permits,visibility}.ts`、`core/src/kb/pinned.ts`（新）、`hub/src/kb/index.ts`、`hub/src/ledger/tasks.ts`；删掉本机与中枢只认技能的分支。验证："带任务编号读固定的页"全部场景，正文与附件、合同、说明、历史都比；`kb_get` 的说明等长替换，字数测试不改就过。
-- [ ] 1.6 `hub/src/kb/index.ts`、`hub/src/ledger/store.ts`：读到记一笔。验证：领取前读、旁人代读、读到一半换领取、同时两个请求、写失败可重试、退回沿用、重领重读。
-- [ ] 1.7 `hub/src/delivery/service.ts` 上报：缺读和缺字段一起列；失权后仍收提问、卡住、失败；新结果再核读得到；重发先认。验证："交结果时核对读过没有"全部场景。
-- [ ] 1.8 `core/src/principals/{brief,brief-layout,brief-trim}.ts`：做法一节走"另加的一段"。验证：最长夹具加 5 页，三种填充都不超过 1000 与 8192；没有做法的说明逐字节比较。
-- [ ] 1.9 验收：真实中枢走一遍只改一页，旧单过、新单退、补齐过；加三种拦截；从账本重放结果相同。
+- [x] 1.1 定死全部模式：`core/src/kb/{playbook.ts,schema.ts}`（"怎么跑"、`check`、`dataset`）、`core/src/ledger/{task,events,basis,protocol}.ts`（`playbook`、固定的页带所属项目、`task.page_read`、来源 `norm_review`、中枢能写退回、约定号 8）、`core/src/schema/search.ts`（`version`）。技能版本收文字、空值和数字。验证：升级前的账本样例和旧规范全部读得进；请求只写约定、只写做法、都写、都不写四种各一例。
+- [x] 1.2 `core/src/kb/playbook.ts` 解析并编成交付要求，写入口接上。验证：design 的样例由测试编过；"怎么跑"两条的场景，三个写入口各测一错一对。
+- [x] 1.3 `core/src/kb/{knowledge,git-read,versions}.ts`：固定做法与必读页，全库第几版一次算出并缓存。验证：只改附件、改回原样、没提交、不是 git 仓库。
+- [x] 1.4 `hub/src/delivery/service.ts`、`cli`：本人按做法开单，用现有试排函数核放得下；角色请求拒绝。验证："按做法页建任务"全部场景。
+- [x] 1.5 一条权限：`core/src/principals/{permits,visibility}.ts`、`core/src/kb/pinned.ts`（新）、`hub/src/kb/index.ts`、`hub/src/ledger/tasks.ts`；删掉本机与中枢只认技能的分支。验证："带任务编号读固定的页"全部场景，正文与附件、合同、说明、历史都比；`kb_get` 的说明等长替换，字数测试不改就过。
+- [x] 1.6 `hub/src/kb/index.ts`、`hub/src/ledger/store.ts`：读到记一笔。验证：领取前读、旁人代读、读到一半换领取、同时两个请求、写失败可重试、退回沿用、重领重读。
+- [x] 1.7 `hub/src/delivery/service.ts` 上报：缺读和缺字段一起列；失权后仍收提问、卡住、失败；新结果再核读得到；重发先认。验证："交结果时核对读过没有"全部场景。
+- [x] 1.8 `core/src/principals/{brief,brief-layout,brief-trim}.ts`：做法一节走"另加的一段"。验证：最长夹具加 5 页，三种填充都不超过 1000 与 8192；没有做法的说明逐字节比较。
+- [x] 1.9 验收：真实中枢走一遍只改一页，旧单过、新单退、补齐过；加三种拦截；从账本重放结果相同。
 
 ## 2. 知识库其余
 
