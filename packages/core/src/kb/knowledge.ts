@@ -17,7 +17,6 @@ import {
   brokenNorm,
   checkNormBudget,
   NORMS_SECTION_MAX_BYTES,
-  type NormGap,
   type NormPin,
   type NormRecord,
   normBudgetMessage,
@@ -574,8 +573,11 @@ export function playbookOf(
 export const NORMS_UNAVAILABLE_MESSAGE =
   '现在读不到知识库，没法知道这张任务要守哪些规范，请稍后再试'
 /** 规范说不清时的说明：哪一条、怎么改。 */
-export const normsUnclearMessage = (gaps: readonly NormGap[]): string =>
-  `有 ${gaps.length} 条规范说不清，请先改好再来：${gaps.map((g) => `${g.id}：${g.problem}`).join('；')}`
+export const normsUnclearMessage = (gaps: readonly { id?: string; problem: string }[]): string =>
+  `有 ${gaps.length} 条规范说不清，请先改好再来：${gaps
+    .map((g) => (g.id === undefined ? g.problem : `${g.id}：${g.problem}`))
+    .join('；')}`
+const UNPLACED_NORM = '有一条规范写坏了，看不出它管哪个项目，请使用者检查'
 export const skillMissingMessage = (name: string) => `技能 ${name} 不存在`
 
 /** 技能对建任务的人可见：本人与中枢都可见；角色要能进它所属的项目（全局技能要有 ws/global）。 */
@@ -632,8 +634,11 @@ export function taskKnowledgeOf(
     today: input.today,
     required: requiredFieldsOf(input.deliverable.spec),
   })
-  if (!hub && pack.gaps.length > 0)
-    return fail('failure', 'norms_unclear', normsUnclearMessage(pack.gaps), { norms: pack.gaps })
+  const gaps = pack.gaps.map(({ id, problem, unplaced }) =>
+    unplaced && input.creator.kind === 'role' ? { problem: UNPLACED_NORM } : { id, problem },
+  )
+  if (!hub && gaps.length > 0)
+    return fail('failure', 'norms_unclear', normsUnclearMessage(gaps), { norms: gaps })
   return ok({
     state: 'ok',
     commit: snap.commit,
@@ -642,7 +647,9 @@ export function taskKnowledgeOf(
     skills,
     ...(book === undefined ? {} : { playbook: book.playbook }),
     ...(book === undefined || book.reads.length === 0 ? {} : { reads: book.reads }),
-    ...(pack.gaps.length === 0 ? {} : { norms_broken: pack.gaps }),
+    ...(pack.gaps.length === 0
+      ? {}
+      : { norms_broken: pack.gaps.map(({ id, problem }) => ({ id, problem })) }),
   })
 }
 

@@ -88,7 +88,10 @@ export function entryPath(id: string): Result<string> {
   return ok(path)
 }
 
-/** 新增或整体替换一个 brain 条目（走按级裁决、格式校验与写入边界）。 */
+/**
+ * 新增或整体替换一个 brain 条目（走按级裁决、格式校验与写入边界）。不核库内的相互关系（规范核不核得了、合计多长、
+ * 引用的页），写知识走 `writeKnowledge`。
+ */
 export async function writeEntry(
   home: string,
   input: EntryInput,

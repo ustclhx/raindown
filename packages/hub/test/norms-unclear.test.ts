@@ -221,6 +221,43 @@ test('坏的是别的项目的、别的活的、还没生效的：照常建成�
   refusedBy(await mine(h))
 })
 
+test('头部有语法错误：看得出管别的项目的照常建；看不出的都拦，角色收到的不写是哪一条', async () => {
+  const h = await start()
+  const raw = async (yaml: string) => {
+    const { brain } = raindownPaths(h.home)
+    mkdirSync(join(brain, 'norms'), { recursive: true })
+    writeFileSync(join(brain, `${NORM}.md`), `---\n${yaml}\ncheck: [\n---\n正文\n`)
+    await commitAll(h.home)
+  }
+  const byRole = (key: string) =>
+    role(h, AA, '/v1/delivery-tasks', {
+      goal: '角色建的',
+      workspace: WS,
+      assignee: 'reviewer',
+      idempotency_key: key,
+    })
+  entryInFile(h.home, WS, 'aa')
+  await raw('workspace: ws/other')
+  expect((await mine(h)).body.error).toBeUndefined()
+  expect((await byRole('k1')).body.error).toBeUndefined()
+
+  await raw(`workspace: "${WS}`)
+  const count = (await created(h)).length
+  const own = await mine(h)
+  expect([own.status, own.body.error.message.includes(NORM)]).toEqual([409, true])
+  const asked = await byRole('k2')
+  expect([asked.status, asked.body.error.code]).toEqual([409, 'norms_unclear'])
+  expect(JSON.stringify(asked.body)).not.toContain('report-how-verified')
+  expect(asked.body.error.details.norms).toEqual([
+    { problem: '有一条规范写坏了，看不出它管哪个项目，请使用者检查' },
+  ])
+
+  // 看得出就是这个项目的，角色照样知道是哪一条。
+  await raw(`workspace: ${WS}`)
+  expect((await byRole('k3')).body.error.message).toContain(NORM)
+  expect((await created(h)).length).toBe(count)
+})
+
 test('由程序核的字段在交付约定里不是必填、合计放不下：本人被拒，写明是哪一条、怎么改', async () => {
   const h = await start()
   const how = { checker: 'required_fields', fields: ['verified_how'] }

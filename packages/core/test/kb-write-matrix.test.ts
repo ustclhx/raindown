@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Result } from '../src/result.ts'
 import {
@@ -220,6 +220,17 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     const names = new Set(found.map((f) => f.name))
     const stale = [...registeredNames()].filter((n) => !names.has(n))
     expect(stale).toEqual([])
+  })
+
+  test('产品代码写知识走 writeKnowledge：除了 api.ts 自己，没有哪里用 writeEntry', () => {
+    const packages = join(import.meta.dir, '../..')
+    const used = [...new Bun.Glob('*/src/**/*.{ts,tsx}').scanSync(packages)].filter(
+      (f) =>
+        f !== 'core/src/write/api.ts' &&
+        /\bwriteEntry\b/.test(readFileSync(join(packages, f), 'utf8')),
+    )
+    // 失败时：改用 writeKnowledge；writeEntry 不核库内的相互关系（规范核不核得了、引用、总字数）。
+    expect(used).toEqual([])
   })
 
   test('正向对照：多一个没登记的导出，守卫报出它并写明怎么补', () => {

@@ -1,4 +1,4 @@
-import { parseFrontmatter } from '../frontmatter.ts'
+import { frontmatterText, parseFrontmatter } from '../frontmatter.ts'
 
 /**
  * 资料库页（add-playbook-pages P10）：`type: resource`、`resource_kind: dataset`。头部两项在 `schema.ts` 核，这里核正文。
@@ -53,8 +53,37 @@ where paid_at >= '2026-12-01' and paid_at < '2026-12-02' and not is_test;
 `,
 } as const
 
-/** 连接串里的密码：`://用户:密码@`（端口后面带 @ 的网址不算），或 `password=…`。 */
-const PASSWORD_RE = /:\/\/[^\s:/@]*:(?!\d+\/)[^\s@]+@|\b(?:password|passwd|pwd)=[^\s&;'"]/i
+/** 不是真密码：以 $ < { * ? : 开头的占位。 */
+const HOLE = '[$<{*?:]'
+/** 等号后面写了一个值；空的、空引号、占位的不算。 */
+const VALUE = `\\s*=\\s*(?:(["'])(?!\\1|${HOLE}).|(?!${HOLE})[^\\s&;'"])`
+/** `://用户:密码@`；端口后面带 @ 的网址不算。 */
+const URL_PASSWORD = new RegExp(`://[^\\s:/@]*:(?!\\d+/|${HOLE})[^\\s@]+@`)
+const PASSWORD = new RegExp(`\\b(?:password|passwd)${VALUE}`, 'i')
+/** `pwd` 也是“当前目录”：同一行还有连接串的别的成分才算。 */
+const PWD = new RegExp(`\\bpwd${VALUE}`, 'i')
+const CONNECTION =
+  /:\/\/|\b(?:host|server|data source|address|port|database|dbname|uid|user|user id|username)\s*=/i
+
+const hasPassword = (text: string): boolean =>
+  text
+    .split('\n')
+    .some((l) => URL_PASSWORD.test(l) || PASSWORD.test(l) || (PWD.test(l) && CONNECTION.test(l)))
+
+/** 头部一项里的全部文字。 */
+const wordsOf = (v: unknown): string[] =>
+  typeof v === 'string'
+    ? [v]
+    : v !== null && typeof v === 'object'
+      ? Object.entries(v).flatMap(([k, x]) => [k, ...wordsOf(x)])
+      : []
+
+/** 去掉代码块和行内代码以外的网页注释；开头没关上的，后面全是注释。 */
+const withoutComments = (body: string): string =>
+  body.replace(
+    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*\r?$|(?![\s\S]))|`[^`\n]*`| {0,3}<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm,
+    (m) => (/^ {0,3}<!--/.test(m) ? '' : m),
+  )
 
 /** 各二级标题下面的内容；代码块里的 # 不是标题。 */
 function sectionsOf(body: string): Map<string, string> {
@@ -78,27 +107,20 @@ export function datasetProblems(text: string): { field: string; message: string 
   if (!doc.ok) return []
   const { data, body } = doc.data
   if (data.type !== 'resource' || data.resource_kind !== 'dataset') return []
-  const sections = sectionsOf(body)
-  const missing = DATASET_SECTIONS.filter(
-    (name) => (sections.get(name) ?? '').replace(/<!--[\s\S]*?-->/g, '').trim() === '',
-  )
+  const sections = sectionsOf(withoutComments(body))
+  const missing = DATASET_SECTIONS.filter((name) => (sections.get(name) ?? '').trim() === '')
+  // 头部的备注解析后就没了，单独取出来查。
+  const notes = (frontmatterText(text) ?? '').match(/(?:^|\s)#.*/g)?.join('\n')
   return [
     ...missing.map((name) => ({
       field: 'body',
       message: `资料库页缺少“${name}”：正文里要有二级标题“## ${name}”，下面写上内容`,
     })),
-    ...text.split('\n').flatMap((line, i) =>
-      PASSWORD_RE.test(line)
-        ? [
-            {
-              field:
-                i < text.slice(0, text.length - body.length).split('\n').length - 1
-                  ? 'read_with'
-                  : 'body',
-              message: `第 ${i + 1} 行的连接串里有密码，请去掉，只写用什么账号、密码找谁要`,
-            },
-          ]
-        : [],
+    ...[...Object.entries(data), ['header', notes] as const, ['body', body] as const].flatMap(
+      ([field, v]) =>
+        wordsOf(v).some(hasPassword)
+          ? [{ field, message: `${field} 里的连接串有密码，请去掉，只写用什么账号、密码找谁要` }]
+          : [],
     ),
   ]
 }

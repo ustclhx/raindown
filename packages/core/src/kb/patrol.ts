@@ -3,14 +3,7 @@ import { parseFrontmatter } from '../frontmatter.ts'
 import { dateString } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { extractLinks, type KbLink } from './links.ts'
-import {
-  checkNormBudget,
-  type NormRecord,
-  normCovers,
-  normFieldsText,
-  requiredFieldsOf,
-  uncheckedFields,
-} from './norms.ts'
+import { checkNormBudget, missingNormFields, type NormRecord, requiredFieldsOf } from './norms.ts'
 import { type BrainPath, classifyBrainPath, type FsNodeType } from './paths.ts'
 import {
   type Playbook,
@@ -309,10 +302,8 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
       workspace: workspace === GLOBAL_WORKSPACE_REF ? undefined : workspace,
       required: requiredFieldsOf(spec),
     }
-    for (const n of normRecords) {
-      const loose = normCovers(n.header, work) ? uncheckedFields(n.header, work.required) : []
-      if (loose.length > 0) issues.push(issueAt('playbook_broken', id, normFieldsText(n.id, loose)))
-    }
+    for (const text of missingNormFields(normRecords, work))
+      issues.push(issueAt('playbook_broken', id, text))
   }
 
   // 断链：目标条目不在快照里、raw 文件不存在、规范里的检查器/交付约定没登记。

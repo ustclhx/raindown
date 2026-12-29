@@ -28,12 +28,12 @@ import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
 import { normBudgetCheck } from '../kb/knowledge.ts'
 import { bodyLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
 import {
+  missingNormFields,
   NORM_REVIEWS_MAX,
   type NormRecord,
   type NormWork,
   normCheck,
   normCovers,
-  normFieldsText,
   requiredFieldsOf,
   reviewOverflow,
   uncheckedFields,
@@ -514,7 +514,7 @@ const normsOf = (entries: readonly TrustedEntry[]): NormRecord[] =>
   )
 
 /** 库里能用来开单的做法，各是哪类活、必填什么。 */
-const playbookWorks = (entries: readonly TrustedEntry[]): (NormWork & { id: string })[] =>
+const playbookWorks = (entries: readonly TrustedEntry[]): NormWork[] =>
   entries.flatMap((e) => {
     if (e.tier !== 'skill') return []
     const { text, body, header } = e
@@ -522,7 +522,6 @@ const playbookWorks = (entries: readonly TrustedEntry[]): (NormWork & { id: stri
     return run
       ? [
           {
-            id: e.id,
             label: `做法 ${header.name}`,
             kind: run.name,
             workspace: e.workspaces[0],
@@ -543,10 +542,7 @@ function normWorkProblem(home: string, entries: readonly TrustedEntry[], id: str
     issues.push({ field, code, message })
   if (self?.tier === 'skill') {
     for (const work of playbookWorks([self]))
-      for (const n of normsOf(entries)) {
-        const loose = normCovers(n.header, work) ? uncheckedFields(n.header, work.required) : []
-        if (loose.length > 0) add('body', 'norm_fields', normFieldsText(n.id, loose))
-      }
+      for (const text of missingNormFields(normsOf(entries), work)) add('body', 'norm_fields', text)
   } else if (self?.tier === 'norm') {
     const { header } = self
     if (normCheck(header).kind === 'fields') {

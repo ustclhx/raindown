@@ -1,5 +1,6 @@
+import { type Document, isMap, isNode, isScalar, type Node, parseDocument } from 'yaml'
 import type { DeliverableSpec } from '../deliverables/types.ts'
-import { parseFrontmatter } from '../frontmatter.ts'
+import { frontmatterText } from '../frontmatter.ts'
 import { type NormHeader, normHeader } from './schema.ts'
 import { jsonBytes } from './text.ts'
 
@@ -58,25 +59,45 @@ export interface NormRecord {
 export interface BrokenNorm {
   id: string
   header: Partial<Pick<NormHeader, 'workspace' | 'deliverables' | 'effective_on'>>
+  /** 看得出它管哪个项目（或看得出没写项目，管全局）。 */
+  placed: boolean
   /** 哪一处写坏了，不带原文。 */
   problem: string
 }
 
+/** 指向不存在的锚点时 `toJS` 会抛错，当作读不出。 */
+function plain(node: Node, doc: Document.Parsed): unknown {
+  try {
+    return node.toJS(doc)
+  } catch {
+    return undefined
+  }
+}
+
+/** 逐项取：语法有错时解析器也留得下已读出的部分。只写了一次、自己那一处没错、值合格的才算读得出。 */
 export function brokenNorm(id: string, text: string, problem: string): BrokenNorm {
-  const doc = parseFrontmatter(text)
-  const { shape } = normHeader
-  const header = Object.fromEntries(
+  const doc = parseDocument(frontmatterText(text) ?? '')
+  const items = isMap(doc.contents) ? doc.contents.items : []
+  const pairsOf = (key: string) => items.filter((p) => isScalar(p.key) && p.key.value === key)
+  const header: BrokenNorm['header'] = Object.fromEntries(
     (['workspace', 'deliverables', 'effective_on'] as const).flatMap((key) => {
-      const read = shape[key].safeParse(doc.ok ? doc.data.data[key] : undefined)
+      const [pair, again] = pairsOf(key)
+      if (!isNode(pair?.value) || again !== undefined) return []
+      const [from, , to] = pair.value.range ?? [0, 0, 0]
+      if (doc.errors.some((e) => e.pos[0] >= from && e.pos[0] <= to)) return []
+      const read = normHeader.shape[key].safeParse(plain(pair.value, doc))
       return read.success && read.data !== undefined ? [[key, read.data]] : []
     }),
   )
-  return { id, header, problem }
+  const global = items.length > 0 && doc.errors.length === 0 && pairsOf('workspace').length === 0
+  return { id, header, placed: header.workspace !== undefined || global, problem }
 }
 
 /** 适用这张任务、却带不上的一条规范，和要改哪里。 */
 export interface NormGap {
   id: string
+  /** 看不出它管哪个项目：角色不能知道是哪一条。 */
+  unplaced?: true
   problem: string
 }
 
@@ -207,7 +228,8 @@ export const normsSectionBytes = (pins: readonly NormPin[], omitted: number): nu
 /**
  * 建任务时打包（D8"固定进任务"）：已生效且适用的规范按排序逐条试放，按最终编码放得下就整条放进，
  * 放不下的整条计入 `omitted`（不截短）并接着试后面的。试放时省略数按"后面的全放不下"的上界算，
- * 所以最后换成实际省略数只会更短。`gaps` 是适用却带不上的每一条：文件写坏了、要程序核的字段不是必填、放不下。
+ * 所以最后换成实际省略数只会更短。`gaps` 是适用却带不上的每一条：文件写坏了、要程序核的字段不是必填、由角色核的
+ * 超过 8 条（保存时拦，手改绕得过去）、放不下。
  */
 export function packNorms(
   norms: readonly NormRecord[],
@@ -216,7 +238,8 @@ export function packNorms(
 ): NormPack & { gaps: NormGap[] } {
   const gaps: NormGap[] = broken
     .filter((n) => normApplies(n, ctx))
-    .map(({ id, problem }) => ({ id, problem }))
+    .map(({ id, placed, problem }) => ({ id, problem, ...(placed ? {} : { unplaced: true }) }))
+  let reviewed = 0
   const applicable = sortNorms(norms.filter((n) => normApplies(n, ctx))).filter((n) => {
     const loose = uncheckedFields(n.header, ctx.required)
     if (loose.length > 0)
@@ -224,7 +247,13 @@ export function packNorms(
         id: n.id,
         problem: `它由程序核 ${loose.join('、')}，可 ${ctx.deliverable} 没把这几个字段列为必填；请在 ${ctx.deliverable} 里列为必填，或改这条规范的 check`,
       })
-    return loose.length === 0
+    if (loose.length > 0) return false
+    if (normCheck(n.header).kind !== 'reviewer' || ++reviewed <= NORM_REVIEWS_MAX) return true
+    gaps.push({
+      id: n.id,
+      problem: `适用的规范里由角色核的最多 ${NORM_REVIEWS_MAX} 条，这一条超出了；请合并几条，或改成提醒`,
+    })
+    return false
   })
   const pins: NormPin[] = []
   const left = applicable.filter((n) => {
@@ -344,14 +373,21 @@ export interface NormWork {
   required: ReadonlySet<string>
 }
 
-/** 做法里缺了由程序核的规范要的必填字段：保存时和巡检同一句。 */
-export const normFieldsText = (norm: string, fields: readonly string[]): string =>
-  `规范 ${norm} 要程序核 ${fields.join('、')}，请在“怎么跑”的 gives 里写上，并加 required: true`
-
 /** 这条规范管不管得着这份活；项目不同的碰不到一起。 */
 export const normCovers = (h: NormHeader, work: NormWork): boolean =>
   h.deliverables?.includes(work.kind) === true &&
   (h.workspace === undefined || work.workspace === undefined || h.workspace === work.workspace)
+
+/** 做法里缺了由程序核的规范要的必填字段，每条规范一句：保存时和巡检同一句。 */
+export const missingNormFields = (norms: readonly NormRecord[], work: NormWork): string[] =>
+  norms.flatMap((n) => {
+    const loose = normCovers(n.header, work) ? uncheckedFields(n.header, work.required) : []
+    return loose.length === 0
+      ? []
+      : [
+          `规范 ${n.id} 要程序核 ${loose.join('、')}，请在“怎么跑”的 gives 里写上，并加 required: true`,
+        ]
+  })
 
 /** `norm_budget_exceeded` 的说明：哪个项目和约定、超了多少（D8）。 */
 export function normBudgetMessage(o: NormBudgetOverflow): string {

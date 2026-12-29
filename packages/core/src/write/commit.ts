@@ -271,7 +271,8 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     }
     if (p.after === null) continue
     // 头部不对时也查，缺的一次列全。
-    for (const d of datasetProblems(p.after)) at(path, d.field, 'dataset', d.message)
+    if (path.startsWith('internal/'))
+      for (const d of datasetProblems(p.after)) at(path, d.field, 'dataset', d.message)
     const checked = validateKbFile(path, p.after)
     if (!checked.ok) {
       const list = (checked.error.details as { issues?: KbIssue[] } | undefined)?.issues

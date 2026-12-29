@@ -210,8 +210,36 @@ describe('说不清的规范', () => {
     expect(hit({ effective_on: '2026-12-24' })).toBe(0)
     expect(hit({ workspace: 5, deliverables: 'general', effective_on: '以后' })).toBe(1)
     expect(gaps([], [brokenNorm('norms/x', '没有头部', '坏了')])).toEqual([
-      { id: 'norms/x', problem: '坏了' },
+      { id: 'norms/x', problem: '坏了', unplaced: true },
     ])
+  })
+})
+
+describe('头部有语法错误时逐项取', () => {
+  const read = (yaml: string) => brokenNorm('norms/x', `---\n${yaml}\n---\n正文`, '坏了')
+  test('别处写错，读得清的项目、哪类活、日期照样算', () => {
+    expect(
+      read(
+        'workspace: ws/other\ndeliverables: [dev]\neffective_on: 2026-12-01\ntitle: "没关上\ncheck: [',
+      ),
+    ).toMatchObject({
+      header: { workspace: 'ws/other', deliverables: ['dev'], effective_on: '2026-12-01' },
+      placed: true,
+    })
+    expect(read('check: [\nworkspace: ws/other').header).toEqual({ workspace: 'ws/other' })
+    expect(read('check: nope')).toMatchObject({ header: {}, placed: true })
+  })
+  test('自己写坏、写了两次、嵌在别处、有语法错误又没见到的：看不出管哪个项目', () => {
+    for (const yaml of [
+      'workspace: "ws/other',
+      'workspace: [ws/other',
+      'workspace: ws/other\nworkspace: ws/demo',
+      'meta:\n  workspace: ws/other\ncheck: [',
+      'title: "没关上\nworkspace: ws/other',
+      'workspace: 5',
+    ])
+      expect([yaml, read(yaml)]).toMatchObject([yaml, { header: {}, placed: false }])
+    expect(brokenNorm('norms/x', '没有头部', '坏了').placed).toBe(false)
   })
 })
 
@@ -227,6 +255,14 @@ describe('由角色核的最多 8 条', () => {
       label: 'ws/demo × 所有约定',
       count: 9,
     })
+  })
+
+  test('手改绕过写入、适用一张任务的有 9 条：排在最后的那条带不上，写明最多 8 条；提醒的不占数', () => {
+    const p = packNorms([...eight, reviewed('z'), norm('zz', 'r')], [], ctx())
+    expect(p.pins.map((n) => n.id)).toEqual([...eight.map((n) => n.id), 'norms/zz'])
+    expect([p.omitted, p.gaps.map((g) => g.id)]).toEqual([0, ['norms/z']])
+    expect(p.gaps[0]?.problem).toContain('最多 8 条')
+    expect(packNorms(eight, [], ctx()).gaps).toEqual([])
   })
 
   test('两类活各 8 条不算超；还没生效的也占数', () => {

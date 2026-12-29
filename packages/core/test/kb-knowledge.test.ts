@@ -218,11 +218,11 @@ describe('构造 knowledge', () => {
     expect([r.data.state, r.data.commit, r.data.norms_omitted]).toEqual(['ok', 'c'.repeat(40), 0])
   })
 
-  test('有带不上的：本人和角色被拒、写明是哪一条；中枢照建，记进 norms_broken，不截短', () => {
+  test('有带不上的：本人和角色被拒、写明是哪一条，看不出管哪个项目的不告诉角色；中枢照建，记进 norms_broken，不截短', () => {
     const long = 'x'.repeat(1300)
     const s = {
       ...snap(['a', 'b', 'c', 'd'].map((n) => record(`norms/${n}`, {}, long))),
-      norms_broken: [{ id: 'norms/z', header: {}, problem: 'check 写错了' }],
+      norms_broken: [{ id: 'norms/z', header: {}, placed: false, problem: 'check 写错了' }],
     } as KnowledgeSnapshot
     for (const creator of [
       { kind: 'user' as const },
@@ -231,7 +231,8 @@ describe('构造 knowledge', () => {
       const refused = taskKnowledgeOf(s, input({ creator }))
       if (refused.ok) throw new Error('不该建成')
       expect([refused.error.kind, refused.error.code]).toEqual(['failure', 'norms_unclear'])
-      expect(refused.error.message).toContain('norms/z：check 写错了')
+      expect(refused.error.message.includes('norms/z：check 写错了')).toBe(creator.kind === 'user')
+      expect(JSON.stringify(refused.error).includes('norms/z')).toBe(creator.kind === 'user')
       expect(refused.error.message).toContain('norms/c：')
     }
     const r = taskKnowledgeOf(s, input({ creator: { kind: 'hub' } }))

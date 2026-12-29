@@ -59,7 +59,7 @@ export {
 export { rewriteHeader, splitKbText } from './kb/header-edit.ts'
 export * from './kb/knowledge.ts'
 export { bodyLinks, markdownTarget, sourceLinks, wikiTarget } from './kb/links.ts'
-export { checkText, normCheck } from './kb/norms.ts'
+export { checkText, NORM_REVIEWS_MAX, normCheck } from './kb/norms.ts'
 export {
   classifyBrainPath,
   classifyEntryId,
