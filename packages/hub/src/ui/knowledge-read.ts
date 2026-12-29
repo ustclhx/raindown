@@ -228,7 +228,7 @@ export async function taskKnowledgeView(
       version: n.version,
       effective_on: n.effective_on,
       text: n.text,
-      checked_by: n.check.kind === 'human' ? null : webWording(n.check.label),
+      checked_by: n.check.kind === 'checker' ? webWording(n.check.label) : null,
       now: normNow(n.id, n.version),
     })),
     omitted: fixed.norms_omitted,

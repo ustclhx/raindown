@@ -159,7 +159,7 @@ const cannotTake =
         can: known.can_create ? ['task_create'] : [],
         reads_external: known.reads_external,
       },
-      { workspace: here, ...task },
+      { workspace: here, pages: [], ...task },
     )
     if (code === 'external_task') return '不能读外部内容'
     if (code === 'external_reader_limit') return '能读外部内容，只能接只看不改的任务'

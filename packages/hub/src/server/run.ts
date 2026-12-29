@@ -591,6 +591,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const catalogue = catalogueReaderFromHome(options.home)
       const tasks = createTaskService({
         ledger,
+        home: options.home,
         hooks: joined,
         readDoc: flows.readDoc,
         rejections,
@@ -767,6 +768,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         {
           path: '/',
           app: createDeliveryRoutes(delivery, ledger, {
+            home: options.home,
             samples,
             catalogue,
             briefExtra: joined.briefExtra,

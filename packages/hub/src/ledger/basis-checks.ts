@@ -46,6 +46,8 @@ function writerProblem(basis: TaskBasis, assignee: string | undefined, actor: st
         : wrongWriter('别处交代的任务', roleActor(basis.entry), actor)
     case 'flow':
       return actor === 'hub' ? null : wrongWriter('工作流的任务', 'hub', actor)
+    case 'norm_review':
+      return actor === 'hub' ? null : wrongWriter('规范复核', 'hub', actor)
     case 'chat':
       if (basis.via === 'owner')
         return actor === USER_ACTOR ? null : wrongWriter('本人转成的任务', USER_ACTOR, actor)

@@ -116,6 +116,7 @@ export function createTaskMaker(d: NewTaskDeps) {
         external: i.provenance !== undefined,
         trial: null,
         review_submitter: null,
+        pages: [],
       })
       if (code !== null)
         return fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee', role: who.id })
@@ -209,11 +210,12 @@ export type TaskMaker = ReturnType<typeof createTaskMaker>
 
 /** 手上还有几个空位，和领任务同一个算法；`holds` 是占着名额的那几张。 */
 export function ownRoom(
-  d: { ledger: LedgerStore; refuse: DeliveryHooks['refuse'] | null },
+  d: { ledger: LedgerStore; home: string; refuse: DeliveryHooks['refuse'] | null },
   me: Principal,
 ): { free: number; holds: Set<string> } {
   const queue = createDeliveryQueue({
     ledger: d.ledger,
+    home: d.home,
     principal: (id) => (id === me.id ? me : null),
     ...(d.refuse === null ? {} : { refuse: d.refuse }),
   })

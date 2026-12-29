@@ -2,10 +2,12 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
 
 /**
  * 认得格式、但这个版本还不能处理的写法（add-task-sharing-rules D10）：投影、校验和可见范围都没跟上，收下就会
- * 丢掉含义，或让不该看的人看到。写入、重放、打开账本三处都只看这一份；哪一块做好了就删掉对应的行；现在一行也没有。
+ * 丢掉含义，或让不该看的人看到。写入、重放、打开账本三处都只看这一份；哪一块做好了就删掉对应的行。
  * 每行是事件、载荷里的位置、值；写了值的只拦这个值，没写的有这一项就拦。位置里的 `*` 是数组的每一项，最多一处。
  */
-export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = []
+export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
+  ['task.created', 'basis.kind', 'norm_review'],
+]
 
 const describe = ([event, path, value]: (typeof UNOPENED)[number]) =>
   `${event} 的 ${path}${value === undefined ? '' : `: ${value}`}`

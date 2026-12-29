@@ -83,7 +83,12 @@ export interface DeliveryQueue {
 }
 
 export interface DeliveryQueueOptions {
-  ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'taskObservation' | 'reviewOf'>
+  ledger: Pick<
+    LedgerStore,
+    'listTasks' | 'taskRound' | 'taskObservation' | 'reviewOf' | 'latestTaskEvent'
+  >
+  /** 数据目录：固定的页读不读得到要看它们现在所属的项目。 */
+  home: string
   /** 同步现读角色文件；没有或不合法时为 null。 */
   principal(id: string): Principal | null
   /** 接入点此刻不让领的当作没有这张（add-task-sharing-rules D8）。 */
@@ -162,7 +167,8 @@ export function createDeliveryQueue(o: DeliveryQueueOptions): DeliveryQueue {
         const claims = { active: task.claim, latest: task.claim }
         // 待领的没有截止时间，等它来取的暂停计时：判定时刻不影响结论，用这一轮的时间。
         const decision = canClaimTask(principal, visibilityOfTask(task), claims, round.ts)
-        if (!decision.ok || permits(holder, permitTaskFrom(ledger, task)) !== null) return []
+        if (!decision.ok || permits(holder, permitTaskFrom(ledger, o.home, task)) !== null)
+          return []
         if (o.refuse !== undefined && o.refuse(task, principal, 'claim', undefined) !== null)
           return []
         return [

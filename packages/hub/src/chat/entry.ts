@@ -252,6 +252,7 @@ export function createEntryService(d: EntryDeps): EntryService {
         ]
         const queue = createDeliveryQueue({
           ledger,
+          home,
           principal: (id) => names.find((r) => r.id === id) ?? null,
           ...(d.refuse === null ? {} : { refuse: d.refuse }),
         })
@@ -318,6 +319,7 @@ export function createEntryService(d: EntryDeps): EntryService {
         external: false,
         trial: null,
         review_submitter: null,
+        pages: [],
       })
       return code === null
         ? ok({ deliverable: s.deliverable ?? DEFAULT_DELIVERABLE_NAME })
