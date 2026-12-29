@@ -79,11 +79,7 @@ export function ruleThenText(
   titleOf: (name: string) => string = (n) => n,
 ): string {
   const { open, playbook, goal } = rule.then
-  const by =
-    playbook === undefined
-      ? `交付约定：${titleOf(RULE_DEFAULT_DELIVERABLE[open])}`
-      : `做法：${playbook}`
-  return `建一张只读的${OPEN_TEXT[open]}（${by}）：${goal}`
+  return `建一张只读的${OPEN_TEXT[open]}（按“${titleOf(playbook ?? RULE_DEFAULT_DELIVERABLE[open])}”做）：${goal}`
 }
 
 /** 一条规则的三句话加每天上限，一行（命令行用）。 */

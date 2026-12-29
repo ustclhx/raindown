@@ -137,7 +137,7 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
         {ready && use.every !== null && use.auto !== 'on' ? (
           <p data-before-auto="">
             打开后{scheduleText(use.every)} 自己开始
-            {use.copies > 1 ? `，每次开 ${use.copies} 份任务` : ''}。
+            {use.copies > 1 ? `，每次建 ${use.copies} 份任务` : ''}。
           </p>
         ) : null}
         <div className="flex flex-wrap gap-x-2 gap-y-3 pt-2 empty:hidden">

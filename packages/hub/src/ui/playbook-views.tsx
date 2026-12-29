@@ -254,7 +254,7 @@ export const PlaybookUses: FC<{ uses: PlaybookUse[]; projects: ProjectNames }> =
 
 const USE_TEXT = {
   auto: '会自己开始',
-  entry: '总入口能用它开工',
+  entry: '总入口能用',
   default: '总入口派出的活默认按它做',
 } as const satisfies Record<PlaybookImpact['projects'][number]['uses'][number], string>
 
@@ -310,7 +310,7 @@ export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
             key={`${r.role.id}/${r.rule}`}
             data-impact-rule={r.rule}
             title={`${r.role.name} 的自动化规则 ${r.rule}`}
-            meta={<MetaLine more={['开出的任务按它做']} />}
+            meta={<MetaLine more={['建的任务按它做']} />}
           >
             <Problems list={r.problems} />
           </ItemRow>
