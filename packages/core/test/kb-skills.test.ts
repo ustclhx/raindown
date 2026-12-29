@@ -13,7 +13,6 @@ import {
   skillFileReadable,
   skillFolderValid,
   skillsSectionBytes,
-  skillVersionOf,
 } from '../src/kb/skills.ts'
 import { graphemes } from '../src/kb/text.ts'
 
@@ -48,13 +47,7 @@ const header = (over: Partial<SkillHeader> = {}): SkillHeader => ({
 })
 const longId = (i: number) => `skills/${'a'.repeat(63)}${i}`
 
-describe('固定记录与版本', () => {
-  test('版本：合法的 metadata.version，没写或不合法为 null', () => {
-    expect(skillVersionOf(header({ metadata: { version: '3' } }))).toBe('3')
-    expect(skillVersionOf(header())).toBeNull()
-    expect(skillVersionOf(header({ metadata: { version: '9007199254740992' } }))).toBeNull()
-    expect(skillVersionOf(header({ metadata: { version: '0' } }))).toBeNull()
-  })
+describe('固定记录', () => {
   test('描述短副本不超过 200 字节，不切坏字形', () => {
     const desc = `${'é'.repeat(30)}${'👩🏽‍💻'.repeat(30)}`
     const pin = pinSkill(header({ description: desc }), 't'.repeat(40), 1)

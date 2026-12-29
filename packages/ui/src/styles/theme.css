@@ -439,6 +439,48 @@
     }
   }
 }
+@custom-variant with-check-fields {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="check-fields"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-check-fields {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="check-fields"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-check-role {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="check-role"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-check-role {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="check-role"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-dataset {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="dataset"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-dataset {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="dataset"])) *) {
+      @slot;
+    }
+  }
+}
 @custom-variant with-lines {
   @supports selector(:has(*)) {
     &:is([data-file]:has(:checked[data-mark~="lines"]) *) {

@@ -189,13 +189,13 @@ describe('看板与新建页的文字', () => {
     for (const w of [
       '项目（必填）',
       '目标（必填）',
-      '交付约定（必填）',
+      '按什么做（必填）',
       '参考资料',
       '一行一条',
       '上级任务',
       'placeholder="写清楚要做成什么"',
       'placeholder="填任务编号"',
-      '创建任务',
+      '>新建任务</button>',
     ])
       expect(html).toContain(w)
     expect(html).toMatch(/<textarea(?=[^>]*id="nt-goal")[^>]*required/)

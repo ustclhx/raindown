@@ -1,9 +1,16 @@
-import { dateWords, MEASURE_METRICS, OP_WORDS } from '@raindown/core'
+import {
+  DATASET_SECTIONS,
+  dateWords,
+  MEASURE_METRICS,
+  OP_WORDS,
+  PLAYBOOK_FENCE,
+} from '@raindown/core'
 import {
   Alert,
   Button,
   ButtonLink,
   Checkbox,
+  cn,
   Disclosure,
   EmptyState,
   Field,
@@ -22,13 +29,17 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import {
+  DATASET_HELP,
   DECISION_STATUS_TEXT,
   INTERNAL_TYPE_HELP,
   INTERNAL_TYPE_TEXT,
   type InternalTypeName,
   type KbFormTier,
   type KbFormValues,
+  NORM_CHECK_CHOICES,
   RESOURCE_KIND_TEXT,
+  WORKSPACE_BROKEN,
+  WORKSPACE_BROKEN_TEXT,
 } from './knowledge-form.ts'
 import { KbShell, kbTierHref, RowText, TIER_TEXT, workspaceText } from './knowledge-views.tsx'
 import type { MeasureFormInfo } from './measure-form.ts'
@@ -53,13 +64,20 @@ export interface KbFormModel {
   /** 字段名 → 这一项的问题。 */
   problems: Map<string, string[]>
   error: PageError | null
-  /** 内部知识新建时还没选种类：先选种类（保留已带来的项目与出处）。 */
+  /** 内部知识新建时还没选写哪一种：先选（保留已带来的项目与出处）。 */
   choose_type: boolean
+  /** 从“资料库”进来新建的：种类已经定了，不再选。 */
+  kind_fixed?: boolean
+  /** 修改时项目写坏了，要重选。 */
+  workspace_open?: boolean
   /** 选种类的链接要带上的参数（项目、出处）。 */
   carry: string
   projects: ProjectNames
   deliverables: { value: string; label: string }[]
-  checks: { value: string; label: string }[]
+  /** 由程序核时能选的必填项。 */
+  check_fields: { value: string; label: string }[]
+  /** 由角色核时能选的角色，和它能进的项目。 */
+  check_roles: { value: string; label: string; workspaces: string[] }[]
   /** 决策的成效目标要的数据源与日期（只有决策有）。 */
   measure: MeasureFormInfo | null
   /** 能选来取代这一条的知识；只有内部知识有，读不到知识库为 null。 */
@@ -95,6 +113,8 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'workspace',
         'deliverables',
         'check',
+        'check_fields',
+        'check_role',
         'version',
         'effective_on',
       ])
@@ -106,7 +126,7 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'summary',
         'body',
         'aliases',
-        ...(t === 'resource' ? (['resource_kind'] as FieldKey[]) : []),
+        ...(t === 'resource' ? (['resource_kind', 'updates', 'read_with'] as FieldKey[]) : []),
         ...(t === 'decision' ? (['status', 'expected_outcome', 'decided_on'] as FieldKey[]) : []),
         'workspace',
         'sources',
@@ -122,7 +142,6 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'body',
         'aliases',
         'workspace',
-        'skill_version',
         'license',
         'compatibility',
       ]
@@ -155,7 +174,7 @@ const METRIC_TEXT: Record<(typeof MEASURE_METRICS)[number], string> = {
 /** 表单上的叫法。 */
 function fieldLabel(tier: KbFormTier, key: FieldKey): string {
   const labels: Partial<Record<FieldKey, string>> = {
-    name: tier === 'skill' ? '技能名' : '名字（用在地址里）',
+    name: '名字（用在地址里）',
     title: '标题',
     summary: '摘要',
     body: '正文',
@@ -164,18 +183,21 @@ function fieldLabel(tier: KbFormTier, key: FieldKey): string {
     version: '版本',
     effective_on: '生效日期',
     workspace: tier === 'norm' ? '适用的项目' : '属于哪个项目',
-    deliverables: '适用的交付约定',
-    check: '怎么检查',
+    deliverables: '适用哪几类活',
+    check: '怎么核',
+    check_fields: '核哪几项',
+    check_role: '由哪个角色核',
     type: '种类',
     sources: '出处',
     verified_on: '最近核实的日期',
     superseded_by: '被哪一条取代',
     resource_kind: '资源的种类',
+    updates: '多久更新（必填）',
+    read_with: '怎么读（必填）',
     status: '决策的状态',
     expected_outcome: '预期结果',
     decided_on: '决定的日期',
     description: '描述',
-    skill_version: '显示版本（可不填）',
     license: '许可证（可不填）',
     compatibility: '适用环境（可不填）',
     m_metric: '看什么',
@@ -255,7 +277,10 @@ const Choice: FC<{
   const known = options.some((o) => o.value === value)
   const current = {
     value,
-    label: `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`,
+    label:
+      name === 'workspace' && value === WORKSPACE_BROKEN
+        ? WORKSPACE_BROKEN_TEXT
+        : `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`,
   }
   return (
     <div data-field={name}>
@@ -298,6 +323,35 @@ const ReadOnly: FC<{ model: KbFormModel; name: FieldKey; value: ReactNode; help?
     </div>
   )
 }
+
+/** 勾几项。 */
+const Picks: FC<{
+  model: KbFormModel
+  name: 'deliverables' | 'check_fields'
+  options: { value: string; label: string }[]
+  help: ReactNode
+  className?: string
+}> = ({ model, name, options, help, className = '' }) => (
+  <fieldset className={cn('flex min-w-0 flex-col gap-2', className)} data-field={name}>
+    <legend className="mb-2 font-medium">{fieldLabel(model.tier, name)}</legend>
+    {options.map((o) => (
+      <Checkbox
+        key={o.value}
+        id={`kb-${name}-${o.value}`}
+        name={name}
+        value={o.value}
+        label={o.label}
+        defaultChecked={model.values[name].includes(o.value)}
+      />
+    ))}
+    {model.problems.has(name) ? (
+      <p role="alert" className="text-note text-destructive">
+        {problemsOf(model, name)}
+      </p>
+    ) : null}
+    <p className="text-note text-muted-foreground">{help}</p>
+  </fieldset>
+)
 
 const options = (map: Record<string, string>) =>
   Object.entries(map).map(([value, label]) => ({ value, label }))
@@ -467,8 +521,61 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
 
 /** 这份表单里的项目已经定了、不能再选：修改时，和先选好项目的决策。 */
 const fixedWorkspace = (model: KbFormModel) =>
-  model.mode === 'edit' ||
+  (model.mode === 'edit' && !model.workspace_open) ||
   (model.values.type === 'decision' && model.projects.refs.includes(model.values.workspace))
+
+/** 只有资料库才要的几项：种类还能改时跟着它出现。 */
+const forDataset = (model: KbFormModel) => (model.kind_fixed ? '' : 'without-dataset:hidden')
+
+/** 由哪个角色核：写明它能进哪些项目；进不了这条规范所属项目的不能选，项目还能改时跟着变。 */
+const CheckRole: FC<{ model: KbFormModel }> = ({ model }) => {
+  const now = model.values.check_role
+  const roles = (ws: string): SelectOption[] =>
+    model.check_roles.map((r) => ({
+      value: r.value,
+      label: `${r.label} · ${
+        r.workspaces.length === 0
+          ? '还不能进任何项目'
+          : `能进 ${r.workspaces.map((x) => model.projects.of(x)).join('、')}`
+      }`,
+      // 管所有项目的规范不拦。已经写在文件里的那个也不拦，停用了就不随表单提交。
+      disabled:
+        ws !== '' && !r.workspaces.includes(ws) && !(model.mode === 'edit' && r.value === now),
+    }))
+  const fixed = fixedWorkspace(model)
+  const listed = model.check_roles.some((r) => r.value === now)
+  return (
+    <div data-field="check_role" className="without-check-role:hidden">
+      <Field
+        id="kb-check_role"
+        label={fieldLabel(model.tier, 'check_role')}
+        help={
+          model.check_roles.length === 0
+            ? '还没有角色，先到“bot 和角色”里建一个。'
+            : '只能选能进这条规范所属项目的。做这张任务的角色不能核自己。'
+        }
+        error={problemsOf(model, 'check_role')}
+      >
+        <Select
+          name="check_role"
+          defaultValue={now}
+          placeholder="请选择"
+          {...(fixed ? {} : { dependsOn: 'workspace' })}
+          options={[
+            ...(listed || now === '' ? [] : [{ value: now, label: `${now}（现在的设置）` }]),
+            ...(fixed
+              ? roles(model.values.workspace)
+              : workspaceOptions(model).map((o) => ({
+                  label: o.label,
+                  when: o.value,
+                  options: roles(o.value),
+                }))),
+          ]}
+        />
+      </Field>
+    </div>
+  )
+}
 
 /** 被哪一条取代：只列同一个项目的；项目还能改时跟着项目换。一条能选的也没有就不出现。 */
 const SupersededBy: FC<{ model: KbFormModel }> = ({ model }) => {
@@ -520,6 +627,35 @@ const SupersededBy: FC<{ model: KbFormModel }> = ({ model }) => {
   )
 }
 
+/** 选了哪种核法，要跟着显示哪一项。 */
+const CHECK_MARKS: Partial<Record<keyof typeof NORM_CHECK_CHOICES, Mark>> = {
+  fields: 'check-fields',
+  reviewer: 'check-role',
+}
+
+/** 正文怎么写：规范写字数，资料库写五个小标题，做法页写建任务的配置。 */
+const BodyHelp: FC<{ model: KbFormModel }> = ({ model }) => {
+  const { tier, values } = model
+  if (tier === 'norm') return '最多大约 500 个汉字（1500 字节）。'
+  if (values.type === 'resource')
+    return (
+      <span className={forDataset(model)}>
+        资料库要有五个小标题，每个下面都写上内容：{DATASET_SECTIONS.join('、')}
+        。常用查询里放一条能核对数字算得对不对的，写明正确的结果是多少。
+      </span>
+    )
+  if (tier !== 'skill' || !values.body.includes(PLAYBOOK_FENCE)) return null
+  return (
+    <>
+      两行 ``` 之间是建任务的配置，决定要交什么、交了怎么核，照着样例改：kind
+      写这类活的英文名；gives 里每项的 name 用英文，label 写中文名，type 可填
+      doc（长文）、text（短文）、choice（单选，选项写在 options
+      里）、number（数字）、evidence（网址或文件位置），必填的加 required: true。留着 checks:
+      [human_confirm] 会等你签收；删掉的话，必填项交齐、检查通过就自动完成，但至少要有一项必填。
+    </>
+  )
+}
+
 /** 一项表单字段。 */
 const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
   const { tier, mode, values } = model
@@ -559,8 +695,8 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
         <Text
           model={model}
           name="body"
-          rows={12}
-          {...(tier === 'norm' ? { help: '最多大约 500 个汉字（1500 字节）。' } : {})}
+          rows={values.body.includes(PLAYBOOK_FENCE) ? 24 : 12}
+          help={<BodyHelp model={model} />}
         />
       )
     case 'content':
@@ -594,7 +730,7 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
           model={model}
           name="effective_on"
           type="date"
-          help="这一天（含）以后新建的任务才会带上这一版；之前建的任务仍按建立时的版本。"
+          help="这一天（含）以后新建的任务才会带上这一版；之前建的任务仍按建任务时的版本。"
           required
         />
       )
@@ -616,7 +752,7 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
             />
           </>
         )
-      return mode === 'edit' ? (
+      return mode === 'edit' && !model.workspace_open ? (
         <ReadOnly
           model={model}
           name="workspace"
@@ -628,37 +764,45 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
       )
     case 'deliverables':
       return (
-        <fieldset className="flex min-w-0 flex-col gap-2" data-field="deliverables">
-          <legend className="mb-2 font-medium">{fieldLabel(tier, 'deliverables')}</legend>
-          {model.deliverables.map((d) => (
-            <Checkbox
-              key={d.value}
-              id={`kb-dl-${d.value}`}
-              name="deliverables"
-              value={d.value}
-              label={d.label}
-              defaultChecked={values.deliverables.includes(d.value)}
-            />
-          ))}
-          {model.problems.has('deliverables') ? (
-            <p role="alert" className="text-note text-destructive">
-              {problemsOf(model, 'deliverables')}
-            </p>
-          ) : null}
-          <p className="text-note text-muted-foreground">
-            只对选用这些交付约定的任务生效；都不勾表示所有任务都适用。
-          </p>
-        </fieldset>
+        <Picks
+          model={model}
+          name="deliverables"
+          options={model.deliverables}
+          help="只对这几类活的任务生效；都不勾表示所有任务都适用。"
+        />
       )
     case 'check':
       return (
         <Choice
           model={model}
           name="check"
-          options={model.checks}
-          help="提醒会写进任务说明，做没做到不拦。"
+          options={(Object.keys(NORM_CHECK_CHOICES) as (keyof typeof NORM_CHECK_CHOICES)[]).map(
+            (value) => ({
+              value,
+              label: NORM_CHECK_CHOICES[value],
+              ...(CHECK_MARKS[value] ? { mark: CHECK_MARKS[value] } : {}),
+            }),
+          )}
+          help="只提醒，不核对：写进任务说明。由程序核：交的时候看勾中的必填项填了没有，缺了就退回去补。由角色核：交了以后由你选的角色核，没做到会退回去改，最多两次，还不行才找你；核不了或没核成的，等你看。"
+          required
         />
       )
+    case 'check_fields':
+      return (
+        <Picks
+          model={model}
+          name="check_fields"
+          options={model.check_fields}
+          help={
+            model.check_fields.length === 0
+              ? '现在没有哪类活有必填项，先选别的核法。'
+              : '先在上面勾适用哪几类活。这里勾的项在那几类活里都要是必填，否则那类活建不了任务。'
+          }
+          className="without-check-fields:hidden"
+        />
+      )
+    case 'check_role':
+      return <CheckRole model={model} />
     case 'type':
       return (
         <>
@@ -666,7 +810,13 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
           <ReadOnly
             model={model}
             name="type"
-            value={type ? `${INTERNAL_TYPE_TEXT[type]}：${INTERNAL_TYPE_HELP[type]}` : ''}
+            value={
+              type === ''
+                ? ''
+                : model.kind_fixed || (mode === 'edit' && values.resource_kind === 'dataset')
+                  ? `${RESOURCE_KIND_TEXT.dataset}：${DATASET_HELP}`
+                  : `${INTERNAL_TYPE_TEXT[type]}：${INTERNAL_TYPE_HELP[type]}`
+            }
           />
         </>
       )
@@ -710,8 +860,38 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
         />
       )
     case 'resource_kind':
+      // 从“资料库”进来的，上面的种类已经写明，不再选一次。
+      if (model.kind_fixed) return <input type="hidden" name="resource_kind" value="dataset" />
       return (
-        <Choice model={model} name="resource_kind" options={options(RESOURCE_KIND_TEXT)} required />
+        <Choice
+          model={model}
+          name="resource_kind"
+          options={options(RESOURCE_KIND_TEXT).map((o) =>
+            o.value === 'dataset' ? { ...o, mark: 'dataset' as const } : o,
+          )}
+          required
+        />
+      )
+    case 'updates':
+      return (
+        <Text
+          model={model}
+          name="updates"
+          help="例如：每天早上 6 点更新前一天的数据。最多 200 字。"
+          className={forDataset(model)}
+          required={model.kind_fixed === true}
+        />
+      )
+    case 'read_with':
+      return (
+        <Text
+          model={model}
+          name="read_with"
+          rows={2}
+          help="用什么工具或入口去读、用哪个账号、密码找谁要；不要把密码写在这里。最多 500 字。"
+          className={forDataset(model)}
+          required={model.kind_fixed === true}
+        />
       )
     case 'status':
       return <Choice model={model} name="status" options={options(DECISION_STATUS_TEXT)} required />
@@ -740,16 +920,12 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
           model={model}
           name="description"
           rows={3}
-          help="一两句话说清这个技能做什么、什么时候用。"
+          help={
+            values.body.includes(PLAYBOOK_FENCE)
+              ? '会显示在“按什么做”的选项里，尽量简短，说清这是一件什么活。'
+              : '一两句话说清它教什么、什么时候用。'
+          }
           required
-        />
-      )
-    case 'skill_version':
-      return (
-        <Text
-          model={model}
-          name="skill_version"
-          help="只填正整数（例如 3），仅方便你自己分辨；任务按保存时的实际内容固定。"
         />
       )
     case 'license':
@@ -772,7 +948,16 @@ function draftValue(model: KbFormModel, key: FieldKey): string {
     case 'deliverables':
       return d.deliverables.map((v) => pick(model.deliverables, v)).join('、')
     case 'check':
-      return pick(model.checks, d.check)
+      return d.check === '' ? '' : NORM_CHECK_CHOICES[d.check]
+    case 'check_fields':
+      return d.check === 'fields'
+        ? d.check_fields.map((v) => pick(model.check_fields, v)).join('、')
+        : ''
+    case 'check_role':
+      return d.check === 'reviewer' ? pick(model.check_roles, d.check_role) : ''
+    case 'updates':
+    case 'read_with':
+      return d.resource_kind === 'dataset' ? d[key] : ''
     case 'workspace':
       return model.mode === 'edit' ? '' : workspaceText(model.tier, d.workspace, model.projects)
     case 'type':
@@ -830,28 +1015,44 @@ const Draft: FC<{ model: KbFormModel }> = ({ model }) => {
   )
 }
 
-/** 内部知识先选种类：每种一个链接，带上已填的项目与出处。 */
-const TypeChooser: FC<{ model: KbFormModel }> = ({ model }) => (
-  <Section title="要写哪一种？" data-section="choose-type">
-    {model.carry ? (
-      <p className="text-muted-foreground" data-carried="">
-        项目和出处已经替你填好。
-      </p>
-    ) : null}
-    <ItemRows>
-      {(Object.keys(INTERNAL_TYPE_TEXT) as InternalTypeName[]).map((t) => (
-        <ItemRow
-          key={t}
-          data-type={t}
-          href={`/ui/knowledge/new?tier=internal&type=${t}${model.carry}`}
-          title={INTERNAL_TYPE_TEXT[t]}
-        >
-          <RowText>{INTERNAL_TYPE_HELP[t]}</RowText>
-        </ItemRow>
-      ))}
-    </ItemRows>
-  </Section>
-)
+/** 新建内部知识先选写哪一种，带上已填的项目与出处。 */
+const TypeChooser: FC<{ model: KbFormModel }> = ({ model }) => {
+  const kinds = [
+    ...(Object.keys(INTERNAL_TYPE_TEXT) as InternalTypeName[]).map((t) => ({
+      key: t as string,
+      query: `type=${t}`,
+      title: INTERNAL_TYPE_TEXT[t],
+      help: INTERNAL_TYPE_HELP[t],
+    })),
+    {
+      key: 'dataset',
+      query: 'type=resource&kind=dataset',
+      title: RESOURCE_KIND_TEXT.dataset,
+      help: DATASET_HELP,
+    },
+  ]
+  return (
+    <Section title="要写哪一种？" data-section="choose-type">
+      {model.carry ? (
+        <p className="text-muted-foreground" data-carried="">
+          项目和出处已经替你填好。
+        </p>
+      ) : null}
+      <ItemRows>
+        {kinds.map((k) => (
+          <ItemRow
+            key={k.key}
+            data-type={k.key}
+            href={`/ui/knowledge/new?tier=${model.tier}&${k.query}${model.carry}`}
+            title={k.title}
+          >
+            <RowText>{k.help}</RowText>
+          </ItemRow>
+        ))}
+      </ItemRows>
+    </Section>
+  )
+}
 
 /** 决策先选项目：成效目标只能用这个项目的数据源。 */
 const ProjectChooser: FC<{ model: KbFormModel }> = ({ model }) => {
@@ -901,8 +1102,24 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
   const isNew = model.mode === 'new'
   const type = model.values.type
   const what =
-    isNew && type && !model.choose_type ? INTERNAL_TYPE_TEXT[type] : TIER_NAME[model.tier]
-  const name = model.values.title || model.values.name || model.id?.split('/').at(-1) || ''
+    !isNew || model.choose_type
+      ? TIER_NAME[model.tier]
+      : model.kind_fixed
+        ? RESOURCE_KIND_TEXT.dataset
+        : model.values.body.includes(PLAYBOOK_FENCE)
+          ? '做法'
+          : type
+            ? INTERNAL_TYPE_TEXT[type]
+            : model.tier === 'skill'
+              ? '供参考的技能'
+              : TIER_NAME[model.tier]
+  const playbook = model.values.body.includes(PLAYBOOK_FENCE)
+  const name =
+    model.values.title ||
+    (playbook ? model.values.description : '') ||
+    model.values.name ||
+    model.id?.split('/').at(-1) ||
+    ''
   const heading = isNew ? `新建${what}` : `修改“${name}”`
   const chooseProject = isNew && type === 'decision' && !model.values.workspace && !model.error
   const rest = problemsOf(model, '')
@@ -933,7 +1150,11 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         ) : (
           <form
             method="post"
-            action={isNew ? '/ui/knowledge/new' : `/ui/knowledge/entry/${model.id ?? ''}/edit`}
+            action={
+              isNew
+                ? `/ui/knowledge/new${model.kind_fixed ? '?kind=dataset' : ''}`
+                : `/ui/knowledge/entry/${model.id ?? ''}/edit`
+            }
             encType="multipart/form-data"
             className="flex flex-col gap-4"
             data-form={`kb-${model.mode}`}

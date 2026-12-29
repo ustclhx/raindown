@@ -7,6 +7,7 @@ import {
   isTerminalStatus,
   isWaitingHumanStage,
   parseRoleActor,
+  reviewingStageNote,
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
@@ -82,6 +83,7 @@ import {
   external,
   isEntryOwn,
   type PageError,
+  PageProblems,
   type RoleNames,
   relayedText,
   taskHref,
@@ -302,8 +304,9 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
 }
 
 export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
-  <SitePage current="chats" title="对话">
+  <SitePage current="board" title="对话" crumbs={[sectionCrumb('board')]}>
     <PageBody>
+      <PageHeader title="对话" />
       <ErrorBanner error={model.error} />
       {/* 一个能收的项目都没有，没有表单可填回去。 */}
       {model.projects.length === 0 && model.draft?.text ? (
@@ -662,8 +665,12 @@ export function stillOpen(card: ChatCard, { kind, on }: Pick<CardDraft, 'kind' |
 const cardHolder = (task: TaskView) => holderOf(task, () => task.last_claimant)
 
 /** 到哪一步了，和看板、任务页同一套说法。 */
-const CardStatus: FC<{ card: ChatCard }> = ({ card }) => {
-  const { task, stage, stage_note } = card
+const CardStatus: FC<{ card: ChatCard; names: RoleNames }> = ({ card, names }) => {
+  const { task, stage, norms } = card
+  const stage_note =
+    stage === 'working' && norms
+      ? reviewingStageNote(norms.reviewers.map((id) => names.get(id) || id))
+      : card.stage_note
   if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled')
     return <StatusBadge status={task.status} />
   if (task.blocked?.reason === 'approval' && !awaitsApproval(card))
@@ -773,6 +780,7 @@ const CardReview: FC<CardProps> = ({ model, card }) => {
       {external(card.external, <p className="whitespace-pre-wrap wrap-anywhere">{sub.summary}</p>)}
       <p>
         <TextLink href={`${taskHref(card.task.id)}#actions`}>看整份结果</TextLink>
+        {card.norms ? '。有规范还没核过，签收前先去看是哪几条。' : null}
       </p>
       <form
         method="post"
@@ -935,7 +943,7 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
               {card.external ? EXTERNAL_TASK : cardTitle(task)}
             </TextLink>
           }
-          action={<CardStatus card={card} />}
+          action={<CardStatus card={card} names={names} />}
         />
         <CardContent className="flex flex-col gap-3">
           <MetaLine who={who} time={<Time iso={task.updated_at} now={now} />} />
@@ -1083,9 +1091,9 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
   const below = (draft?.text ?? '') !== ''
   return (
     <SitePage
-      current="chats"
+      current="board"
       title={title}
-      crumbs={[sectionCrumb('chats')]}
+      crumbs={[sectionCrumb('board'), { label: '对话', href: '/ui/chats' }]}
       project={view.workspace}
     >
       <PageBody
@@ -1170,6 +1178,8 @@ export interface PickModel {
   text: string
   /** 填错的地方。 */
   problem: string | null
+  /** 要先改好的规范。 */
+  links?: PageError['links']
   key: string
   now: number
 }
@@ -1211,9 +1221,13 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
   )
   return (
     <SitePage
-      current="chats"
+      current="board"
       title={words.title}
-      crumbs={[sectionCrumb('chats'), { label: chatTitle(view), href: `${base}#end` }]}
+      crumbs={[
+        sectionCrumb('board'),
+        { label: '对话', href: '/ui/chats' },
+        { label: chatTitle(view), href: `${base}#end` },
+      ]}
       project={view.workspace}
     >
       <PageBody width="form">
@@ -1272,9 +1286,10 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
             </Field>
           ) : null}
           {model.problem === null ? null : (
-            <p role="alert" className="text-destructive" data-problems="">
-              {model.problem}
-            </p>
+            <div role="alert" className="text-destructive" data-problems="">
+              <p>{model.problem}</p>
+              <PageProblems list={[]} links={model.links} />
+            </div>
           )}
           <div className="flex gap-2">
             <Button variant="primary">{words.button}</Button>

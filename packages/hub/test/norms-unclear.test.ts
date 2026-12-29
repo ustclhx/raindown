@@ -332,7 +332,7 @@ test('对话里起任务：bot 自己起、使用者转成任务都被拒，写�
   await c.web.get(`${page}?seen=${seen}&n=1`)
   const turned = await c.web.post(page, { _msgs: '1', _to: 'aa' })
   expect(turned.status).not.toBe(303)
-  expect(turned.html).toContain(NORM)
+  expect(turned.html).toContain(`href="/ui/knowledge/entry/${NORM}"`)
   const pack = await c.next('aa')
   refusedBy(await c.report('aa', pack, { status: 'start', summary: '整理周报' }))
   expect(await c.created()).toEqual([])

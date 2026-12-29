@@ -25,6 +25,7 @@ export * from './protocol.ts'
 export * from './redact.ts'
 export * from './stage.ts'
 export * from './task.ts'
+export * from './task-rules.ts'
 export * from './worker-report.ts'
 
 type SchemaEntry = { schema: z.ZodType; io: 'input' | 'output' }

@@ -40,14 +40,7 @@ test('全都读不到，导航和正文照样显示；没带外壳数据的页�
     </SitePage>
   )
   const html = page(withShell(one, await readShell({ waiting: fails, projects: fails })))
-  expect(navOf(html).map((n) => n.label)).toEqual([
-    '看板',
-    '对话',
-    '项目',
-    '知识',
-    '日报',
-    'bot 和角色',
-  ])
+  expect(navOf(html).map((n) => n.label)).toEqual(['看板', '项目', '知识', '日报', 'bot 和角色'])
   expect(html).toContain('<p>正文</p>')
   expect(() => page(one)).toThrow('gate.page')
 })

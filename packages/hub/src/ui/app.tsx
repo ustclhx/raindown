@@ -11,6 +11,7 @@ import {
   inboxActData,
   listDeliverables,
   listPrincipals,
+  localDate,
   NO_REGISTERED_SECRETS,
   ok,
   readPrincipal,
@@ -46,6 +47,7 @@ import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { LoginPage } from './login-view.tsx'
+import { normLinks } from './norm-links.ts'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
@@ -632,6 +634,8 @@ export function createUiApp(deps: UiAppDeps): Hono {
               const marks = ledger.taskObservation(id)
               return { external: marks?.external != null, readonly: marks?.readonly === true }
             },
+            norm_links: (error) =>
+              normLinks({ home, today: localDate(new Date(now())), hide }, error),
             projects: () => loadProjectNames(home, hide),
             names: async () => roleNames(await readRoles(home), hide),
             candidates: async (workspace) =>

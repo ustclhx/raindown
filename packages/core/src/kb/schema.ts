@@ -72,12 +72,6 @@ export const DECISION_RESERVED_MESSAGE = VERDICT_REJECT_MESSAGE
 export const WRITER_RE = /^(?:user|role:[a-z][a-z0-9-]{1,23})$/
 export const TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
-/** `metadata.version`：无前导零的十进制正整数字符串，最多 16 位（只用于显示）。 */
-export const SKILL_VERSION_RE = /^[1-9][0-9]{0,15}$/
-
-/** `metadata.version` 是否合法：`SKILL_VERSION_RE` 且不大于最大安全整数 9007199254740991。 */
-export const isSkillVersion = (v: unknown): v is string =>
-  typeof v === 'string' && SKILL_VERSION_RE.test(v) && Number(v) <= Number.MAX_SAFE_INTEGER
 
 // ---------- 字段积木 ----------
 
@@ -175,6 +169,17 @@ export const normCheckRule = z
       '怎么核：remind 提醒，不拦；{checker: required_fields, fields: [字段名]} 由程序核；{reviewer: <角色标识>} 交结果后由这个角色核',
   })
 export type NormCheckRule = z.infer<typeof normCheckRule>
+
+/** 原来的版本号写坏了时的说法。 */
+export const VERSION_BROKEN_TEXT =
+  '原来的 version 写坏了，没法往上加。请到知识库文件夹里把它改成从 1 开始的整数，改完提交，再来改这条规范'
+/** 规范的下一版从几算起：原来没写的是 1；原来写的不是整数、是负数，或大到加不了一，为 null。 */
+export function nextNormVersion(old: unknown): number | null {
+  if (old === undefined || old === null) return 1
+  const n = typeof old === 'string' && /^\d+$/.test(old.trim()) ? Number(old) : old
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return null
+  return n < Number.MAX_SAFE_INTEGER ? n + 1 : null
+}
 
 export const normHeader = z
   .strictObject({

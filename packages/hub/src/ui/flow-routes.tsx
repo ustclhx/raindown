@@ -14,6 +14,7 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import type { FlowPeople, FlowService, FlowView } from '../flows/types.ts'
+import { localDate } from '../inbox/cadence.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { ModelsRefused } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -51,6 +52,7 @@ import {
   SMALL_FORM_MAX_BYTES,
   TOO_LARGE,
 } from './forms.ts'
+import { normLinks } from './norm-links.ts'
 import { loadProjectNames } from './project-names.ts'
 import { RunPage, type TriedDecision } from './run-views.tsx'
 import { MissingPage } from './source-parts.tsx'
@@ -592,7 +594,15 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
               }
             : {
                 code: r.error.code,
-                message: `没有开跑：${hide(friendlyMessage(r.error) ?? r.error.message)}`,
+                message: `没有开跑：${
+                  r.error.code === 'norms_unclear'
+                    ? '有规范要先改好。'
+                    : hide(friendlyMessage(r.error) ?? r.error.message)
+                }`,
+                ...(await normLinks(
+                  { home: deps.home, today: localDate(deps.now()), hide },
+                  r.error,
+                )),
                 problems: problemsIn(r.error).map((p) => hide(p.message)),
               },
     })

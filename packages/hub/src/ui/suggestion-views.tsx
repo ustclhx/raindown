@@ -44,9 +44,9 @@ export type SuggestionState = 'pending' | 'approved' | 'rejected' | 'superseded'
 export const READONLY_HELP =
   '只想让对方查看、调研或汇总时勾上；指给能读外部内容的角色时必须勾。只管通过 Raindown 做的事，管不到工具直接改本机文件。'
 
-/** "我要亲自看"的说明；`confirmed` 写清哪些交付约定里有人工确认（新建任务页点名列出，建议页泛指）。 */
+/** "我要亲自看"的说明；`confirmed` 写清哪些交付约定本来就要你签收（新建任务页点名列出，建议页泛指）。 */
 export const signOffHelp = (confirmed: string): string =>
-  `勾上后，等你签收才算完成。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过或没测成的，仍会等你签收。${confirmed}`
+  `勾上后，等你签收才算完成；要做的重要的事你都点过头的，不用再签收一次。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过、没测成，或重要的事没点头就做了的，仍会等你签收。${confirmed}`
 
 const STATUS: Record<SuggestionState, Status> = {
   pending: 'waiting',
@@ -176,7 +176,7 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
         help={
           choice.sign_off_fixed
             ? '提议里要求你亲自看，不能去掉。'
-            : signOffHelp('交付约定里有人工确认的也一样。')
+            : signOffHelp('交付约定本来就要你签收的，不勾也一样。')
         }
         defaultChecked={choice.sign_off}
         disabled={choice.sign_off_fixed}

@@ -23,6 +23,7 @@ import {
   turn,
 } from './kb-auto-fixtures.ts'
 import {
+  approveBroken,
   approveKb,
   brainOf,
   CURATOR,
@@ -302,10 +303,12 @@ describe('建议页', () => {
     expect((await open(page(added.id))).html).toContain('data-revert="restored"')
     expect(readBrain(e, FILE)).toBe(old)
 
-    put(e, `${NORM}.md`, normDoc(3).replace('version: 3', 'version: ['))
-    await commitBrain(e)
-    const id = await proposedKb(e, CURATOR, NORM, normDoc(4))
-    expect((await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })).status).toBe(200)
+    const id = await approveBroken(
+      e,
+      NORM,
+      normDoc(3).replace('version: 3', 'version: ['),
+      normDoc(4),
+    )
     await u.post(`${page(id)}/revert`, { verdict: 'wrong' })
     const broken = await open(page(id))
     expect(broken.html).toContain('data-revert="not_restored"')

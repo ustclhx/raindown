@@ -3,6 +3,7 @@ import {
   type AutoApplyStatus,
   autoRecentText,
   autoTrialText,
+  dateWords,
   type TrustedEntry,
 } from '@raindown/core'
 import {
@@ -31,12 +32,19 @@ import {
 import type { FC, ReactNode } from 'react'
 import { type BodyLinks, CodeBlock, KnowledgeBody } from './knowledge-body.tsx'
 import { DECISION_STATUS_TEXT, type KbFormTier } from './knowledge-form.ts'
+import {
+  GROUP_TEXT,
+  KB_GROUPS,
+  type KbGroup,
+  type PlaybookView,
+  type UsedBy,
+} from './knowledge-pages.ts'
 import { entryWorkspace } from './knowledge-read.ts'
 import { AbsoluteTime, KB_PATROL, kbEntryHref, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { SitePage, type SitePageProps } from './shell.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import type { PageError } from './task-shared.tsx'
+import { type PageError, taskHref } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -51,11 +59,43 @@ export const KB_TIER_SLUGS = ['norms', 'internal', 'skills', 'research'] as cons
 export type KbTierSlug = (typeof KB_TIER_SLUGS)[number]
 
 export const TIER_TEXT: Record<KbTierSlug, { name: string; help: string }> = {
-  norms: { name: '规范', help: '必守的规矩，建任务时自动带上' },
-  internal: { name: '内部知识', help: '项目资料、笔记和决策，角色做事时会查' },
-  skills: { name: '技能', help: '做某一类任务的步骤，角色照着做' },
-  research: { name: '外部调研', help: '角色从外面查来的资料，没有核实过' },
+  norms: { name: '规范', help: '必守的规矩' },
+  internal: { name: '内部知识', help: '项目说明、计划、资源、决策、笔记和资料库' },
+  skills: { name: '技能', help: '某一类活怎么做' },
+  research: { name: '外部调研', help: '角色从外部查来的资料' },
 }
+
+/** 首页列的几行：做法和供参考的技能是同一级，分开数。 */
+export const KB_SHELVES = [
+  { key: 'norms', group: 'must', slug: 'norms', ...TIER_TEXT.norms },
+  {
+    key: 'playbooks',
+    group: 'must',
+    slug: 'skills',
+    name: '做法',
+    help: '一件活怎么做、交什么、怎么核',
+  },
+  { key: 'internal', group: 'reference', slug: 'internal', ...TIER_TEXT.internal },
+  {
+    key: 'skills',
+    group: 'reference',
+    slug: 'skills',
+    name: '供参考的技能',
+    help: '某一类活的步骤和经验',
+  },
+  { key: 'research', group: 'unverified', slug: 'research', ...TIER_TEXT.research },
+] as const satisfies readonly {
+  key: string
+  group: KbGroup
+  slug: KbTierSlug
+  name: string
+  help: string
+}[]
+type Shelf = (typeof KB_SHELVES)[number]
+export type KbShelfKey = Shelf['key']
+const shelfOf = (key: KbShelfKey): Shelf => KB_SHELVES.find((s) => s.key === key) as Shelf
+const shelfHref = (s: Shelf): string =>
+  s.slug === 'skills' ? `${kbTierHref(s.slug)}#${s.key}` : kbTierHref(s.slug)
 
 export const SLUG_OF_TIER = {
   norm: 'norms',
@@ -64,6 +104,9 @@ export const SLUG_OF_TIER = {
   research: 'research',
 } as const
 
+/** 直接进这一种技能的新建表单。 */
+export const newSkillHref = (kind: 'playbook' | 'plain'): string =>
+  `/ui/knowledge/new?tier=skills&kind=${kind}`
 export const kbEditHref = (id: string): string => `/ui/knowledge/entry/${id}/edit`
 export const kbTierHref = (slug: KbTierSlug): string => `/ui/knowledge/${slug}`
 export const KB_HOME = '/ui/knowledge'
@@ -139,17 +182,19 @@ export const scopeText = (e: TrustedEntry, projects: ProjectNames) =>
 export interface KbListRow {
   id: string
   slug: KbTierSlug
+  /** 技能里写了“怎么跑”的。 */
+  playbook: boolean
   title: string
   summary: string
   /** 适用或所属的项目，已写成显示的说法。 */
   project: string
-  /** 一行补充说明（规范：版本、生效日期、怎么检查；内部知识：种类；技能：版本）。 */
+  /** 一行补充说明（规范：版本、生效日期、怎么核；内部知识：种类；技能：版本）。 */
   facts: string[]
   state: KbState | null
 }
 
-/** 这条知识要留意的：被取代了、该核实了，或决策的状态。 */
-export type KbState = 'superseded' | 'stale' | 'approved' | 'proposed' | 'rejected'
+/** 这条知识要留意的：被取代了、该核实了、做法写坏了，或决策的状态。 */
+export type KbState = 'superseded' | 'stale' | 'approved' | 'proposed' | 'rejected' | 'unusable'
 
 const KbStatus: FC<{ state: KbState }> = ({ state }) =>
   state === 'proposed' || state === 'rejected' ? (
@@ -167,7 +212,11 @@ export interface KbFound {
   similar: boolean
 }
 
-/** `tier` 为真时写出是哪一级（各级混在一起的搜索结果）。 */
+/** 一条知识恰好在一行里：只看它是哪一级、有没有“怎么跑”。 */
+export const shelfOfRow = (row: Pick<KbListRow, 'slug' | 'playbook'>): Shelf =>
+  shelfOf(row.slug === 'skills' ? (row.playbook ? 'playbooks' : 'skills') : row.slug)
+
+/** `tier` 为真时写出属于哪一组、是哪一种（各级混在一起的搜索结果）。 */
 const EntryRow: FC<{ row: KbListRow; tier?: boolean }> = ({ row, tier }) => (
   <ItemRow
     data-entry={row.id}
@@ -179,7 +228,10 @@ const EntryRow: FC<{ row: KbListRow; tier?: boolean }> = ({ row, tier }) => (
     meta={
       <MetaLine
         project={row.project}
-        more={[...(tier ? [TIER_TEXT[row.slug].name] : []), ...row.facts]}
+        more={[
+          ...(tier ? [GROUP_TEXT[shelfOfRow(row).group].name, shelfOfRow(row).name] : []),
+          ...row.facts,
+        ]}
       />
     }
   >
@@ -284,7 +336,7 @@ export interface KbHomeModel {
   /** 刚才开启或关闭没成。 */
   notice: PageError | null
   /** null：读不到知识库。 */
-  counts: Record<KbTierSlug, number> | null
+  counts: Record<KbShelfKey, number> | null
   research_expired: number
   /** 各级里格式不对、没有算进条数和搜索结果的。 */
   broken: Record<KbTierSlug, number>
@@ -333,40 +385,59 @@ const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) =>
     </Section>
   )
 
-const Tiers: FC<{ model: KbHomeModel; counts: Record<KbTierSlug, number> }> = ({
+const Groups: FC<{ model: KbHomeModel; counts: Record<KbShelfKey, number> }> = ({
   model,
   counts,
-}) => (
-  <ItemRows>
-    {KB_TIER_SLUGS.map((slug) => (
-      <ItemRow
-        key={slug}
-        data-tier={slug}
-        href={kbTierHref(slug)}
-        title={<Counted title={TIER_TEXT[slug].name} of={slug} n={counts[slug]} />}
+}) =>
+  KB_GROUPS.map((group) => {
+    const shelves = KB_SHELVES.filter((s) => s.group === group)
+    const total = shelves.reduce((n, s) => n + counts[s.key], 0)
+    return (
+      <Section
+        key={group}
+        title={GROUP_TEXT[group].name}
+        count={total}
+        data-group={group}
+        data-count={total}
       >
-        <RowText>
-          {TIER_TEXT[slug].help}
-          {slug === 'research' && model.research_expired > 0
-            ? `；${model.research_expired} 条过了保质期`
-            : ''}
-          {model.broken[slug] > 0 ? `；另有 ${model.broken[slug]} 条格式不对，没有算进来` : ''}
-        </RowText>
-      </ItemRow>
-    ))}
-    {model.patrol === null ? (
+        <p className="text-muted-foreground">{GROUP_TEXT[group].help}</p>
+        <ItemRows>
+          {shelves.map((s) => (
+            <ItemRow
+              key={s.key}
+              data-shelf={s.key}
+              href={shelfHref(s)}
+              title={<Counted title={s.name} of={s.key} n={counts[s.key]} />}
+            >
+              <RowText>
+                {s.help}
+                {s.key === 'research' && model.research_expired > 0
+                  ? `；${model.research_expired} 条过了保质期`
+                  : ''}
+                {s.key !== 'playbooks' && model.broken[s.slug] > 0
+                  ? `；另有 ${model.broken[s.slug]} 条格式不对，没有算进来`
+                  : ''}
+              </RowText>
+            </ItemRow>
+          ))}
+        </ItemRows>
+      </Section>
+    )
+  })
+
+const Patrol: FC<{ n: number | null }> = ({ n }) => (
+  <ItemRows>
+    {n === null ? (
       <ItemRow data-section="patrol" title="需要整理">
         <RowText>这次没查成，刷新再看。</RowText>
       </ItemRow>
     ) : (
       <ItemRow
         data-section="patrol"
-        {...(model.patrol > 0 ? { href: KB_PATROL } : {})}
-        title={<Counted title="需要整理" of="patrol" n={model.patrol} />}
+        {...(n > 0 ? { href: KB_PATROL } : {})}
+        title={<Counted title="需要整理" of="patrol" n={n} />}
       >
-        <RowText>
-          {model.patrol > 0 ? '格式不对、链接断了或很久没核实的知识' : '没有发现要整理的'}
-        </RowText>
+        <RowText>{n > 0 ? '格式不对、链接断了或很久没核实的知识' : '没有发现要整理的'}</RowText>
       </ItemRow>
     )}
   </ItemRows>
@@ -457,7 +528,8 @@ export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
       ) : model.found === null ? (
         <>
           <PendingDiffs model={model} />
-          <Tiers model={model} counts={model.counts} />
+          <Patrol n={model.patrol} />
+          <Groups model={model} counts={model.counts} />
           {model.auto ? <AutoApply auto={model.auto} now={model.now} /> : null}
         </>
       ) : (
@@ -533,19 +605,70 @@ function filterOptions({ slug, projects, filter }: KbListModel) {
     : [...options, { value: filter, label: projects.of(filter) }]
 }
 
+/** 一级的列表，先写属于哪一组。技能分成做法和供参考的两块，一条也没有也列出来；搜索时按相关度排，每条自己写是哪一组。 */
+const ListedRows: FC<{ model: KbListModel; rows: KbListRow[] }> = ({ model, rows }) => {
+  const found = { rows, more: model.more, similar: model.similar }
+  if (model.slug !== 'skills') return <FoundRows found={found} />
+  if (model.query !== '') return <FoundRows found={found} tier />
+  return (['playbooks', 'skills'] as const).map((key) => {
+    const shelf = shelfOf(key)
+    const own = rows.filter((r) => r.playbook === (key === 'playbooks'))
+    return (
+      <Section
+        key={key}
+        id={key}
+        title={shelf.name}
+        {...(own.length > 0 ? { count: own.length } : {})}
+        data-shelf={key}
+        action={
+          <ButtonLink
+            size="sm"
+            href={newSkillHref(key === 'playbooks' ? 'playbook' : 'plain')}
+            data-action={`new-${key}`}
+          >
+            新建{shelf.name}
+          </ButtonLink>
+        }
+      >
+        <GroupLine shelf={shelf} />
+        {own.length > 0 ? (
+          <FoundRows found={{ rows: own, more: 0, similar: false }} />
+        ) : (
+          <p className="text-muted-foreground" data-empty-shelf={key}>
+            {model.filter === null ? '还没有' : '没有符合条件的'}
+            {shelf.name}
+          </p>
+        )}
+      </Section>
+    )
+  })
+}
+
+const GroupLine: FC<{ shelf: Shelf }> = ({ shelf }) => (
+  <p className="text-muted-foreground" data-group={shelf.group}>
+    {GROUP_TEXT[shelf.group].name}：{GROUP_TEXT[shelf.group].help}
+  </p>
+)
+
 export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
   const { slug, rows, expired } = model
   const { name } = TIER_TEXT[slug]
   const filtered = model.filter !== null || model.query !== ''
-  const add = `/ui/knowledge/new?tier=${slug}`
+  const nothing = rows?.length === 0 && expired.length === 0 && !filtered
+  // 技能分两块，各带自己的新建；一条也没有时也照样列。
+  const bare = nothing && slug !== 'skills'
   return (
     <KbShell
       title={name}
       tabTitle={`${name} · 知识`}
       crumbs={[sectionCrumb('knowledge')]}
       actions={
-        slug === 'research' ? null : (
-          <ButtonLink variant="primary" href={add} data-action="new-entry">
+        slug === 'research' || slug === 'skills' ? null : (
+          <ButtonLink
+            variant="primary"
+            href={`/ui/knowledge/new?tier=${slug}`}
+            data-action="new-entry"
+          >
             新建{name}
           </ButtonLink>
         )
@@ -553,15 +676,16 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
     >
       <PageBody>
         <PageHeader title={name} />
+        {rows?.length && slug !== 'skills' ? <GroupLine shelf={shelfOf(slug)} /> : null}
         {rows === null ? (
           <KbUnavailable retry={kbTierHref(slug)} />
-        ) : rows.length === 0 && expired.length === 0 && !filtered && model.broken > 0 ? (
+        ) : bare && model.broken > 0 ? (
           <EmptyState
             kind="error"
             title={`${model.broken} 条${name}格式不对，没有算进来`}
             action={<ButtonLink href={KB_PATROL}>去看哪些要改</ButtonLink>}
           />
-        ) : rows.length === 0 && expired.length === 0 && !filtered ? (
+        ) : bare ? (
           <EmptyState kind="empty" title={`还没有${name}`}>
             {slug === 'research'
               ? '角色查完资料后会写在这里。'
@@ -569,18 +693,20 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
           </EmptyState>
         ) : (
           <>
-            <SearchForm action={kbTierHref(slug)} label={`搜索${name}`} query={model.query}>
-              <Select
-                name="workspace"
-                aria-label="按项目筛选"
-                options={filterOptions(model)}
-                defaultValue={model.filter ?? ''}
-                className="min-w-0 flex-1 sm:w-sidebar sm:flex-none"
-              />
-            </SearchForm>
+            {nothing ? null : (
+              <SearchForm action={kbTierHref(slug)} label={`搜索${name}`} query={model.query}>
+                <Select
+                  name="workspace"
+                  aria-label="按项目筛选"
+                  options={filterOptions(model)}
+                  defaultValue={model.filter ?? ''}
+                  className="min-w-0 flex-1 sm:w-sidebar sm:flex-none"
+                />
+              </SearchForm>
+            )}
             <LeftOut name={name} n={model.broken} />
-            {rows.length > 0 ? (
-              <FoundRows found={{ rows, more: model.more, similar: model.similar }} />
+            {rows.length > 0 || (slug === 'skills' && model.query === '') ? (
+              <ListedRows model={model} rows={rows} />
             ) : expired.length === 0 ? (
               <NoResults title={`没有符合条件的${name}`} clear={kbTierHref(slug)} />
             ) : null}
@@ -638,12 +764,18 @@ export interface KbEntryModel {
   body: string
   /** 正文里引用到、现在还在的知识：标识 → 标题。 */
   titles: BodyLinks['titles']
-  /** 技能里的其他文件：所属技能；入口页为 null。 */
-  skill: string | null
+  /** 技能里的其他文件：所属技能和它的名字；入口页为 null。 */
+  skill: { id: string; title: string } | null
   /** 技能入口页：文件夹里的其他文件。 */
   files: string[]
   /** 外部调研：保质期、整理成内部知识的地址。 */
   research: { expired: boolean; distill: string } | null
+  /** 做法页：交什么、必读什么、怎么核、现在能不能用来建任务；别的知识为 null。 */
+  playbook: PlaybookView | null
+  /** 资料库页：查询没有验证过要写明。 */
+  dataset: boolean
+  /** 最近用过它的任务；技能里的附件和外部调研不会被任务固定，是空的。 */
+  used: UsedBy[]
   /** 这条有待批的知识修改。 */
   pending: { id: string }[]
   /** 现在这一版是自动写进来的：哪条建议，是不是整条新写的；本人写过、批过之后为 null。 */
@@ -698,6 +830,97 @@ const Pending: FC<{ list: KbEntryModel['pending'] }> = ({ list }) =>
       />
     </div>
   ))
+
+/** 现在不能按这页做法建任务：哪里不对、怎么改。 */
+const Unusable: FC<{ problems: string[] }> = ({ problems }) => (
+  <div data-playbook-unusable="">
+    <Alert variant="danger" title="现在不能按这页建任务">
+      <ul className="flex flex-col gap-1">
+        {problems.map((p) => (
+          <li key={p} className="wrap-anywhere">
+            {p}
+          </li>
+        ))}
+      </ul>
+      <p>点“修改”改好后保存，就能用了。已经在做的任务不受影响。</p>
+    </Alert>
+  </div>
+)
+
+/** 做法页：用平常的话写交什么、必读哪几页、怎么核、适用哪几条规范。 */
+const Playbook: FC<{ book: PlaybookView }> = ({ book }) => (
+  <>
+    {book.gives.length > 0 ? (
+      <Section title="要交什么" data-section="gives">
+        <KeyValue
+          items={book.gives.map((g) => ({
+            label: g.label,
+            value: `${g.how}${g.required ? '，必填' : '，可不填'}`,
+          }))}
+        />
+      </Section>
+    ) : null}
+    {book.reads.length > 0 ? (
+      <Section title="必读" count={book.reads.length} data-section="reads">
+        <ItemRows>
+          {book.reads.map((r) => (
+            <ItemRow
+              key={r.id}
+              {...(r.title === null ? {} : { href: kbEntryHref(r.id) })}
+              title={r.title ?? <span className="font-mono">{r.id}</span>}
+            />
+          ))}
+        </ItemRows>
+      </Section>
+    ) : null}
+    {book.checks.length > 0 ? (
+      <Section title="怎么核" data-section="playbook-checks">
+        {book.checks.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </Section>
+    ) : null}
+    {book.norms.length > 0 ? (
+      <Section title="要守的规范" count={book.norms.length} data-section="playbook-norms">
+        <ItemRows>
+          {book.norms.map((n) => {
+            const more = [
+              ...(n.from === null ? [] : [`${dateWords(n.from)}起要守`]),
+              ...(n.only === null ? [] : [`只在项目“${n.only}”里`]),
+            ]
+            return (
+              <ItemRow
+                key={n.id}
+                href={kbEntryHref(n.id)}
+                title={n.title}
+                meta={more.length === 0 ? null : <MetaLine more={more} />}
+              />
+            )
+          })}
+        </ItemRows>
+      </Section>
+    ) : null}
+  </>
+)
+
+/** 最近用过这一页的任务：要停用这一页时，从这里去取消还在做的。 */
+const Used: FC<{ used: UsedBy[] }> = ({ used }) =>
+  used.length === 0 ? null : (
+    <Section title="最近用过它的任务" count={used.length} data-section="used">
+      <ItemRows>
+        {used.map((t) => (
+          <ItemRow
+            key={t.id}
+            data-used={t.id}
+            href={taskHref(t.id)}
+            title={t.goal}
+            status={<StatusBadge status={t.status} />}
+            {...(t.version === null ? {} : { meta: <MetaLine more={[`按第 ${t.version} 版`]} /> })}
+          />
+        ))}
+      </ItemRows>
+    </Section>
+  )
 
 /** 这条被哪一条取代。 */
 const Replaced: FC<{ by: NonNullable<KbEntryModel['superseded_by']> }> = ({ by }) => (
@@ -782,14 +1005,7 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
       crumbs={[
         sectionCrumb('knowledge'),
         { label: name, href: kbTierHref(model.slug) },
-        ...(model.skill
-          ? [
-              {
-                label: model.skill.split('/').at(-1) ?? model.skill,
-                href: kbEntryHref(model.skill),
-              },
-            ]
-          : []),
+        ...(model.skill ? [{ label: model.skill.title, href: kbEntryHref(model.skill.id) }] : []),
       ]}
       actions={
         research ? (
@@ -797,9 +1013,20 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
             整理成内部知识
           </ButtonLink>
         ) : (
-          <ButtonLink variant="primary" href={kbEditHref(model.id)} data-action="edit-entry">
-            修改
-          </ButtonLink>
+          <>
+            <ButtonLink
+              {...(model.playbook?.open ? {} : { variant: 'primary' as const })}
+              href={kbEditHref(model.id)}
+              data-action="edit-entry"
+            >
+              修改
+            </ButtonLink>
+            {model.playbook?.open ? (
+              <ButtonLink variant="primary" href={model.playbook.open} data-action="open-task">
+                按这页新建任务
+              </ButtonLink>
+            ) : null}
+          </>
         )
       }
     >
@@ -808,6 +1035,9 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
           <div data-saved="" role="status">
             <Alert variant="done" title={saved} />
           </div>
+        ) : null}
+        {model.playbook && model.playbook.problems.length > 0 ? (
+          <Unusable problems={model.playbook.problems} />
         ) : null}
         <Pending list={model.pending} />
         {model.auto ? (
@@ -845,6 +1075,8 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
               <p className="text-section wrap-anywhere text-muted-foreground">{model.summary}</p>
             ) : null}
             {model.lead.length > 0 ? <KeyValue items={fieldItems(model.lead)} /> : null}
+            {model.playbook ? <Playbook book={model.playbook} /> : null}
+            {model.dataset ? <Alert title="查询由你自己的工具执行，Raindown 没有验证过" /> : null}
             <Body model={model} />
           </>
         )}
@@ -861,7 +1093,69 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
             </ItemRows>
           </Section>
         ) : null}
+        <Used used={model.used} />
         <Details model={model} />
+      </PageBody>
+    </KbShell>
+  )
+}
+
+// ---------- 写坏了的一条 ----------
+
+export interface KbBrokenModel {
+  id: string
+  slug: KbTierSlug
+  title: string
+  /** 知识库文件夹里是哪个文件。 */
+  file: string
+  /** 网页上改得了。 */
+  editable: boolean
+  problems: string[]
+  text: string
+}
+
+export const KbBrokenPage: FC<{ model: KbBrokenModel }> = ({ model }) => {
+  const { name } = TIER_TEXT[model.slug]
+  const what = model.slug === 'norms' ? '规范' : '知识'
+  return (
+    <KbShell
+      title={model.title}
+      tabTitle={`${model.title} · ${name}`}
+      crumbs={[sectionCrumb('knowledge'), { label: name, href: kbTierHref(model.slug) }]}
+      actions={
+        model.editable ? (
+          <ButtonLink variant="primary" href={kbEditHref(model.id)} data-action="edit-entry">
+            修改
+          </ButtonLink>
+        ) : null
+      }
+    >
+      <PageBody>
+        <section data-broken="">
+          <Alert variant="danger" title={`这条${what}现在用不了，任务不会带上它，也搜不到它`}>
+            <ul className="flex flex-col gap-1">
+              {model.problems.map((p) => (
+                <li key={p} className="wrap-anywhere">
+                  {p}
+                </li>
+              ))}
+            </ul>
+            {model.editable ? (
+              <p>点“修改”改好后保存，就能用了。</p>
+            ) : (
+              <p className="wrap-anywhere">
+                网页上改不了，请到知识库文件夹里改 <code className="font-mono">{model.file}</code>
+                ，改完提交。
+              </p>
+            )}
+          </Alert>
+        </section>
+        <PageHeader title={model.title} />
+        {model.text === '' ? null : (
+          <Section title="原文" data-section="body">
+            <CodeBlock label={model.file}>{model.text}</CodeBlock>
+          </Section>
+        )}
       </PageBody>
     </KbShell>
   )

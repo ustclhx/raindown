@@ -2,7 +2,7 @@ import { fail, ok, type Result } from '../result.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { type GitReadOptions, readFileAt, readTreeId } from './git-read.ts'
 import { classifyBrainPath, SKILL_ENTRY, SKILL_NAME_RE, skillRootOf } from './paths.ts'
-import { isSkillVersion, SKILL_FILES_MAX, type SkillHeader, validateKbFile } from './schema.ts'
+import { SKILL_FILES_MAX, type SkillHeader, validateKbFile } from './schema.ts'
 import { fitGraphemes, jsonBytes, truncateUtf8 } from './text.ts'
 import { pageVersionsAt } from './versions.ts'
 
@@ -50,12 +50,6 @@ export interface SkillsBriefSection {
   hint: typeof SKILLS_HINT
   items: SkillBriefItem[]
   omitted: number
-}
-
-/** 显示用的版本：合法的 `metadata.version`，否则 null。 */
-export const skillVersionOf = (h: SkillHeader): string | null => {
-  const v = h.metadata?.version
-  return isSkillVersion(v) ? v : null
 }
 
 /** 由技能入口的头部、树编号与第几版生成固定记录。 */

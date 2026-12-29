@@ -44,6 +44,7 @@ import {
   evidenceStatusText,
   exitReceipt,
   fail,
+  fixedRoleOnly,
   type HandoffBasis,
   type HandoffTaskData,
   handedContract,
@@ -99,6 +100,7 @@ import {
   returnTaskRequest,
   roleActor,
   roleToolInput,
+  rulesOf,
   runChecks,
   type SheetProblem,
   SIGN_OFF_OPTIONS,
@@ -132,7 +134,7 @@ import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
 import { playbookRoom, talkRoom, talkTask } from '../ledger/brief-room.ts'
-import { blockedByUnclear, unclearNorms } from '../ledger/norm-reviews.ts'
+import { blockedByUnclear, shownOf, unclearNorms } from '../ledger/norm-reviews.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knowledgeIn, pagesOf, unreadPages } from '../ledger/page-reads.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
@@ -162,7 +164,7 @@ import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
 import { afterReview, dropReviews, openReviews } from './norm-review.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
-import { fixedRoleOnly, rulesOf, runPageOnly } from './run-page.ts'
+import { runPageOnly } from './run-page.ts'
 
 /**
  * 交付服务（add-delivery-tasks D4–D8、D13；add-role-claims D5、D9–D12）：建交付任务、领取、交结果单、
@@ -585,7 +587,7 @@ export function deliveryDetail(
   opts: { forUser?: boolean; rejections?: RejectionLog } = {},
 ): TaskDeliveryDetail {
   const claims = ledger.taskClaims(task.id)
-  const submissions = ledger.taskSubmissions(task.id)
+  const submissions = shownOf(task)(ledger.taskSubmissions(task.id))
   const latest = latestOf(claims)
   const handoff: HandoffBasis | null = opts.forUser
     ? {

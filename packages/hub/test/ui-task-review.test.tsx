@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import type { PlatformSignOffStatus, SubmissionView, TaskView } from '@raindown/core'
 import { fragment } from '../src/ui/render.ts'
+import { TaskKnowledge } from '../src/ui/task-about-view.tsx'
+import type { NormOutcome, TaskKnowledgeView, TaskNormView } from '../src/ui/task-knowledge.ts'
 import {
   currentSubmission,
   TaskReview,
@@ -51,16 +53,20 @@ const model = (o: Partial<TaskReviewModel> = {}): TaskReviewModel => ({
     deliverable: { spec: { fields: [{ name: 'output', label: '产出' }], checks: [] } },
   } as unknown as TaskView,
   stage: 'waiting-human-review',
+  stage_note: null,
+  settling: { outcome: 'owner', held: null },
   submissions: [sub('s-1', { state: 'returned' }), sub('s-2')],
   pending: 's-2',
   evidence: null,
   external: false,
   knowledge: null,
+  why: 'owner_sign_off',
   entry_titles: new Map(),
   reviews: null,
   review_task: null,
   sign_off: null,
   decision: null,
+  names: new Map(),
   ...o,
 })
 const review = (m: TaskReviewModel) =>
@@ -116,16 +122,50 @@ describe('交了什么、检查', () => {
     expect(webWordingProblems(html)).toEqual([])
   })
 
-  test('没带规范、规范漏带：签收前在检查里写明；不等你签收时不写', () => {
-    const none = { state: 'unavailable' } as TaskReviewModel['knowledge']
-    const some = { state: 'ok', norms: [], omitted: 2, skills: [] } as TaskReviewModel['knowledge']
+  const KNOWLEDGE: TaskKnowledgeView = {
+    state: 'ok',
+    playbook: null,
+    reads: [],
+    norms: [],
+    omitted: 0,
+    broken: [],
+    skills: [],
+    earlier: [],
+  }
+  /** 由"编辑"核的一条，结论和理由照账本给的样子。 */
+  const checked = (
+    state: Extract<NormOutcome, { kind: 'review' }>['state'],
+    why: string | null = null,
+    external = false,
+  ): NormOutcome => ({ kind: 'review', role: 'editor', state, why, external, review: 't_n' })
+  const norm = (id: string, text: string, outcome: NormOutcome): TaskNormView => ({
+    id,
+    title: null,
+    version: 1,
+    effective_on: '2026-12-01',
+    text,
+    outcome,
+    now: 'same',
+  })
+
+  test('没带规范、规范漏带、写坏了没带上：签收前在检查里写明；不等你签收时不写', () => {
+    const none: TaskKnowledgeView = { state: 'unavailable' }
+    const some = {
+      ...KNOWLEDGE,
+      omitted: 2,
+      broken: [{ id: 'norms/bad', title: null, problem: '少了生效日期' }],
+    }
     expect(visibleText(review(model({ knowledge: none })))).toContain('这张任务没带规范')
-    expect(visibleText(review(model({ knowledge: some })))).toContain(
-      '还有 2 条适用的规范没带进这张任务',
+    const said = review(model({ knowledge: some }))
+    expect(visibleText(said)).toMatch(/有 2 条 *规范 *太长，没放进这张任务/)
+    expect(visibleText(said)).toMatch(
+      /规范 *norms\/bad *没带进这张任务，做的人没看到：少了生效日期/,
     )
+    // 点得过去改。
+    expect(said).toContain('href="/ui/knowledge/entry/norms/bad"')
     for (const m of [
       model(),
-      model({ knowledge: { state: 'ok', norms: [], omitted: 0, skills: [] } }),
+      model({ knowledge: KNOWLEDGE }),
       model({ knowledge: none, pending: null }),
     ])
       expect(review(m)).not.toContain('data-knowledge-warning')
@@ -138,18 +178,20 @@ describe('交了什么、检查', () => {
     expect(html).not.toContain('href=')
   })
 
-  test('自动检查写最新的一次，能再查；要你核对的规范、没交的审查只在待签收时写', () => {
+  test('自动检查写最新的一次，能再查；没核过的规范、没交的审查只在待签收时写', () => {
     const o: Partial<TaskReviewModel> = {
       evidence: { submission_id: 's-2', attempt: 2, outcome: 'fail', text: '没通过' },
+      names: new Map([['editor', '编辑']]),
       knowledge: {
-        state: 'ok',
-        omitted: 0,
-        skills: [],
+        ...KNOWLEDGE,
         norms: [
-          { id: 'n/a', text: '写明来源', checked_by: null },
-          { id: 'n/b', text: '程序查的', checked_by: 'x' },
+          norm('norms/a', '写明来源', { kind: 'remind' }),
+          norm('norms/b', '程序查的', { kind: 'program', done: true }),
+          norm('norms/c', '核过的', checked('met', '有')),
+          norm('norms/d', '还在等的', checked('pending')),
+          norm('norms/e', '没做到的', checked('unmet', '第三段没写')),
         ],
-      } as unknown as TaskReviewModel['knowledge'],
+      },
       reviews: [
         { submission_id: 's-2', nth: 2, lines: [{ kind: 'waiting', actor: null, task: 't_r' }] },
       ],
@@ -159,13 +201,54 @@ describe('交了什么、检查', () => {
     expect(text).toContain('自动检查：没通过（第 2 次）')
     expect(text).not.toContain('自动检查：已安排')
     expect(html).toContain('action="/ui/tasks/t_a/evidence"')
-    expect(text).toContain('要你自己核对：写明来源')
-    expect(text).not.toContain('程序查的')
+    for (const said of ['写明来源', '只提醒，不核对', '还在等的', '等 编辑 核'])
+      expect(text).toContain(said)
+    expect(text).toMatch(/由 编辑 核过，没做到 · *看这张复核 *第三段没写/)
+    for (const checked of ['程序查的', '核过的']) expect(text).not.toContain(checked)
     expect(text).toContain('审查还没交，你可以现在签收')
 
     const done = review(model({ ...o, pending: null }))
     for (const gone of ['data-form="evidence"', 'data-norm', 'data-review-pending', 'data-why'])
       expect(done).not.toContain(gone)
+  })
+
+  test('复核的理由：外部的收起来，和任务来自哪里无关；内部的直接写', () => {
+    const names = new Map([['editor', '编辑']])
+    const inside = /data-external="true"(?:(?!<\/details>)[\s\S])*第三段没写/
+    for (const outside of [true, false]) {
+      const unmet = norm('norms/e', '写明来源', checked('unmet', '第三段没写', outside))
+      const k = { ...KNOWLEDGE, norms: [unmet] }
+      for (const html of [
+        review(model({ knowledge: k, names })),
+        tidyHtml(fragment(<TaskKnowledge k={k} names={names} now={0} />)),
+      ]) {
+        expect(inside.test(html)).toBe(outside)
+        expect(visibleText(html)).toContain('由 编辑 核过，没做到')
+        expect(html).toContain('href="/ui/tasks/t_n"')
+      }
+    }
+  })
+
+  test('以前那份结果带着它自己的复核结论，不带现在的', () => {
+    const unmet: NormOutcome = checked('unmet', '第三段没写')
+    const html = review(
+      model({
+        submissions: [sub('s-1', { state: 'returned' })],
+        pending: null,
+        knowledge: {
+          ...KNOWLEDGE,
+          norms: [norm('norms/e', '写明来源', checked('before'))],
+          earlier: [
+            { submission_id: 's-1', norms: [norm('norms/e', '写明来源', unmet)] },
+            { submission_id: 's-0', norms: [norm('norms/f', '更早的', unmet)] },
+          ],
+        },
+        names: new Map([['editor', '编辑']]),
+      }),
+    )
+    expect(visibleText(html)).toContain('由 编辑 核过，没做到')
+    expect(html).not.toContain('交了以后由')
+    expect(html).not.toContain('norms/f')
   })
 
   test('平台上已经同意了：写到哪一步了', () => {
@@ -181,7 +264,9 @@ describe('交了什么、检查', () => {
   })
 
   test('审查任务交了就结束：不列要人确认的，也没有签收条', () => {
-    const m = model({ review_task: { task: 't_o', submission_id: 's-0', closed: null } })
+    const m = model({
+      review_task: { task: 't_o', submission_id: 's-0', norms: null, closed: null },
+    })
     expect(review(m)).not.toContain('needs_human')
     expect(taskSignOff(m)).toBeNull()
   })

@@ -23,7 +23,7 @@ import { waitingApproval } from '../ledger/approvals.ts'
 import type { ChatText, ChatTextInput } from '../ledger/chat.ts'
 import type { EventInput } from '../ledger/store.ts'
 import { taskKeyPrefix } from '../ledger/task-rules.ts'
-import { readTaskStage } from '../ledger/task-stage.ts'
+import { readTaskStage, settlingOf } from '../ledger/task-stage.ts'
 import { createClaims } from './claim.ts'
 import {
   bad,
@@ -298,6 +298,11 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     const events = ledger.taskEvents(task.id)
     const by = groupBy(mergeMsgs(basis.msgs), (n) => turnOfMsg(c, n, created.seq) as string)
     const stage = readTaskStage(ledger, task)
+    const submission = ledger.pendingSubmission(task.id)
+    const reviewers = ledger.taskObservation(task.id)?.reviewers ?? []
+    const { knowledge } = created.payload
+    const unchecked =
+      settlingOf(ledger, task, submission?.submission_id ?? null, knowledge)?.held === 'unchecked'
     const asking = task.status === 'blocked' ? task.blocked?.reason : undefined
     const block_seq =
       asking === 'approval'
@@ -312,10 +317,11 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         stage_note:
           asking === 'approval' && block_seq === null
             ? '它已经断开，这一次不用点了。可以换人或停'
-            : taskStageNote(task, stage, events, ledger.taskObservation(task.id)?.reviewers),
+            : taskStageNote(task, stage, events, reviewers),
         from: [...by].map(([turn_id, msgs]) => ({ turn_id, msgs })),
         block_seq,
-        submission: ledger.pendingSubmission(task.id),
+        submission,
+        ...(reviewers.length > 0 || unchecked ? { norms: { reviewers, unchecked } } : {}),
         ...talkOf(task, events),
       },
     ]

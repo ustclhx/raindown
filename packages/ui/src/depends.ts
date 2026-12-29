@@ -105,3 +105,27 @@ export function openDisclosures() {
     })
   }
 }
+
+interface Shown {
+  dataset: { chosenOf?: string; chosenValue?: string }
+  toggleAttribute(name: string, force: boolean): boolean
+  closest(selector: 'form'): Select['form']
+}
+
+/** `Chosen`：跟着同一张表单里那个下拉的所选值显示。 */
+export function showChosen() {
+  for (const el of document.querySelectorAll('[data-chosen-of]') as unknown as Iterable<Shown>) {
+    const form = el.closest('form')
+    if (!form) continue
+    const sync = () => {
+      const chosen = form.elements.namedItem(el.dataset.chosenOf ?? '')?.value
+      el.toggleAttribute('data-on', chosen === el.dataset.chosenValue)
+    }
+    // 别的下拉跟着变时（`dependsOn`）不发 change，等它们变完再看。
+    const later = () => setTimeout(sync)
+    form.addEventListener('change', later)
+    form.addEventListener('reset', later)
+    window.addEventListener('pageshow', later)
+    sync()
+  }
+}

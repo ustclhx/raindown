@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { git, loadPrincipal, writeResearch } from '@raindown/core'
+import { git, loadPrincipal, suggestionDigest, writeResearch } from '@raindown/core'
 import { stringify } from 'yaml'
 import { normHeaderOf } from '../../core/test/helpers.ts'
 import { openLedger } from '../src/index.ts'
@@ -268,4 +269,27 @@ export async function restart(e: KbEnv, closers: (() => void)[]) {
     registeredSecrets: e.registeredSecrets,
   })
   return { store, service }
+}
+
+/**
+ * 库里的头部读不出、角色又对它提了修改：现在提不了，升级前的账本里可能有，照那时的写法（归全局）放一条进去再批准。
+ */
+export async function approveBroken(e: KbEnv, path: string, broken: string, after: string) {
+  const like = e.store.getSuggestion(await proposedKb(e, CURATOR, path, after))?.payload
+  if (like?.kind !== 'kb_diff') throw new Error('没有提成')
+  put(e, `${path}.md`, broken)
+  await commitBrain(e)
+  const { id: _, digest: __, lane, provenance: ___, ...rest } = like
+  const base = createHash('sha256').update(broken).digest('hex')
+  const content = { ...rest, workspace: GLOBAL, kb_diff: { ...rest.kb_diff, base } }
+  const id = 'sg-0000000000aa'
+  const payload = { ...content, id, lane, digest: suggestionDigest(content) }
+  const added = e.store.append(
+    { type: 'suggestion.created', workspace: GLOBAL, payload },
+    { actor: 'role:curator' },
+  )
+  if (!added.ok) throw new Error(added.error.message)
+  const r = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body))
+  return id
 }

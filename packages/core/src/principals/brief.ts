@@ -497,8 +497,8 @@ export function handedContract<C extends { goal: string; context?: readonly stri
   }
 }
 
-/** 生成任务说明与列表项要用的任务：任务视图加上读取时派生的阶段。 */
-export type BriefTask = TaskView & { stage: TaskStage | null }
+/** 生成任务说明与列表项要用的任务：任务视图加上读取时派生的阶段，和还没核完规范的角色。 */
+export type BriefTask = TaskView & { stage: TaskStage | null; reviewers?: string[] }
 
 // ---------- 置顶与历史的文字 ----------
 

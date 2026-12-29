@@ -16,6 +16,7 @@ import {
   PageBody,
   type SiteSection,
   sectionCrumb,
+  TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { AbsoluteTime } from './page.tsx'
@@ -54,20 +55,30 @@ export interface PageError {
   code: string
   message: string
   problems: string[]
+  /** 要去改的几条：点名字过去，后面写怎么改。 */
+  links?: { href: string; title: string; text: string }[]
 }
 
 export const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
   error ? (
     <div data-error-code={error.code}>
       <Alert variant="danger" title={error.message}>
-        <PageProblems list={error.problems} />
+        <PageProblems list={error.problems} links={error.links} />
       </Alert>
     </div>
   ) : null
 
-const PageProblems: FC<{ list: string[] }> = ({ list }) =>
-  list.length > 0 ? (
+export const PageProblems: FC<{ list: string[]; links?: PageError['links'] | undefined }> = ({
+  list,
+  links = [],
+}) =>
+  list.length + links.length > 0 ? (
     <ul>
+      {links.map((l) => (
+        <li key={`${l.href} ${l.text}`} className="wrap-anywhere">
+          <TextLink href={l.href}>{l.title}</TextLink>：{l.text}
+        </li>
+      ))}
       {list.map((p) => (
         <li key={p}>{p}</li>
       ))}

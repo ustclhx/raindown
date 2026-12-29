@@ -12,6 +12,7 @@ import {
   type SqlValue,
   type Statement,
   samePause,
+  type UncheckedNorm,
 } from '@raindown/core'
 import type { SettleOutcome } from '../delivery/hooks.ts'
 import type { FlowRunRow } from '../flows/types.ts'
@@ -133,7 +134,7 @@ export type LedgerRunFacts = Omit<RunFacts, 'roles'>
 const choicesOf = (fields: readonly NormalizedField[]): Record<string, string> =>
   Object.fromEntries(fields.flatMap((f) => (f.type === 'choice' ? [[f.name, f.choice]] : [])))
 
-const uncheckedPart = (e: LedgerEvent | undefined): { unchecked?: string[] } => {
+const uncheckedPart = (e: LedgerEvent | undefined): { unchecked?: UncheckedNorm[] } => {
   const found = e?.type === 'task.created' ? uncheckedInStep(e.payload.knowledge) : []
   return found.length === 0 ? {} : { unchecked: found }
 }

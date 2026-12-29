@@ -10,7 +10,6 @@ import {
   observationWords,
   SELF_CLOSING_TEXT,
   type SubmissionView,
-  signOffReason,
   signOffText,
   taskAssignee,
 } from '@raindown/core'
@@ -18,20 +17,24 @@ import { Badge, Disclosure, KeyValue, type KeyValueProps, Section, TextLink } fr
 import type { FC, ReactNode } from 'react'
 import { fieldText } from './flow-words.ts'
 import { OUTCOMES_DOC } from './outcome-views.tsx'
-import { AbsoluteTime, chatHref, kbEntryHref, Time } from './page.tsx'
+import { AbsoluteTime, chatHref, kbEntryHref, NORMS_HREF, Time } from './page.tsx'
 import { RejectedLine } from './task-actions-view.tsx'
+import type { PinNow, TaskKnowledgeView, TaskPageView } from './task-knowledge.ts'
 import {
   mutedNote,
+  NormVerdict,
   nameOf,
   OnPlatform,
   onRunPage,
+  Pinned,
   requiredFieldNames,
   selfClosing,
   submissionState,
 } from './task-parts.tsx'
 import { Checks, Delivered } from './task-review-view.tsx'
-import { confirmationLabel, ENTRY_OWN_TEXT, isEntryOwn } from './task-shared.tsx'
-import type { ContextRef, PinnedNormView, TaskKnowledgeView, TaskPageModel } from './task-views.tsx'
+import { confirmationLabel, ENTRY_OWN_TEXT, isEntryOwn, type RoleNames } from './task-shared.tsx'
+import type { ContextRef, TaskPageModel } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /** 任务页下半部分（redesign-web-ui D6）：目标与约定、经过和以前的结果、编号。只读，没有操作。 */
 
@@ -144,6 +147,16 @@ const Origin: FC<{ model: TaskPageModel }> = ({ model }) => {
   return nameOf(created_by, model.names)
 }
 
+/** 还没交的时候，重要的事会让"要不要签收"反过来的那一种。 */
+const actsException = (model: TaskPageModel): string => {
+  if (model.pending !== null || model.readonly) return ''
+  if (model.why === 'owner_sign_off')
+    return '；重要的事你都点过头、交的时候也都写明了的，不用再签收一次'
+  return model.why === null && model.task.deliverable?.spec.acts?.length
+    ? '；重要的事没点头就做了，或没写明是哪次点的头，等你签收'
+    : ''
+}
+
 export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model, goal }) => {
   const { task, names } = model
   const c = task.contract
@@ -163,7 +176,9 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
       label: '交了之后',
       value: open ? (
         <span data-sign-off>
-          {selfClosing(model) ? SELF_CLOSING_TEXT : signOffText(signOffReason(c, task.deliverable))}
+          {selfClosing(model)
+            ? SELF_CLOSING_TEXT
+            : `${webWording(signOffText(model.why))}${actsException(model)}`}
         </span>
       ) : null,
     },
@@ -212,34 +227,59 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
   )
 }
 
-// ---------- 规范与技能 ----------
+// ---------- 按哪几页做 ----------
 
-const skillName = (id: string) => id.replace(/^skills\//, '')
-
-const NOW_TEXT: Record<'newer' | 'gone', string> = {
-  newer: '已有新版，这张任务仍按建立时的版本',
-  gone: '知识库里已经没有这一条，这张任务仍按建立时的版本',
+const NOW_TEXT: Partial<Record<PinNow, string>> = {
+  newer: '已有新版，这张任务仍按建任务时的版本',
+  gone: '知识库里已经没有这一条，这张任务仍按建任务时的版本',
 }
 
-const PinNow: FC<{ now: PinnedNormView['now'] }> = ({ now }) =>
-  now === 'newer' || now === 'gone' ? (
+const PinnedNow: FC<{ now: PinNow }> = ({ now }) =>
+  NOW_TEXT[now] === undefined ? null : (
     <p className="text-note text-waiting-text" data-pin-now={now}>
       {NOW_TEXT[now]}
     </p>
-  ) : null
-
-/** 名称，还在知识库里的能点进去。 */
-const Pinned: FC<{ id: string; label: string; gone: boolean }> = ({ id, label, gone }) =>
-  gone ? (
-    <span className="font-medium">{label}</span>
-  ) : (
-    <TextLink href={kbEntryHref(id)}>{label}</TextLink>
   )
 
-/** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10、D16）。 */
-export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) =>
-  k.state === 'ok' && k.norms.length + k.skills.length + k.omitted === 0 ? null : (
-    <Section title="规范与技能" data-section="knowledge" data-knowledge-state={k.state}>
+const Page: FC<{ page: TaskPageView; what: string; now: number }> = ({ page, what, now }) => (
+  <li className="flex flex-col gap-0.5 wrap-anywhere" data-page={page.id}>
+    <p>
+      {what}：
+      <Pinned id={page.id} label={page.title ?? page.id} now={page.now} />
+      {page.version === null ? '' : ` · 第 ${page.version} 版`}
+    </p>
+    <p className={mutedNote} data-page-read={page.read.state}>
+      {page.read.state === 'read' ? (
+        <>
+          已读 · <Time iso={page.read.at} now={now} />
+        </>
+      ) : page.read.state === 'own' ? (
+        '你本人做的，不核对是否已读'
+      ) : page.read.state === 'waiting' ? (
+        '还没人领'
+      ) : (
+        '还没读'
+      )}
+    </p>
+    <PinnedNow now={page.now} />
+  </li>
+)
+
+/** 建单时固定的做法、必读页、规范和技能（add-playbook-pages P10）。 */
+export const TaskKnowledge: FC<{
+  k: TaskKnowledgeView
+  names: RoleNames
+  now: number
+}> = ({ k, names, now }) =>
+  k.state === 'ok' &&
+  k.playbook === null &&
+  k.norms.length + k.skills.length + k.omitted + k.broken.length === 0 ? null : (
+    <Section
+      title="按哪几页做"
+      id="knowledge"
+      data-section="knowledge"
+      data-knowledge-state={k.state}
+    >
       {k.state === 'missing' ? (
         <p className="text-muted-foreground" data-knowledge-note="missing">
           这张任务建于知识库启用之前，没有附带规范和技能。
@@ -250,43 +290,57 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) =>
         </p>
       ) : (
         <>
-          {k.norms.length > 0 ? (
+          {k.playbook ? (
             <ul className="flex flex-col gap-3">
-              {k.norms.map((n) => (
-                <li key={n.id} className="flex flex-col gap-0.5 wrap-anywhere" data-norm={n.id}>
-                  <p>
-                    <Pinned id={n.id} label={n.title ?? n.id} gone={n.now === 'gone'} />
-                  </p>
-                  <p className="whitespace-pre-wrap">{n.text}</p>
-                  <p
-                    className={mutedNote}
-                    data-norm-check={n.checked_by === null ? 'human' : 'program'}
-                  >
-                    {n.checked_by === null ? '需要人核对' : `由程序检查：${n.checked_by}`} · 第{' '}
-                    {n.version} 版 · {n.effective_on} 起生效
-                  </p>
-                  <PinNow now={n.now} />
-                </li>
+              <Page page={k.playbook} what="做法" now={now} />
+              {k.reads.map((page) => (
+                <Page key={page.id} page={page} what="必读" now={now} />
               ))}
             </ul>
           ) : null}
+          {k.norms.length > 0 ? (
+            <Section title="规范" level={3}>
+              <ul className="flex flex-col gap-3">
+                {k.norms.map((n) => (
+                  <li key={n.id} className="flex flex-col gap-0.5 wrap-anywhere" data-norm={n.id}>
+                    <p>
+                      <Pinned id={n.id} label={n.title ?? n.id} now={n.now} /> · 第 {n.version} 版
+                    </p>
+                    <p className="whitespace-pre-wrap">{n.text}</p>
+                    {n.outcome ? <NormVerdict outcome={n.outcome} names={names} /> : null}
+                    <PinnedNow now={n.now} />
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+          {k.broken.map((b) => (
+            <p key={b.id} className="text-waiting-text wrap-anywhere" data-knowledge-note="broken">
+              规范 <TextLink href={kbEntryHref(b.id)}>{b.title ?? b.id}</TextLink>{' '}
+              没带进这张任务，做的人看不到它：{b.problem}
+            </p>
+          ))}
           {k.omitted > 0 ? (
             <p className="text-waiting-text" data-knowledge-note="omitted">
-              还有 {k.omitted}{' '}
-              条适用的规范因字数超限没带进这张任务，做的人看不到它们（如需精简，可到知识页修改）。
+              有 {k.omitted} 条规范太长，没放进这张任务，做的人看不到它们。想让以后的任务带上，把
+              <TextLink href={NORMS_HREF}>规范</TextLink>改短。
             </p>
           ) : null}
           {k.skills.length > 0 ? (
-            <Section title="指定的技能" level={3}>
+            <Section title="另外参考的技能" level={3}>
               <ul className="flex flex-col gap-3">
                 {k.skills.map((s) => (
                   <li key={s.id} className="flex flex-col gap-0.5 wrap-anywhere" data-skill={s.id}>
                     <p>
-                      <Pinned id={s.id} label={skillName(s.id)} gone={s.now === 'gone'} />
-                      {s.version ? ` · 版本 ${s.version}` : ''}
+                      <Pinned id={s.id} label={s.id.replace(/^skills\//, '')} now={s.now} />
+                      {s.version === null
+                        ? ''
+                        : typeof s.version === 'number'
+                          ? ` · 第 ${s.version} 版`
+                          : ` · 版本 ${s.version}`}
                     </p>
                     {s.description ? <p className={mutedNote}>{s.description}</p> : null}
-                    <PinNow now={s.now} />
+                    <PinnedNow now={s.now} />
                   </li>
                 ))}
               </ul>
@@ -319,6 +373,28 @@ export const Decision: FC<{ model: TaskPageModel; sub: SubmissionView }> = ({ mo
       </>
     )
   if (sub.state !== 'returned') return null
+  // 自动退回的说明是拼给做的人看的，里面的外部内容带着标记；这里直接列账本里的结论。
+  if (d.by === 'hub') {
+    const norms =
+      model.knowledge?.state === 'ok'
+        ? (model.knowledge.earlier.find((e) => e.submission_id === sub.submission_id)?.norms ?? [])
+        : []
+    return (
+      <div className="flex flex-col gap-1" data-decision="returned-by-norms">
+        <p>有规范没做到，自动退回给做的人改：</p>
+        <ul className="flex list-disc flex-col gap-1 pl-4">
+          {norms
+            .filter((n) => n.outcome?.kind === 'review' && n.outcome.state === 'unmet')
+            .map((n) => (
+              <li key={n.id} data-returned-norm={n.id}>
+                <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
+              </li>
+            ))}
+        </ul>
+      </div>
+    )
+  }
   return (
     <p data-decision="returned">
       {withdrawn ? (
@@ -376,7 +452,7 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   expired: '已到期',
   handed_off: '已换手',
   trial_finished: '试一试结束',
-  auto_closed: '审查交了就结束',
+  auto_closed: '交了就自动结束',
   superseded: '被新的结果单取代',
   reclaimed: '同一个 bot 的另一个会话接手',
 }
@@ -413,7 +489,7 @@ const Record3: FC<{ model: TaskPageModel }> = ({ model }) => {
             ? subs.length > 0
               ? '无需签收'
               : null
-            : expectsOwner(model.task, model.stage)
+            : model.why !== null || expectsOwner(model.task, model.stage)
               ? null
               : NO_SIGN_OFF_TEXT
   if (handled === null && submitted === null && signed === null) return null
@@ -527,7 +603,12 @@ export const Details: FC<{ model: TaskPageModel }> = ({ model }) => {
       ),
     })),
     ...(model.review_task
-      ? [{ label: '审的结果单', value: <Code>{model.review_task.submission_id}</Code> }]
+      ? [
+          {
+            label: model.review_task.norms ? '核的结果单' : '审的结果单',
+            value: <Code>{model.review_task.submission_id}</Code>,
+          },
+        ]
       : []),
   ]
   return (

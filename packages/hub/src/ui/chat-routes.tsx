@@ -51,7 +51,7 @@ import { fragment } from './render.ts'
 import { Undelivered } from './task-actions-view.tsx'
 import { nameOf } from './task-parts.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type RoleNames } from './task-shared.tsx'
+import { MessagePage, type PageError, type RoleNames } from './task-shared.tsx'
 
 /**
  * 对话的几页和总入口的保存（add-conversation D15、第 6 块）。由 `app.tsx` 挂上。
@@ -69,6 +69,8 @@ export interface ChatPagesDeps {
   handoff: (task_id: string) => HandoffBasis | null
   /** 这张任务带不带外面来的内容、是不是只看不改（`ledger.taskObservation(id)` 里的那两项）。 */
   marks: (task_id: string) => { external: boolean; readonly: boolean }
+  /** 有规范要先改好时：是哪几条、怎么改。 */
+  norm_links: (error: Failure) => Promise<Pick<PageError, 'links'>>
   projects: () => Promise<ProjectNames>
   /** 角色标识 → 名字；已经断开、不在项目里的也要有。 */
   names: () => Promise<RoleNames>
@@ -152,7 +154,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   const message = (
     c: Context,
     status: number,
-    current: 'chats' | 'projects',
+    current: 'board' | 'projects',
     title: string,
     code: string,
     text: string,
@@ -174,7 +176,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     )
   /** `text` 是没送达的字：对话没了，也留给他复制。 */
   const missing = (c: Context, texts: string[] = []) =>
-    message(c, 404, 'chats', '找不到这个对话', 'not_found', '没有这个对话，可能已经删掉了。', [
+    message(c, 404, 'board', '找不到这个对话', 'not_found', '没有这个对话，可能已经删掉了。', [
       ...new Set(texts.map(keepable).filter((t) => t !== '')),
     ])
   /** 一起带来的草稿，按这一页的几种表单分好。 */
@@ -202,7 +204,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   /** 提交：先核来源、登录、大小，和别的页面一样。 */
   const post = (
     path: string,
-    current: 'chats' | 'projects',
+    current: 'board' | 'projects',
     run: (c: Context, form: FormValues) => Promise<Response>,
   ) =>
     app.post(path, async (c) => {
@@ -291,7 +293,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     gate.authed(c) ? chatsPage(c, c.req.query('workspace') ?? null) : gate.login(c),
   )
 
-  post('/chats', 'chats', async (c, form) => {
+  post('/chats', 'board', async (c, form) => {
     const workspace = formValue(form, 'workspace') ?? ''
     const target = formValue(form, '_to') ?? ''
     const text = formValue(form, '_text') ?? ''
@@ -429,7 +431,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     return model ? c.html(fragment(<ChatLive model={model} />)) : c.body(null, 404)
   })
 
-  post('/chats/:id/messages', 'chats', async (c, form) => {
+  post('/chats/:id/messages', 'board', async (c, form) => {
     const chat_id = idOf(c)
     const view = chat.view(chat_id)
     const to = formValue(form, '_to') ?? ''
@@ -462,7 +464,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     action: string,
     run: (form: FormValues, turn_id: string) => Result<unknown> | Promise<Result<unknown>>,
   ) =>
-    post(`/chats/:id/turns/:turn/${action}`, 'chats', async (c, form) => {
+    post(`/chats/:id/turns/:turn/${action}`, 'board', async (c, form) => {
       const view = chat.view(idOf(c))
       const turn_id = c.req.param('turn') ?? ''
       const carried = carriedOf(form)
@@ -489,7 +491,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   )
   onTurn('stop', (form, turn_id) => chat.stop(turn_id, seenOf(form)))
 
-  post('/chats/:id/remove', 'chats', async (c, form) => {
+  post('/chats/:id/remove', 'board', async (c, form) => {
     const r = chat.remove(idOf(c))
     if (!r.ok) return refused(c, idOf(c), r.error, { carried: carriedOf(form) })
     return c.redirect(r.data.cleaned ? '/ui/chats' : '/ui/chats?removed=cleaning', 303)
@@ -536,6 +538,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           to: o.to ?? '',
           text: hide(keepable(o.text ?? '')),
           problem: o.error ? explain(o.error, await named(o.to)) : null,
+          ...(o.error ? await deps.norm_links(o.error) : {}),
           key: newFormKey(),
           now: deps.now(),
         }}
@@ -553,7 +556,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           })
         : gate.login(c),
     )
-    post(`/chats/:id/${kind}`, 'chats', async (c, form) => {
+    post(`/chats/:id/${kind}`, 'board', async (c, form) => {
       const chat_id = idOf(c)
       const view = chat.view(chat_id)
       const msgs = numbers(form.get('_msgs'))
@@ -600,7 +603,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       card: ChatCard,
     ) => Result<unknown> | Promise<Result<unknown>>,
   ) =>
-    post(`/chats/:id/cards/:task/${action}`, 'chats', async (c, form) => {
+    post(`/chats/:id/cards/:task/${action}`, 'board', async (c, form) => {
       const chat_id = idOf(c)
       const view = chat.view(chat_id)
       const task = c.req.param('task') ?? ''

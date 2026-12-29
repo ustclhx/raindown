@@ -12,7 +12,6 @@ import {
   knowledgeSignalIdOf,
   localDate,
   type PathChange,
-  parseFrontmatter,
   patrolSnapshot,
   raindownPaths,
   readHeadSnapshot,
@@ -22,6 +21,7 @@ import {
   type TrustedEntry,
   validateKbFile,
   visibilityOfTask,
+  workspaceOfText,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
@@ -52,7 +52,8 @@ export interface SignalView {
     target?: string
     named: boolean
     readable: boolean
-    workspace: string
+    /** 判不出是哪个项目的为 null，不派给任何规则。 */
+    workspace: string | null
   }[]
   /** 技能里现在读得到的文件（条目标识）。 */
   attachments: ReadonlySet<string>
@@ -128,14 +129,13 @@ export async function readSignalView(
     }
     // 没出处的过不了校验，不在条目里：项目从头部取。
     const text = files.get(`${i.id}.md`)?.read()
-    const head = text === undefined ? null : parseFrontmatter(Buffer.from(text).toString('utf8'))
-    const workspace = head?.ok ? head.data.data.workspace : undefined
     return [
       {
         ...found,
         named: false,
         readable: false,
-        workspace: typeof workspace === 'string' ? workspace : GLOBAL_WORKSPACE_REF,
+        workspace:
+          text === undefined ? null : workspaceOfText(i.id, Buffer.from(text).toString('utf8')),
       },
     ]
   })

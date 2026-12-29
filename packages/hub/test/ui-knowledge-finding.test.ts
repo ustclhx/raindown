@@ -258,7 +258,7 @@ describe('表单', () => {
     const e = await setup({
       'internal/a': note('甲'),
       'skills/demo': doc(skillHeaderOf('demo', { metadata: { custom: '留下' } })),
-      [NORM]: normDoc(1),
+      [NORM]: normDoc(1, '正文\n', { check: 'remind' }),
     })
     for (const id of ['internal/a', NORM, 'skills/demo'])
       expect((await edit(e, id, { aliases: ' 怎么续费 \n\n续域名\n' })).status).toBe(303)

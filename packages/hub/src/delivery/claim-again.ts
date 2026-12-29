@@ -1,6 +1,5 @@
-import type { LedgerEvent, TaskView } from '@raindown/core'
+import { type LedgerEvent, rulesOf, type TaskView } from '@raindown/core'
 import { answeredSinceClaim } from '../ledger/approvals.ts'
-import { rulesOf } from './run-page.ts'
 
 /** 使用者有没有在这次领取之后回答过。 */
 const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean => {

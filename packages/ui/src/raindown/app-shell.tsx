@@ -5,7 +5,6 @@ import {
   BackIcon,
   BoardIcon,
   BotIcon,
-  ChatIcon,
   ExpandIcon,
   KnowledgeIcon,
   LogOutIcon,
@@ -14,11 +13,10 @@ import {
 } from '../icons.tsx'
 
 /** 导航里的几项。 */
-export type SiteSection = 'board' | 'chats' | 'projects' | 'knowledge' | 'reports' | 'roles'
+export type SiteSection = 'board' | 'projects' | 'knowledge' | 'reports' | 'roles'
 
 const SECTIONS = {
   board: { href: '/ui/board', label: '看板', Icon: BoardIcon },
-  chats: { href: '/ui/chats', label: '对话', Icon: ChatIcon },
   projects: { href: '/ui/projects', label: '项目', Icon: ProjectIcon },
   knowledge: { href: '/ui/knowledge', label: '知识', Icon: KnowledgeIcon },
   reports: { href: '/ui/reports', label: '日报', Icon: ReportIcon },
@@ -26,7 +24,7 @@ const SECTIONS = {
 } as const
 
 /** 手机底部栏；日报从看板进。 */
-const TABS = ['board', 'chats', 'projects', 'knowledge', 'roles'] as const
+const TABS = ['board', 'projects', 'knowledge', 'roles'] as const
 
 /** 面包屑的上级；当前页不写，由 `title` 补上。 */
 export interface Crumb {
@@ -135,7 +133,6 @@ export function AppShell({
         <nav aria-label="页面" className="flex min-h-0 flex-1 flex-col">
           <div className="border-b border-border px-2 py-3">
             {item('board', <Waiting count={waiting} className="ml-auto" />)}
-            {item('chats')}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-3">
             <NavGroup
@@ -190,7 +187,7 @@ export function AppShell({
 
       <nav
         aria-label="页面"
-        className="tabbar fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-border bg-background md:hidden"
+        className="tabbar fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-border bg-background md:hidden"
       >
         {TABS.map((section) => {
           const { href, label, Icon } = SECTIONS[section]

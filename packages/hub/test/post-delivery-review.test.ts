@@ -849,7 +849,7 @@ describe('原任务页与审查任务页', () => {
     const manual = await env.create({ deliverable: 'review', owner_sign_off: false })
     const manualShown = cliShow((await env.user('GET', `/v1/tasks/${manual}`)).body.data)
     expect(manualShown).toContain('要你签收（交付约定里有人工确认）')
-    expect((await get(`/ui/tasks/${manual}`)).text).toContain('要你签收（交付约定里有人工确认）')
+    expect((await get(`/ui/tasks/${manual}`)).text).toContain('要你签收（这类活都要你签收）')
     const after = await get(`/ui/tasks/${t}`)
     checks({
       已完成: after.html.includes('data-review="done"'),

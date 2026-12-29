@@ -17,6 +17,7 @@ import {
   type SeatState,
   type StepState,
   seatUnfit,
+  type UncheckedNorm,
 } from '@raindown/core'
 import { blockedText } from '../inbox/blocked.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -233,6 +234,13 @@ export function runReader(v: ViewInput) {
     }
   }
 
+  const uncheckedText = (n: UncheckedNorm): string =>
+    'role' in n
+      ? `规范 ${n.id} 要由 ${called(n.role)} 核，工作流里还不能复核`
+      : n.id === null
+        ? `${n.problem}，不知道有没有漏掉的规范`
+        : `规范 ${n.id} 没带上：${n.problem}`
+
   function pauseMessage(pause: FlowPause): string {
     switch (pause.reason) {
       case 'not_enough': {
@@ -242,7 +250,9 @@ export function runReader(v: ViewInput) {
       }
       case 'back_exhausted': {
         const { backs, seats } = stateAt(pause.step)
-        const unchecked = new Set(seats.flatMap((s) => sheetOf(s.submission_id)?.unchecked ?? []))
+        const unchecked = new Set(
+          seats.flatMap((s) => sheetOf(s.submission_id)?.unchecked ?? []).map(uncheckedText),
+        )
         const sheet = sheetOf(seats[0]?.submission_id ?? null)
         const said = [
           ...(unchecked.size === 0

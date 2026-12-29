@@ -4,6 +4,7 @@ import {
   type CheckResult,
   DECISION_TEXT_MAX,
   KNOWLEDGE_PROBLEM_TEXT,
+  NORM_RETURNS_MAX,
   type NormalizedField,
   PLATFORM_SIGN_OFF_TEXT,
   type PlatformSignOffStatus,
@@ -11,7 +12,6 @@ import {
   type SubmissionKnowledge,
   type SubmissionView,
   showsLastRead,
-  signOffReason,
   signOffText,
 } from '@raindown/core'
 import {
@@ -28,12 +28,14 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { fieldText, fieldValue } from './flow-words.ts'
-import { kbEntryHref } from './page.tsx'
+import { kbEntryHref, NORMS_HREF } from './page.tsx'
 import { textareaValue } from './render.ts'
 import { Concerns } from './task-actions-view.tsx'
-import { onRunPage, taskDraft } from './task-parts.tsx'
+import { type NormOutcome, needsLook } from './task-knowledge.ts'
+import { NormVerdict, onRunPage, Pinned, taskDraft } from './task-parts.tsx'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 一份结果单交了什么、检查得怎么样，和签收条（redesign-web-ui D5、D6）。任务页和看板的清单共用：
@@ -45,17 +47,21 @@ export type TaskReviewModel = Pick<
   TaskPageModel,
   | 'task'
   | 'stage'
+  | 'stage_note'
+  | 'settling'
   | 'submissions'
   | 'pending'
   | 'evidence'
   | 'external'
   | 'knowledge'
+  | 'why'
   | 'entry_titles'
   | 'reviews'
   | 'review_task'
   | 'sign_off'
   | 'decision'
   | 'talk'
+  | 'names'
 >
 
 /** 当前待签收的那份；没有时是最近一份，一份都没交过为 undefined。 */
@@ -64,7 +70,7 @@ export const currentSubmission = (
 ): SubmissionView | undefined =>
   model.submissions.find((s) => s.submission_id === model.pending) ?? model.submissions.at(-1)
 
-/** 交了就自动结束的（试单、自动开的审查）：没有人要签收。 */
+/** 交了就自动结束的（试单、自动开的审查、规范复核）：没有人要签收。 */
 const selfClosing = ({ task, review_task }: TaskReviewModel) =>
   review_task !== null || task.contract.trial !== undefined
 
@@ -233,19 +239,45 @@ const EVIDENCE_STATUS: Record<EvidenceModel['outcome'], Status> = {
   pending: 'pending',
 }
 
+const NORM_STATUS: Partial<Record<string, Status>> = {
+  met: 'passed',
+  unmet: 'not_passed',
+  pending: 'pending',
+}
+const normStatus = (o: NormOutcome | null): Status =>
+  o?.kind === 'remind'
+    ? 'only_reminds'
+    : ((o?.kind === 'review' ? NORM_STATUS[o.state] : undefined) ?? 'unchecked')
+
+const HELD_TEXT = {
+  unchecked: '有规范没核过，要你看一下。',
+  unmet: `规范没做到，已经自动退回改过 ${NORM_RETURNS_MAX} 次，这次由你决定。`,
+} as const
+
 /** 为什么要你看；不用你看的写明不用管。已经在平台上同意了的，只说到哪一步了。 */
 const WhyYou: FC<{ model: TaskReviewModel; evidence: EvidenceModel | null }> = ({
   model,
   evidence,
 }) => {
-  const reason = signOffReason(model.task.contract, model.task.deliverable)
+  const reason = model.why
+  const signs = reason === null ? '' : `${webWording(signOffText(reason))}。`
+  const { outcome, held = null } = model.settling ?? {}
+  if (outcome === 'review')
+    return (
+      <p data-why="review">
+        现在不用操作：{model.stage_note}，核完再看下一步。{signs === '' ? '' : `核完以后${signs}`}
+        你也可以不等，现在就签收或退回。
+      </p>
+    )
   return (
-    <p data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
-      {reason !== null
-        ? `${signOffText(reason)}。`
-        : model.stage === 'working'
-          ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
-          : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成，要你看一下。`}
+    <p data-why={held ?? reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
+      {held !== null
+        ? `${HELD_TEXT[held]}${signs}`
+        : reason !== null
+          ? signs
+          : model.stage === 'working'
+            ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
+            : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成，要你看一下。`}
     </p>
   )
 }
@@ -266,7 +298,7 @@ const OnPlatform: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
   )
 }
 
-/** 检查的结果；待签收的那份另有要你自己核对的规范，和为什么要你看。 */
+/** 检查的结果；待签收的那份另有没核过的规范，和为什么要你看。 */
 export const Checks: FC<{
   model: TaskReviewModel
   sub: SubmissionView
@@ -275,16 +307,47 @@ export const Checks: FC<{
   const evidence = model.evidence?.submission_id === sub.submission_id ? model.evidence : null
   const pending = model.pending === sub.submission_id && !selfClosing(model)
   const norms =
-    pending && model.knowledge?.state === 'ok'
-      ? model.knowledge.norms.filter((n) => n.checked_by === null)
-      : []
+    pending && model.knowledge?.state === 'ok' ? model.knowledge.norms.filter(needsLook) : []
   const k = pending ? model.knowledge : null
-  const warning =
+  // 以前的一份：当时核出来的结论跟着它自己。
+  const then =
+    model.knowledge?.state === 'ok'
+      ? (model.knowledge.earlier.find((e) => e.submission_id === sub.submission_id)?.norms ?? [])
+      : []
+  const warnings =
     k?.state === 'unavailable'
-      ? '建任务时读不到知识库，这张任务没带规范，请自己多核对'
-      : k?.state === 'ok' && k.omitted > 0
-        ? `还有 ${k.omitted} 条适用的规范没带进这张任务，做的人没看到，请自己多核对`
-        : null
+      ? [
+          {
+            key: 'unavailable',
+            text: '建任务时读不到知识库，这张任务没带规范，请自己多核对',
+          },
+        ]
+      : k?.state === 'ok'
+        ? [
+            ...k.broken.map((b) => ({
+              key: b.id,
+              text: (
+                <>
+                  规范 <TextLink href={kbEntryHref(b.id)}>{b.title ?? b.id}</TextLink>{' '}
+                  没带进这张任务，做的人没看到：{b.problem}
+                </>
+              ),
+            })),
+            ...(k.omitted > 0
+              ? [
+                  {
+                    key: 'omitted',
+                    text: (
+                      <>
+                        有 {k.omitted} 条<TextLink href={NORMS_HREF}>规范</TextLink>
+                        太长，没放进这张任务，做的人没看到，请自己多核对
+                      </>
+                    ),
+                  },
+                ]
+              : []),
+          ]
+        : []
   const checks = (sub.checks ?? [])
     .filter((r) => !selfClosing(model) || r.outcome !== 'needs_human')
     // 自动检查已有最新状态（单独一行）时，不再写"已安排"。
@@ -296,7 +359,10 @@ export const Checks: FC<{
       ?.lines.some((l) => l.kind === 'waiting')
   return (
     <>
-      {checks.length + norms.length > 0 || evidence !== null || reviewing || warning ? (
+      {checks.length + norms.length + then.length > 0 ||
+      evidence !== null ||
+      reviewing ||
+      warnings.length > 0 ? (
         <ul className="flex flex-col gap-2">
           {checks.map((r) => (
             <CheckRow
@@ -332,15 +398,37 @@ export const Checks: FC<{
             </CheckRow>
           ) : null}
           {norms.map((n) => (
-            <CheckRow key={n.id} status="waiting" data={{ 'data-norm': n.id }}>
-              要你自己核对：{n.text}
+            <CheckRow key={n.id} status={normStatus(n.outcome)} data={{ 'data-norm': n.id }}>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p>
+                  规范：
+                  <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
+                </p>
+                <p className="whitespace-pre-wrap">{n.text}</p>
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
+              </div>
             </CheckRow>
           ))}
-          {warning ? (
-            <CheckRow status="waiting" data={{ 'data-knowledge-warning': k?.state ?? '' }}>
-              {warning}
+          {then.map((n) => (
+            <CheckRow key={n.id} status={normStatus(n.outcome)} data={{ 'data-norm': n.id }}>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p>
+                  规范：
+                  <Pinned id={n.id} label={n.title ?? n.id} now={n.now} />
+                </p>
+                {n.outcome ? <NormVerdict outcome={n.outcome} names={model.names} /> : null}
+              </div>
             </CheckRow>
-          ) : null}
+          ))}
+          {warnings.map(({ key, text }) => (
+            <CheckRow
+              key={key}
+              status="waiting"
+              data={{ 'data-knowledge-warning': k?.state ?? '' }}
+            >
+              {text}
+            </CheckRow>
+          ))}
           {reviewing ? (
             <CheckRow status="pending" data={{ 'data-review-pending': '' }}>
               审查还没交，你可以现在签收

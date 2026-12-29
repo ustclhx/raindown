@@ -38,7 +38,7 @@ test('每一页：外面来的字都折着，看不见的控制字和密钥都�
     w.taint.text = TEXT
     const { html } = await p.open(w)
     const live =
-      p.section === '对话' && p.name.startsWith('chat-')
+      p.section === '看板' && p.name.startsWith('chat-')
         ? await Promise.all(w.chat.list().map((c) => w.get(`/ui/chats/${c.chat_id}/live`)))
         : []
     for (const part of [html, ...live.map((r) => r.html)]) {

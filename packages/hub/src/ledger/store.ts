@@ -351,6 +351,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 某类型中载荷字段 `key`（顶层）等于 `value` 的事件，按 seq 升序（收件箱启动补建条目时按载荷查找）。
    */
   eventsByPayload(type: EventType, key: string, value: string): LedgerEvent[]
+  /** 建单时固定过这一页（规范、做法、必读页、技能）的任务，没结束的在前，各自新的在前，最多 `limit` 张。 */
+  tasksPinning(entry: string, limit: number): string[]
 
   getTask(id: string): TaskView | null
   /** 仅供中枢内部检查，不混入对外任务视图。 */
@@ -3195,6 +3197,26 @@ function createStore(
         type,
         value,
       ).map(rowToEvent)
+    },
+    tasksPinning(entry, limit) {
+      const listed = (key: string) =>
+        `EXISTS (SELECT 1 FROM json_each(e.payload_json, '$.knowledge.${key}')
+                  WHERE json_extract(value, '$.id') = ?)`
+      // 先按文字筛一遍：绝大多数建单事件里没有这个标识，不用拆开看。
+      return all<{ id: string }>(
+        `SELECT t.id FROM events e JOIN tasks t ON t.id = e.task_id
+          WHERE e.type = 'task.created' AND instr(e.payload_json, ?) > 0
+            AND (json_extract(e.payload_json, '$.knowledge.playbook.id') = ?
+              OR ${listed('norms')} OR ${listed('reads')} OR ${listed('skills')})
+          ORDER BY t.status IN (${TERMINAL_STATUSES.map(() => '?').join(', ')}), e.seq DESC LIMIT ?`,
+        JSON.stringify(entry),
+        entry,
+        entry,
+        entry,
+        entry,
+        ...TERMINAL_STATUSES,
+        limit,
+      ).map((r) => r.id)
     },
     subscribe(listener) {
       listeners.add(listener)

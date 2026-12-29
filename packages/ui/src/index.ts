@@ -10,7 +10,7 @@ export { Field } from './components/field.tsx'
 export { Input, type InputProps } from './components/input.tsx'
 export { RadioGroup } from './components/radio-group.tsx'
 export { Segmented } from './components/segmented.tsx'
-export type { SelectOption } from './components/select.tsx'
+export type { SelectGroup, SelectOption } from './components/select.tsx'
 export {
   Table,
   TableBody,
@@ -37,6 +37,7 @@ export {
   type ChatStateProps,
   ComposerBar,
 } from './raindown/chat.tsx'
+export { Chosen } from './raindown/chosen.tsx'
 export { CopyBlock } from './raindown/copy-block.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select } from './raindown/interactive.tsx'

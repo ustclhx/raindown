@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { taskShowOp } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
 import { type Env, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -187,4 +188,26 @@ test('没做到、取证还在路上：先退回；迟到的取证结果只记�
   await b.probed()
   expect([b.status(b.task), b.done()]).toEqual(['running', 0])
   b.must(await b.e.roleCall(DOER, 'POST', `/v1/tasks/${b.task}/claim`, {}))
+})
+
+test('命令行：只差取证时才说通过就自动完成；还在核规范、有规范核不了的照实写', async () => {
+  const b = await sent()
+  const auto = '通过就自动完成'
+  const said = async () => {
+    const text = taskShowOp.human?.((await b.e.show(b.task)) as never) ?? ''
+    // “交了之后”那一行是约定，不算。
+    return text.slice(text.indexOf('中枢取证'), text.indexOf('让中枢再查一次'))
+  }
+  const reviewing = await said()
+  expect(reviewing).toContain('指定的角色还在核规范')
+  expect(reviewing).not.toContain(auto)
+  b.must(await b.judge(EDITOR, b.review, [['核不了', '看不到原始数据']]))
+  const mine = await said()
+  expect(mine).toContain('通过了也不会自动完成，要你签收')
+  expect(mine).not.toContain(auto)
+
+  const c = await sent()
+  c.must(await c.judge(EDITOR, c.review, [MET]))
+  const waiting = taskShowOp.human?.((await c.e.show(c.task)) as never) ?? ''
+  expect(waiting).toContain('通过就自动完成，不用你签收')
 })

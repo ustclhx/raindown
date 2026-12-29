@@ -42,6 +42,7 @@ import { holderOf } from '../ledger/holder.ts'
 import { FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, REASON_LABEL, Time } from './page.tsx'
 import { textareaValue } from './render.ts'
+import { notChecked, onlyReminds } from './task-knowledge.ts'
 import {
   expiredBlock,
   fieldError,
@@ -827,7 +828,7 @@ export const Unclaimed: FC<{ model: TaskPageModel }> = ({ model }) => {
       data-section={overdue ? 'pickup-overdue' : 'actions'}
     >
       <PickupOverdue model={model} />
-      {onRunPage(task) ? null : (
+      {onRunPage(task) || model.review_task?.norms ? null : (
         <ActionButton
           task={task}
           action="claim"
@@ -846,6 +847,13 @@ export const Retry: FC<{ model: TaskPageModel }> = ({ model }) =>
   onRunPage(model.task) ? (
     <Section title="没做成" id="actions" data-section="actions">
       <RunPageNote run={model.run} />
+    </Section>
+  ) : model.review_task?.norms ? (
+    <Section title="没核成" id="actions" data-section="actions">
+      <p data-no-retry>
+        这张不能重试，要不要通过由你在
+        <TextLink href={taskHref(model.review_task.task)}>原任务</TextLink>里定。
+      </p>
     </Section>
   ) : (
     <Section title="重试" id="actions" data-section="actions">
@@ -932,17 +940,18 @@ export const AutoAccepted: FC<{ model: TaskPageModel }> = ({ model }) => {
   // 同一段里不能只写"自动检查"：读的人分不出它和必填项有什么不同。
   const probe = CHECKERS.hub_probe.label
   const passed = passedCheckLabels(sub.checks).map((l) => (l === probe ? '数据源地址检查' : l))
-  const unchecked =
-    model.knowledge?.state === 'ok'
-      ? model.knowledge.norms.filter((n) => n.checked_by === null).length
-      : 0
+  const norms = model.knowledge?.state === 'ok' ? model.knowledge.norms : []
+  const unchecked = norms.filter(notChecked).length
+  const reminds = norms.filter(onlyReminds).length
   return (
     <Section title="自动完成" data-section="actions">
       <p data-auto-accepted>没有经过你确认。通过的检查：{passed.join('、')}。</p>
-      {unchecked > 0 ? (
+      {unchecked + reminds > 0 ? (
         <p data-norms-unchecked>
-          任务带的规范里有 {unchecked}{' '}
-          条要人核对，自动完成时没有人核对过，具体见下面的“规范与技能”。
+          {unchecked > 0
+            ? `有 ${unchecked} 条规范没核过${reminds > 0 ? `，另有 ${reminds} 条只作提醒，没有核对` : ''}`
+            : `有 ${reminds} 条规范只作提醒，没有核对`}
+          ，具体见<TextLink href="#knowledge">按哪几页做</TextLink>。
         </p>
       ) : null}
       {onRunPage(model.task) ? (

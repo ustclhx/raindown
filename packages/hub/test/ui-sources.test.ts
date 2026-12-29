@@ -142,7 +142,7 @@ async function pushSource(h: DataHub, id = 'feed', origin: 'internal' | 'externa
 }
 
 describe('顶层导航', () => {
-  test('每页导航都一样：看板、对话、项目（下面列出各项目）、知识、日报、bot 和角色', async () => {
+  test('每页导航都一样：看板、项目（下面列出各项目）、知识、日报、bot 和角色', async () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
     const expected = [
@@ -160,7 +160,6 @@ describe('顶层导航', () => {
       const nav = navOf(page.html)
       expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
         '看板 /ui/board',
-        '对话 /ui/chats',
         '项目 /ui/projects',
         `demo ${PROJECT}`,
         'demo-other /ui/projects/demo-other',
@@ -792,7 +791,7 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     expect(report.html).toContain(`href="/ui/reports/${shift(day, 1)}" data-day="next"`)
     expect(report.html).toContain('data-all-clear="true"')
     expect(visibleText(report.html).replace(/\s+/g, ' ')).toContain(
-      `${day} 日报 一切正常：监测了 1 个数据源共 2 次，都正常；自动化没有开任务；没有在等你的事。`,
+      `${day} 日报 一切正常：监测了 1 个数据源共 2 次，都正常；自动化没有建任务；没有在等你的事。`,
     )
     // 按项目分节：ws/demo 一节，锚点给项目页用；数据源行链接到数据源页。
     expect(report.html).toMatch(/<section id="project-demo"[^>]* data-project="ws\/demo">/)

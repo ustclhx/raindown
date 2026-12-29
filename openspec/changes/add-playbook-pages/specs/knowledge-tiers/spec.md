@@ -63,4 +63,4 @@
 
 #### Scenario: 只改附件
 - **WHEN** 本人只改了 `skills/hello/scripts/hello.sh` 并提交
-- **THEN** `skills/hello` 的版本（树编号）变了；固定了旧版本的任务页标"已有新版，这张任务仍按开单时的版本"
+- **THEN** `skills/hello` 的版本（树编号）变了；固定了旧版本的任务页标"已有新版，这张任务仍按建任务时的版本"

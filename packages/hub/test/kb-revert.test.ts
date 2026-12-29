@@ -24,6 +24,7 @@ import {
   typesOf,
 } from './kb-auto-fixtures.ts'
 import {
+  approveBroken,
   approveKb,
   BOT2,
   brainOf,
@@ -270,9 +271,7 @@ describe('不能恢复：判断照样记下，文件不动', () => {
     ] as const) {
       const e = await setup()
       expect(broken).toContain(': [')
-      put(e, `${path}.md`, broken)
-      await commitBrain(e)
-      const id = await approved(e, path, fixed)
+      const id = await approveBroken(e, path, broken, fixed)
       const state = await brainState(e)
       const r = await revert(e, id)
       const [file, reason] = reasonOf(r)

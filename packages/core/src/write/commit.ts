@@ -17,12 +17,15 @@ import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { datasetProblems } from '../kb/dataset.ts'
+import { headerWorkspace } from '../kb/diff.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
 import { entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import {
   checkSkillFolderSize,
   type KbIssue,
   NORM_CHECK_TEXT,
+  nextNormVersion,
+  VERSION_BROKEN_TEXT,
   validateKbFile,
 } from '../kb/schema.ts'
 import { supersededProblem } from '../kb/superseded.ts'
@@ -240,6 +243,8 @@ export interface EntryCheckContext {
   ownerChange: boolean
   /** 退回以前的内容：旧规范没写怎么核也放行。 */
   restoring?: boolean
+  /** 本人直接保存：原来的项目写了但不合格式（写坏了）时，改成对的不算换项目。 */
+  fixWorkspace?: boolean
   /**
    * 读决策度量指向的数据源（不存在或读不出为 null）。只有本人写入与批准知识差异的路径提供；
    * 不提供就不查（角色提差异时不能从说明里打听数据源，add-decision-outcomes D1）。
@@ -347,7 +352,10 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     const before = headerOf(headText)
     if (before === null) continue
     const transfer = ctx.ownerChange && file.tier === 'internal' && header.type === 'resource'
-    if (workspaceOf(path, before) !== ws && !transfer) {
+    const was = headerWorkspace(before, path.startsWith('skills/'))
+    const same = was.kind === 'at' ? was.ref === ws : was.kind === 'none' && ws === undefined
+    const fixing = ctx.fixWorkspace === true && was.kind === 'unreadable'
+    if (!same && !transfer && !fixing) {
       at(
         path,
         'workspace',
@@ -356,10 +364,10 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       )
     }
     if (file.tier === 'norm' && headText !== p.after) {
-      const old = before.version
-      if (typeof old === 'number' && !(file.header.version > old)) {
+      const next = nextNormVersion(before.version)
+      if (next === null) at(path, 'version', 'version_broken', VERSION_BROKEN_TEXT)
+      else if (file.header.version < next)
         at(path, 'version', 'version_not_increased', '规范改了内容要把 version 加 1')
-      }
     }
   }
   return issues

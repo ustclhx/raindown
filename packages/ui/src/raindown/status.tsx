@@ -89,6 +89,7 @@ const STATUS = {
   not_passed: { label: '没通过', glyph: 'cross', tone: 'danger' },
   unchecked: { label: '没测成', glyph: 'alert', tone: 'waiting' },
   pending: { label: '还没做到', glyph: 'dashed', tone: 'neutral' },
+  only_reminds: { label: '只提醒', glyph: 'stopped', tone: 'neutral' },
   // 数据源
   healthy: { label: '正常', glyph: 'check', tone: 'done' },
   failing: { label: '失败中', glyph: 'cross', tone: 'danger' },

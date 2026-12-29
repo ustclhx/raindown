@@ -1,6 +1,7 @@
 import {
   entryIdToPath,
   parseFrontmatter,
+  parsePlaybook,
   readKbFacts,
   type SuggestionCreated,
   sanitizeExternal,
@@ -19,7 +20,7 @@ export const EXTERNAL_SUGGESTION = '含外部内容的建议'
  * 一条知识修改叫什么、适用哪些项目：网页各处同一种写法。
  *
  * - 已有的条目用知识库里现在的标题（和知识页一致），新条目用提议里写的标题；
- * - 提议含外部内容时不取提议里的标题；技能的附带文件、标题读不出来的写标识。
+ * - 提议含外部内容时不取提议里的标题；技能（做法除外）和它的附带文件、标题读不出来的写标识。
  */
 export async function knowledgeChange(
   home: string,
@@ -31,7 +32,13 @@ export async function knowledgeChange(
   const current = facts.ok ? facts.data.current : null
   const proposed = trustedEntryOf(entryIdToPath(path) ?? path, Buffer.from(after))
   const own = (text: string): string | null => {
-    if (tier === 'skill') return null
+    if (tier === 'skill') {
+      // 做法用描述当名字，和知识页一致。
+      const read = trustedEntryOf(entryIdToPath(path) ?? path, Buffer.from(text))
+      if (!read.ok || read.entry.tier !== 'skill') return null
+      const { body, header } = read.entry
+      return parsePlaybook({ text, body, description: header.description }) && header.description
+    }
     const parsed = parseFrontmatter(text)
     const title = parsed.ok ? parsed.data.data.title : null
     return typeof title === 'string' && title.trim() !== '' ? title : null

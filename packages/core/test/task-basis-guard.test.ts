@@ -46,12 +46,24 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '总入口转告的要求给别人看之前先遮蔽',
   ],
+  "hub/src/ui/task-knowledge.ts: const reviewing = task.basis?.kind === 'norm_review'": [
+    1,
+    '复核任务自己的页面不写核得怎样',
+  ],
+  "hub/src/ui/task-knowledge.ts: const flow = created.payload.basis?.kind === 'flow'": [
+    1,
+    '工作流的步骤写明还不能复核',
+  ],
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || isSelfClosing(created.payload, [created])) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
   "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' || task.basis?.kind === 'norm_review'":
     [1, '工作流的任务和规范复核最多等一天'],
-  'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
+  'core/src/ledger/task-rules.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
+  "hub/src/ledger/norm-reviews.ts: task.basis?.kind === 'norm_review' ? cleanReview(said) : said": [
+    1,
+    '复核任务里角色写的字，给人看之前先清洗',
+  ],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],
   'hub/src/ledger/schema.ts: basis_kind       TEXT,': [1, '投影的列'],

@@ -6,7 +6,6 @@ import type { Section } from './ui-pages.ts'
 
 const TAB: Record<Section, string> = {
   看板: '看板',
-  对话: '对话',
   日报: '看板',
   项目: '项目',
   知识: '知识',

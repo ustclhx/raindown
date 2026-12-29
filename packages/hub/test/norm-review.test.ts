@@ -143,6 +143,47 @@ test('两个角色核完一个：列表、详情和命令行都只写还在等�
   expect(await seen()).toEqual([undefined, undefined, undefined, undefined])
 })
 
+test('命令行：等复核时不写成自动检查；要亲自看的，核完还要签收', async () => {
+  const b = await normBench({ tidy: 'editor' })
+  const own = await b.sent({ owner_sign_off: true })
+  const plain = await b.sent()
+  const text = async (id: string) => taskShowOp.human?.((await b.e.show(id)) as never) ?? ''
+  const [mine, other] = [await text(own.task), await text(plain.task)]
+  // 做的人读到的任务说明也一样。
+  const brief = b.must(await b.e.roleCall(DOER, 'GET', `/v1/tasks/${plain.task}`))
+  expect(JSON.stringify(brief)).toContain('指定的角色还在核规范')
+  expect(JSON.stringify(brief)).not.toContain('还在等中枢查完')
+  for (const t of [mine, other]) {
+    expect(t).toContain('在核规范')
+    expect(t).not.toContain('自动检查中')
+  }
+  expect(mine).toContain('谁签收：还没有签收')
+  expect(other).not.toContain('谁签收：还没有签收')
+})
+
+test('命令行：复核任务待领、已领都写只能由指定的角色做，不给换手命令；工作流里的步骤也不给', async () => {
+  const b = await normBench({ tidy: 'editor' })
+  const { task } = await b.sent()
+  const review = b.open(task).editor as string
+  const text = (shown: unknown) => taskShowOp.human?.(shown as never) ?? ''
+  const plain = text(await b.e.show(task))
+  expect(plain).toContain('换手用')
+  const queued = text(await b.e.show(review))
+  await b.claim(EDITOR, review)
+  const claimed = text(await b.e.show(review))
+  for (const t of [queued, claimed]) {
+    expect(t).toContain('只能由指定的角色来做，不能换手')
+    expect(t).not.toMatch(/换手用|task handoff|--seen-|--confirm-stopped/)
+  }
+  // 工作流里的一步：服务也不在这里收换手和签收。
+  const shown = await b.e.show(task)
+  const run_id = `r-${'0'.repeat(16)}`
+  const basis = { kind: 'flow', run_id, step: 'a', seat: 1, round: 1, inputs: [], missing: [] }
+  const step = text({ ...shown, task: { ...shown.task, basis } })
+  expect(step).toContain('要到那次运行的页面去处理')
+  expect(step).not.toMatch(/换手用|--seen-|--confirm-stopped/)
+})
+
 test('结论和理由都必填：缺一样就不收', async () => {
   const b = await normBench({ tidy: 'editor' })
   const { task } = await b.sent()

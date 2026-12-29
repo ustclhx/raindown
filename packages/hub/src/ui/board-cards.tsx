@@ -437,7 +437,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
   const c = item.card
   const waiting = c.column === 'waiting_you'
   const marked = ownStatus(c) !== null || c.readonly || c.external
-  const note = autoProgressText(c)
+  const note = (c.column === 'doing' ? c.note : null) ?? autoProgressText(c)
   return {
     href: `${taskHref(c.id)}${waiting && !c.asked_on_platform ? '#actions' : ''}`,
     title: c.goal,
@@ -445,7 +445,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
     who: c.who,
     project: c.project,
     time: <Time iso={c.updated_at} now={now} />,
-    more: [note, c.column === 'doing' ? c.note : null].filter((x) => x !== null),
+    more: note === null ? [] : [note],
     problem: problemOf(c),
     extra: [
       c.folded === undefined ? null : (
