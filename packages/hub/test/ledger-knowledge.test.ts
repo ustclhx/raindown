@@ -749,7 +749,7 @@ describe('已有事件的可选字段', () => {
       expect(refused(store, at('t_1', opened('t_1', bad)), hub)).toBe('invalid_event')
     }
     const triage = store.appendMany(at('t_1', opened('t_1', ids.slice(0, 1), 'triage')), hub)
-    expect(triage.ok ? '' : triage.error.message).toContain('只有定时规则开的任务能带知识线索')
+    expect(triage.ok ? '' : triage.error.message).toContain('只有定时规则建的任务能带知识线索')
     must(store.appendMany(at('t_1', opened('t_1', ids.slice(0, 50))), hub))
     rebuiltSame(store)
   })
