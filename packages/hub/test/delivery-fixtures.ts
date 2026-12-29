@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   HubClient,
+  type KnowledgeSnapshots,
   kbReaderOfRole,
+  knowledgeSnapshots,
   loadPrincipal,
+  raindownPaths,
   readableEntryIds,
   type TaskView,
 } from '@raindown/core'
@@ -83,6 +86,8 @@ export async function deliveryEnv(
   opts: {
     reactor?: boolean
     service?: Partial<DeliveryServiceOptions>
+    /** 交付服务和总入口取到知识库之后、接着往下做之前。 */
+    afterKnowledge?: () => Promise<void>
     /** 账本、交付服务与任务服务共用的时钟；缺省每次读前进一秒。截止时间测试注入步长为 0 的时钟。 */
     clock?: ReturnType<typeof stepClock>
     /** 写入 ROLES 里的角色文件与凭据登记（add-role-claims 第 5 节），角色凭据经 `roleCall` 调用。 */
@@ -145,6 +150,19 @@ export async function deliveryEnv(
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const services = opts.servicesLedger?.(store) ?? store
+  const real = knowledgeSnapshots(raindownPaths(home).brain)
+  const { afterKnowledge } = opts
+  const knowledge: KnowledgeSnapshots =
+    afterKnowledge === undefined
+      ? real
+      : {
+          ...real,
+          take: async () => {
+            const snap = await real.take()
+            await afterKnowledge()
+            return snap
+          },
+        }
   const made = createEntryService({
     ledger: store,
     home,
@@ -153,6 +171,7 @@ export async function deliveryEnv(
     registeredSecrets,
     now: clock.peek,
     refuse: opts.hooks?.refuse ?? null,
+    knowledge,
   })
   const entry = opts.entry?.(made) ?? made
   const chat = tokenStore
@@ -194,6 +213,7 @@ export async function deliveryEnv(
     ...(tokenStore ? { credentials: tokenStore } : {}),
     entry,
     approvalUrl: testApprovalUrl,
+    knowledge,
     ...opts.service,
   })
   const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined

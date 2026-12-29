@@ -10,7 +10,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { replaceFile } from './replace-file.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry, workspaceItems } from './schema/workspace.ts'
+import { WORKSPACE_KIND_PROBLEM, workspaceItems } from './schema/workspace.ts'
 import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import {
   editWorkspaceEntry,

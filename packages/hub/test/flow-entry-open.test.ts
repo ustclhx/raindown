@@ -135,7 +135,10 @@ describe('次数和重发', () => {
         { playbook: undefined, assignee: 'aa' },
       ]) {
         const r = await h.nothing(() => h.ask({ ...first, ...more }))
-        expect([more, code(r)]).toEqual([more, 'idempotency_conflict'])
+        // 运行带不了的先说带不了，不因为开过就当成功。
+        const cannot = playbook === runs.id && 'context' in more
+        const why = cannot ? 'invalid_arguments' : 'idempotency_conflict'
+        expect([more, code(r)]).toEqual([more, why])
       }
       h.set({ paused: true })
       expect(code(await h.nothing(() => h.ask(first)))).toBe('not_entry')

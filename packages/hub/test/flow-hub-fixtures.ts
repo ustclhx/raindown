@@ -299,8 +299,6 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     runs: runtime,
     knowledge,
     approvalUrl: testApprovalUrl,
-    runs: runtime,
-    knowledge,
   })
   const reactor = o.inbox
     ? createInboxReactor({

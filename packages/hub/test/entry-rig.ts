@@ -12,11 +12,16 @@ export const OTHER: string = CHAT_FAKE.workspaces.plain
 export const DAY = 24 * 60 * 60_000
 
 export async function entryRig(
-  o: { wrap?: (e: EntryService) => EntryService; reactor?: boolean } = {},
+  o: {
+    wrap?: (e: EntryService) => EntryService
+    reactor?: boolean
+    afterKnowledge?: () => Promise<void>
+  } = {},
 ) {
   const s = await createChatReal({
     entry: o.wrap ?? true,
     ...(o.reactor === undefined ? {} : { reactor: o.reactor }),
+    ...(o.afterKnowledge === undefined ? {} : { afterKnowledge: o.afterKnowledge }),
   })
   const { env, chat } = s
   const { store } = env

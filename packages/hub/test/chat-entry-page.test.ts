@@ -104,8 +104,8 @@ describe('设置', () => {
 describe('派活', () => {
   type Rig = Awaited<ReturnType<typeof start>>
   /** aa 读得到全局的页。 */
-  const ready = async () => {
-    const s = await start()
+  const ready = async (o: Parameters<typeof entryRig>[0] = {}) => {
+    const s = await start(o)
     await s.weekly()
     s.role('aa', { workspaces: [HERE, 'ws/global'] })
     return s
@@ -168,6 +168,66 @@ describe('派活', () => {
     await stopped('不在了')
     s.written('  deliverable: design-review\n')
     await stopped('design-review 没有了')
+  })
+
+  test('派出去的途中页的内容变了：这一张整份按取到的那一版，下一张按新的', async () => {
+    let midway: (() => Promise<void>) | null = null
+    const s = await ready({
+      afterKnowledge: async () => {
+        const run = midway
+        midway = null
+        await run?.()
+      },
+    })
+    must(await s.save({ playbook: 'weekly-report' }))
+    const ways = [
+      async () => {
+        const { pack } = await s.taken('写这周的周报')
+        return () => s.route(pack, [send([1])])
+      },
+      async () => () => s.relay(),
+    ]
+    for (const [i, way] of ways.entries()) {
+      const gives = [`{ name: more_${i}, label: 另外, type: evidence }`]
+      const made = async (change: boolean) => {
+        const run = await way()
+        const seq = s.store.seq()
+        if (change) midway = () => s.weekly({ gives })
+        expect((await run()).status).toBeLessThan(300)
+        expect(midway).toBeNull()
+        const e = s.store.eventsAfter(seq, {}, 10).find((x) => x.type === 'task.created')
+        if (e?.type !== 'task.created') throw new Error('没有建成')
+        const { deliverable, knowledge } = e.payload
+        const version =
+          knowledge && 'playbook' in knowledge ? knowledge.playbook?.version : undefined
+        return [JSON.stringify(deliverable).includes(`more_${i}`), version]
+      }
+      expect(await made(true)).toEqual([false, i + 1])
+      expect(await made(false)).toEqual([true, i + 2])
+    }
+  })
+
+  test('派出去的途中换了选的页：不建，说明可以重试；原样再来就按新选的', async () => {
+    let midway: (() => Promise<void>) | null = null
+    const s = await ready({
+      afterKnowledge: async () => {
+        const run = midway
+        midway = null
+        await run?.()
+      },
+    })
+    await s.page('daily-report', bookText({ reads: [], name: 'daily-report' }))
+    const { pack } = await s.taken('写这周的周报')
+    const relayed = { idempotency_key: 'k-mid' }
+    for (const run of [() => s.route(pack, [send([1])]), () => s.relay(relayed)]) {
+      s.written('  playbook: weekly-report\n')
+      midway = async () => s.written('  playbook: daily-report\n')
+      expect(codeIn(await s.nothing(run))).toBe('hub_busy')
+      const seq = s.store.seq()
+      expect((await run()).status).toBeLessThan(300)
+      const e = s.store.eventsAfter(seq, {}, 10).find((x) => x.type === 'task.created')
+      expect(e?.type === 'task.created' && e.payload.contract.playbook).toBe('daily-report')
+    }
   })
 
   test('接活的读不到那一页：不建，写明原因', async () => {
