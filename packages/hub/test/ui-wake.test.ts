@@ -554,7 +554,8 @@ describe('普通地址不进页面', () => {
       ),
       文件没变: isDeepStrictEqual(await wakeOfFile(h, 'aa'), plain),
       哪一页都没有路径和参数: pages.every((html) => !html.includes(token)),
-      哪一页都没有端口: pages.every((html) => !html.includes('8443')),
+      // 页面里有随机的十六进制编号，可能恰好含这四个数字：只认单独出现的。
+      哪一页都没有端口: pages.every((html) => !/(?<![0-9a-f])8443(?![0-9a-f])/i.test(html)),
     })
     // 现在不是调用地址的：没有可以不变的，必须填。
     const none = await web.post('/ui/roles/bb', { wake_mode: 'url', wake_url: '' })
