@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { DELIVERABLE_FIELD_TYPES, DOC_FIELD_MAX_BYTES } from '../deliverables/schema.ts'
 import { FLOW_DOC_PAGE_MAX_BYTES } from '../flows/schema.ts'
 import { EXPERIENCE_SECTION_MAX_BYTES } from '../kb/experience.ts'
-import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
+import { NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
 import { IMPORTANT_ACT_TEXT } from '../ledger/approval-notes.ts'
 import { taskAssignee } from '../ledger/auto-accept.ts'
@@ -317,7 +317,7 @@ const briefNormItem = z.union([
       version: z.number().int().min(1),
       effective_on: z.string(),
       text: z.string(),
-      check: z.string().meta({ description: `"${HUMAN_CHECK_TEXT}"或"由程序检查：<中文名>"` }),
+      check: z.string().meta({ description: '怎么核：提醒，不拦；由程序核；交后复核' }),
     })
     .meta({ description: '一条规范：完整正文，不截短' }),
   z
@@ -336,7 +336,7 @@ export type BriefNorms = z.infer<typeof briefNorms>
 const briefSkillItem = z
   .strictObject({
     id: z.string(),
-    version: z.string().nullable(),
+    version: z.union([z.string(), z.number().int()]).nullable(),
     description: z.string().meta({ description: '短描述，可能按余量截短；完整内容用 kb_get 读' }),
   })
   .meta({ description: '一个技能' })
@@ -384,6 +384,21 @@ export const briefKnowledge = z
   })
 export type BriefKnowledge = z.infer<typeof briefKnowledge>
 
+/** 做法一节（add-playbook-pages P9）整个字段最多占的字节；六页的标识和版本都最长时也放得下。 */
+export const PLAYBOOK_SECTION_MAX_BYTES = 1000
+const PLAYBOOK_HOW = '动手前用 kb_get 带 task 逐页读，没读的交不了'
+const PLAYBOOK_LOST = '有要读的页现在读不到，请报卡住'
+
+/** 固定的一页写成"标识 第几版"；算不出版本的只写标识。 */
+export const pinnedPageText = (page: { id: string; version: number | null }): string =>
+  page.version === null ? page.id : `${page.id} 第${page.version}版`
+
+/** 做法一节：怎么读，再一页一条。`lost` 是有页读不到，只说有，不说是哪页、有几页。 */
+export const briefPlaybook = (
+  pages: readonly { id: string; version: number | null }[],
+  lost: boolean,
+): string[] => [PLAYBOOK_HOW, ...pages.map(pinnedPageText), ...(lost ? [PLAYBOOK_LOST] : [])]
+
 /**
  * 对话和工作流往说明里加的几段（add-task-sharing-rules D8）：里面的写法由那一路自己定，这里只认键名。
  * 没有的一个字符也不多。
@@ -393,6 +408,10 @@ const briefExtraShape = {
   flow: briefOpen.optional().meta({ description: '工作流这一步：看哪几份、缺谁、上次的意见' }),
   approval: briefOpen.optional().meta({ description: '问过点头的几件和结论' }),
   notes: briefOpen.optional().meta({ description: '使用者后来补的话' }),
+  playbook: z
+    .array(z.string())
+    .optional()
+    .meta({ description: '按做法开的任务才有：先读哪几页、各是第几版' }),
 }
 const briefExtraSchema = z.strictObject(briefExtraShape)
 export type BriefExtra = z.infer<typeof briefExtraSchema>

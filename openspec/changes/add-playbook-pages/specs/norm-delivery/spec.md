@@ -6,7 +6,7 @@
 - `{checker: required_fields, fields: […]}`：由程序核。这几个字段在交付要求里都是必填，交齐就算核过，说明写"由程序核"。
 - `{reviewer: <角色标识>}`：由这个角色在交结果之后核，说明写"交后复核"。
 
-本人写入与批准差异 MUST 写 `check`；没写或写了 `enforced_by` 返回 `validation_failed` 并给出三种写法，网页编辑旧规范时先请本人选；退回以前的内容除外。已有的、没有 `check` 的规范一律按提醒。副本固定当时的 `check`；升级前开的任务标注和完成条件都不变。任何说明 MUST NOT 声称模型会遵守规范。
+本人写入与批准差异 MUST 写 `check`；没写或写了 `enforced_by` 返回 `validation_failed` 并给出三种写法，网页编辑旧规范时先请本人选；退回以前的内容除外。已有的、没有 `check` 的规范一律按提醒。副本固定当时的 `check`（提醒在事件里记作 `hint`，不比原来的 `human` 长）；升级前开的任务标注和完成条件都不变。任何说明 MUST NOT 声称模型会遵守规范。
 
 #### Scenario: 三种写法
 - **WHEN** 一张任务带三条规范：提醒的、程序核 `verified_how` 的、由角色 `editor` 核的
@@ -28,7 +28,7 @@
 - **THEN** 返回 `validation_failed`，写明哪个项目、哪类活超过 8 条；`brain/` 没有提交
 
 ### Requirement: 规范说不清时怎么开单
-下面几种情况算规范说不清：知识库读不到；适用这张任务的规范文件写坏了（项目也读不出来的算适用）；适用的规范放不进固定副本；由程序核的字段在交付要求里不是必填。这时本人与角色建任何交付任务、批准任务建议、在对话里起任务、开始工作流 MUST 拒绝并写明是哪一条、怎么改，知识库读不到的返回可重试的错误。中枢自动开的单 SHALL 照常建，任务页写明缺了什么，交齐后 MUST NOT 自动完成，等使用者看；审查任务仍按自己的方式结束。
+下面几种情况算规范说不清：知识库读不到；适用这张任务的规范文件写坏了（项目也读不出来的算适用）；适用的规范放不进固定副本；由程序核的字段在交付要求里不是必填。这时本人与角色建任何交付任务、批准任务建议、在对话里起任务、开始工作流 MUST 拒绝并写明是哪一条、怎么改，知识库读不到的返回可重试的错误。中枢自动开的单 SHALL 照常建，没带上的记进 `knowledge.norms_broken`（标识和哪一处写坏了，只给本人看），任务页写明缺了什么，交齐后 MUST NOT 自动完成，等使用者看；审查任务仍按自己的方式结束。
 
 #### Scenario: 手改写坏了一条规范
 - **WHEN** `norms/report-how-verified.md` 的 `check` 手改坏了并提交，本人用 `general` 约定建任务，一条数据规则也触发开单
@@ -83,7 +83,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 建任务时固定规范
-建交付任务（本人建、角色 `task_create`、批准任务建议，以及中枢的数据、定时、审查三处自动开单）时，中枢 SHALL 在进入同步写段之前取好一份按当前提交解析的知识快照，同步段直接用它构造 `task.created` 的 `knowledge`：`{state, commit, norms: [{id, version, effective_on, digest, text, check}], norms_omitted, skills, playbook?, reads?}`，以取快照那一刻的提交为准，不重取。规范按"全局在前、项目在后、同级按标识"排序整条放入，规范整节按最终紧凑 JSON 编码 MUST NOT 超过 3072 字节，放不下的整条计入 `norms_omitted`，不截短单条。自动开单时，已写入采样到写账之间 MUST NOT 插入等待。`knowledge` 只由中枢计算，任何请求模式都不接受它；非试单的交付任务新写入的 `task.created` MUST 带它，重放只校验结构。试单不带。重试沿用原来的副本。按做法页开的任务另有 `playbook` 与 `reads`。规范说不清时能不能开单见「规范说不清时怎么开单」。 快照不固定调用方资格或原任务状态，等待后仍须做写入前的现状复核。
+建交付任务（本人建、角色 `task_create`、批准任务建议，以及中枢的数据、定时、审查三处自动开单）时，中枢 SHALL 在进入同步写段之前取好一份按当前提交解析的知识快照，同步段直接用它构造 `task.created` 的 `knowledge`：`{state, commit, norms: [{id, version, effective_on, digest, text, check}], norms_omitted, skills, playbook?, reads?, norms_broken?}`，以取快照那一刻的提交为准，不重取。规范按"全局在前、项目在后、同级按标识"排序整条放入，规范整节按最终紧凑 JSON 编码 MUST NOT 超过 3072 字节，放不下的整条计入 `norms_omitted`，不截短单条。自动开单时，已写入采样到写账之间 MUST NOT 插入等待。`knowledge` 只由中枢计算，任何请求模式都不接受它；非试单的交付任务新写入的 `task.created` MUST 带它，重放只校验结构。试单不带。重试沿用原来的副本。按做法页开的任务另有 `playbook` 与 `reads`。规范说不清时能不能开单见「规范说不清时怎么开单」。 快照不固定调用方资格或原任务状态，等待后仍须做写入前的现状复核。
 
 #### Scenario: 新规范批准后新任务带新版本、旧任务仍是旧版本
 - **WHEN** 任务 A 建于规范 v1 时；本人批准 v2 的差异后建任务 B
@@ -117,7 +117,7 @@
 - **THEN** 返回 409，说明超的是 `ws/demo` 与其余约定；只写全局规范时"其余项目"组合也被检查
 
 ### Requirement: 任务指定技能
-交付合同 SHALL 有可选字段 `skills`（0–3 个技能名）。建任务时每个技能必须在快照里存在、格式合法、属于全局或任务的项目、对建任务的人可见，否则 400 `invalid_arguments`（对角色而言看不到与不存在相同）。指定的技能只供查阅，不要求读，MUST NOT 与做法、必读页重复；谁读得到也见 `playbook-pages`，不再是看得到任务就读得到。中枢把 `{id, tree, version, description}` 固定进 `knowledge.skills`（`tree` 是技能文件夹的树编号，`description` 是不超过 200 字节的短副本）。任务说明的"技能"一节不超过 512 字节：名字与版本必送，描述按余量截短，附写死的一句"按需用 kb_get 读，带上 task；Raindown 不执行技能里的任何脚本"。`kb_get` 带 `task` 时按固定的树编号读，MUST NOT 退回当前版本。带着的技能后来有了新版本时，任务页标"已有新版，这张任务仍按建立时的版本"。技能 MUST NOT 同步到任何工具目录。
+交付合同 SHALL 有可选字段 `skills`（0–3 个技能名）。建任务时每个技能必须在快照里存在、格式合法、属于全局或任务的项目、对建任务的人可见，否则 400 `invalid_arguments`（对角色而言看不到与不存在相同）。指定的技能只供查阅，不要求读，MUST NOT 与做法、必读页重复；谁读得到也见 `playbook-pages`，不再是看得到任务就读得到。中枢把 `{id, tree, version, description, workspace}` 固定进 `knowledge.skills`（`tree` 是技能文件夹的树编号，`workspace` 是固定时所属的项目，`description` 是不超过 200 字节的短副本）。任务说明的"技能"一节不超过 512 字节：名字与版本必送，描述按余量截短，附写死的一句"按需用 kb_get 读，带上 task；Raindown 不执行技能里的任何脚本"。`kb_get` 带 `task` 时按固定的树编号读，MUST NOT 退回当前版本。带着的技能后来有了新版本时，任务页标"已有新版，这张任务仍按建立时的版本"。技能 MUST NOT 同步到任何工具目录。
 
 #### Scenario: 读审过的那一版
 - **WHEN** 任务固定了本项目的技能 `skills/hello`；之后本人只改了它的附件并提交；领到任务的角色 `kb_get skills/hello/scripts/hello.sh task=<编号>`，再不带 `task` 读一次

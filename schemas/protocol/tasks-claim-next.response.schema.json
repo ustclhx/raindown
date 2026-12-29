@@ -337,6 +337,13 @@
                     }
                   ]
                 },
+                "playbook": {
+                  "description": "按做法开的任务才有：先读哪几页、各是第几版",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "norms": {
                   "description": "任务固定的规范；没有时不出现",
                   "type": "object",
@@ -364,7 +371,7 @@
                               },
                               "check": {
                                 "type": "string",
-                                "description": "\"需要人核对\"或\"由程序检查：<中文名>\""
+                                "description": "怎么核：提醒，不拦；由程序核；交后复核"
                               }
                             },
                             "required": [
@@ -429,9 +436,22 @@
                             "type": "string"
                           },
                           "version": {
-                            "type": [
-                              "string",
-                              "null"
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "description": {

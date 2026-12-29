@@ -4,6 +4,7 @@ import {
   type BriefListItem,
   briefHistoryPage,
   briefListItem,
+  briefPlaybook,
   type Caller,
   type CancelTaskData,
   canUnboundSeeTask,
@@ -22,18 +23,21 @@ import {
   isKnownEventType,
   isTerminalStatus,
   isWaitingHumanStage,
+  jsonBytes,
   knowledgeEntryIds,
   type LedgerEvent,
   type ListTasksData,
   layoutTaskBrief,
   listTasksQuery,
   loadWorkspaces,
+  mustRead,
   ok,
   type PlatformSignOffStatus,
   PROTOCOL_ERRORS,
   type Principal,
   packExperience,
   parseRoleActor,
+  pinnedRefs,
   planWake,
   type ReplyTaskData,
   type ReplyTaskRequest,
@@ -43,6 +47,7 @@ import {
   type RolePastFacts,
   type RoleTaskListData,
   type RoleTaskShowData,
+  readablePageIds,
   readPrincipalSync,
   redactSecrets,
   replyTaskRequest,
@@ -59,6 +64,7 @@ import {
   showTaskQuery,
   type TaskBrief,
   type TaskEventOut,
+  type TaskKnowledge,
   type TaskShowResponse,
   type TaskView,
   taskAssignee,
@@ -84,6 +90,7 @@ import type { FlowRuntime } from '../flows/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CatalogueReader } from './catalogue-brief.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
+import { knowledgeIn } from './page-reads.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
 import { autoAcceptedMark, readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
@@ -147,6 +154,8 @@ export type PlatformSignOffReader = (taskId: string) => PlatformSignOffStatus | 
 
 export interface TaskServiceOptions {
   ledger: LedgerStore
+  /** 数据目录：任务固定的页，角色读不读得到要看它们现在所属的项目。 */
+  home: string
   /** 任务说明"观察"一节读采样与判查询权（数据区接好后由中枢传入；没有时观察一节不列采样）。 */
   samples?: SampleAccess
   /** 任务说明"知识目录"一节的条目；中枢里用 `catalogueReaderFromHome`，不提供时没有这一节。 */
@@ -294,12 +303,14 @@ export async function roleBriefOf(
   principal: Principal,
   task: TaskView,
   read: {
+    /** 数据目录：固定的页读不读得到要看它们现在所属的项目。 */
+    home: string
     samples?: SampleAccess | undefined
     catalogue?: CatalogueReader | undefined
     briefExtra?: DeliveryHooks['briefExtra'] | undefined
     /** 真的加了一段时告诉调用方是给哪次领取的：之后又等待过的，返回前核它还是不是这一次。 */
     onExtra?: ((claimId: string) => void) | undefined
-  } = {},
+  },
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const { events, facts } = roleEventsOf(principal, all)
@@ -311,20 +322,29 @@ export async function roleBriefOf(
   // 另加的一段只给手上领着它的人。
   const { claim } = task
   const { briefExtra } = read
+  const mine = claim?.claimant === roleActor(principal.id)
+  const knowledge = hasBriefKnowledge(task) ? knowledgeIn(all) : undefined
+  const readable = readablePageIds(read.home, pinnedRefs(knowledge), principal.workspaces)
+  const pages = mustRead(knowledge)
+  const shown = pages.filter((p) => readable.has(p.id))
+  // 没在做它的只看读得到的几页，不告诉它还有读不到的。
+  const lost = mine && shown.length < pages.length
+  const book = shown.length === 0 && !lost ? {} : { playbook: briefPlaybook(shown, lost) }
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     facts,
     external: ledger.taskObservation(task.id)?.external != null,
     ...(observation === undefined ? {} : { observation }),
-    ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
-      ? {}
-      : {
-          extra: (room: number) => {
-            const extra = briefExtra(task, claim, room)
-            if (extra !== null) read.onExtra?.(claim.claim_id)
-            return extra
-          },
-        }),
-    knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
+    extra: (room: number) => {
+      // 做法一节并进去时去掉一对花括号、加一个逗号，所以少 1 个字节。
+      const left = 'playbook' in book ? room - (jsonBytes(book) - 1) : room
+      const more = mine && briefExtra !== undefined ? briefExtra(task, claim, left) : null
+      if (more !== null) read.onExtra?.(claim?.claim_id as string)
+      return more === null && !('playbook' in book) ? null : { ...book, ...more }
+    },
+    knowledge: {
+      ...briefKnowledgeOf(ledger, principal, task, knowledge, readable),
+      catalogue: catalogue ?? [],
+    },
   })
 }
 
@@ -336,17 +356,16 @@ function briefKnowledgeOf(
   ledger: Pick<LedgerStore, 'roleExperienceRows'>,
   principal: Principal,
   task: TaskView,
-  all: readonly LedgerEvent[],
+  knowledge: TaskKnowledge | undefined,
+  readable: ReadonlySet<string>,
 ): BriefKnowledgeInput {
   if (!hasBriefKnowledge(task)) return {}
-  const created = all.find((e) => e.type === 'task.created')
-  const knowledge = created?.type === 'task.created' ? created.payload.knowledge : undefined
   return {
     ...(knowledge === undefined
       ? {}
       : {
           norms: { pins: knowledge.norms, omitted: knowledge.norms_omitted },
-          skills: knowledge.skills,
+          skills: knowledge.skills.filter((s) => readable.has(s.id)),
         }),
     experience: roleExperienceOf(ledger, principal, task.workspace),
   }
@@ -586,9 +605,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 重试的原指派也按领取规则检查（add-observations-and-triage D11）：原指派的角色领不了这张任务时
       // 当场拒绝，说明怎么改派。角色已不在或不能进项目时照旧重试（不改指派，任务页提示改派）。
       if (role !== null) {
-        const code = checkAssignee(permitRoleOf(role), permitTaskFrom(ledger, current))
+        const target = permitTaskFrom(ledger, o.home, current)
+        const code = checkAssignee(permitRoleOf(role), target)
         if (code !== null && code !== 'role_not_authorized') {
-          return assigneeFailure(code, role.id)
+          return assigneeFailure(code, permitRoleOf(role), target)
         }
         const refusal = o.hooks?.refuse(current, role, 'assign', undefined) ?? null
         if (refusal !== null) {
@@ -760,7 +780,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         const created = ledger.latestTaskEvent(task.id, 'task.created')
         const knowledge = created?.type === 'task.created' ? created.payload.knowledge : undefined
         const external = ledger.taskObservation(task.id)?.external != null
-        return ok(roleContractOf(task, knowledge, { external, reads: principal.reads_external }))
+        const readable = readablePageIds(o.home, pinnedRefs(knowledge), principal.workspaces)
+        return ok(
+          roleContractOf(task, knowledge, (id) => readable.has(id), {
+            external,
+            reads: principal.reads_external,
+          }),
+        )
       }
       if (section === 'history') {
         const events = ledger.taskEvents(task.id)

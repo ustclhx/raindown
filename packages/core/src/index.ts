@@ -71,6 +71,8 @@ export {
   type TrustedTier,
 } from './kb/paths.ts'
 export { isStale, PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
+export * from './kb/pinned.ts'
+export * from './kb/playbook.ts'
 export {
   aliasesOf,
   DECISION_STATUSES,
@@ -88,6 +90,7 @@ export {
 } from './kb/schema.ts'
 export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
 export * from './kb/superseded.ts'
+export { currentPageVersion, pageVersionsAt } from './kb/versions.ts'
 export * from './ledger/index.ts'
 export * from './local-command/limits.ts'
 export * from './local-command/run.ts'

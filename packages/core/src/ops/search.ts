@@ -1,5 +1,7 @@
 import { HubClient } from '../daemon/client.ts'
 import { type KbReader, LOCAL_READER } from '../kb/access.ts'
+import { taskKnowledgeSchema } from '../kb/knowledge.ts'
+import { pinnedRefs } from '../kb/pinned.ts'
 import { fail, type Result } from '../result.ts'
 import {
   type GetOutput,
@@ -9,7 +11,7 @@ import {
   type SearchInput,
   type SearchOutput,
 } from '../schema/search.ts'
-import { getEntry, getPinnedSkillEntry, queryIndex, searchIndex } from '../search/index-db.ts'
+import { getEntry, getPinnedEntry, queryIndex, searchIndex } from '../search/index-db.ts'
 import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext } from './operation.ts'
 
@@ -135,7 +137,7 @@ export const kbGetOp = defineOperation({
   cli: 'kb get',
   summary: '按标识读取完整知识条目',
   input: kbGetInput,
-  roleParams: { id: '检索结果里的 id；按路径写时不带 .md', task: '读任务指定的技能时带上任务编号' },
+  roleParams: { id: '检索结果里的 id；按路径写时不带 .md', task: '读任务固定的几页时带上任务编号' },
   positional: ['id'],
   run: (input: { id: string; task?: string | undefined }, ctx) =>
     viaHub(ctx)
@@ -145,7 +147,7 @@ export const kbGetOp = defineOperation({
         })
       : input.task === undefined
         ? getEntry(ctx.home, input.id, localReader(ctx))
-        : localPinnedSkill(ctx, input.id, input.task),
+        : localPinnedEntry(ctx, input.id, input.task),
   human: (output) => {
     const text = JSON.stringify(output, null, 2)
     // 本人命令行直接读文件、不连中枢，返回里没有成效（add-decision-outcomes D8）：带度量的决策下面说去哪看。
@@ -162,26 +164,24 @@ export const kbGetOp = defineOperation({
 export const OUTCOME_HINT = '成效请用 `raindown outcome list` 或网页查看'
 
 /**
- * 本机带 `task` 读（D9）：从中枢读这张任务（看不到与不存在都是 `not_found`），取建单事件里固定的技能树编号，
- * 再在本机按那棵树读。只有本人的任务详情带树编号；其他身份拿不到就按读不到处理，不回退到当前版本。
+ * 本机带 `task` 读：从中枢读这张任务（看不到与不存在都是 `not_found`），取建单事件里固定的几页，再在本机按内容编号读。
+ * 只有本人的任务详情带内容编号；其他身份拿不到就按读不到处理，不回退到当前版本。
  */
-async function localPinnedSkill(
+async function localPinnedEntry(
   ctx: OpContext,
   id: string,
   task: string,
 ): Promise<Result<GetOutput>> {
-  const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
   const shown = await new HubClient(ctx).showTask(task)
-  if (!shown.ok) return shown.error.code === 'not_found' ? notFound : shown
+  if (!shown.ok)
+    return shown.error.code === 'not_found'
+      ? fail('failure', 'not_found', `未找到条目：${id}`)
+      : shown
   const created = shown.data.events.find((e) => e.type === 'task.created')
-  const knowledge =
-    created?.type === 'task.created' && created.payload.knowledge !== undefined
-      ? created.payload.knowledge
-      : undefined
-  const pins = (knowledge?.skills ?? []).flatMap((s) =>
-    'tree' in s && typeof s.tree === 'string' ? [{ id: s.id, tree: s.tree }] : [],
+  const knowledge = taskKnowledgeSchema.safeParse(
+    created?.type === 'task.created' ? created.payload.knowledge : undefined,
   )
-  return getPinnedSkillEntry(ctx.home, pins, id, localReader(ctx))
+  return getPinnedEntry(ctx.home, pinnedRefs(knowledge.data), id, localReader(ctx))
 }
 
 export const kbQueryOp = defineOperation({

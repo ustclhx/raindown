@@ -274,6 +274,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
   const catalogue = catalogueReaderFromHome(home)
   const tasks = createTaskService({
     ledger: services,
+    home,
     hooks,
     readDoc: runtime.readDoc,
     principals: (id: string) => loadPrincipal(home, id),
@@ -350,6 +351,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {
+          home,
           briefExtra: hooks.briefExtra,
           chat,
           catalogue,

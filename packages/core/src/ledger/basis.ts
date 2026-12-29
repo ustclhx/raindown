@@ -131,11 +131,21 @@ export const taskBasis = z
       inputs: flowInputs,
       missing: flowMissing,
     }),
+    z.strictObject({
+      kind: z.literal('norm_review'),
+      task: taskId.meta({ description: '核的是哪张任务' }),
+      submission_id: submissionId,
+    }),
   ])
   .meta({ description: '这张任务依据什么建的；只由中枢写，请求里不能带' })
 export type TaskBasis = z.infer<typeof taskBasis>
 export type TaskBasisKind = TaskBasis['kind']
-export const TASK_BASIS_KINDS = ['chat', 'relayed', 'flow'] as const satisfies TaskBasisKind[]
+export const TASK_BASIS_KINDS = [
+  'chat',
+  'relayed',
+  'flow',
+  'norm_review',
+] as const satisfies TaskBasisKind[]
 
 /**
  * 此刻的来源：建单时写的，工作流重做过的换成最近一次 `flow_rework` 的轮次和上游。
@@ -167,6 +177,8 @@ export interface BasisRules {
   old_claim_continues: boolean
   /** 本人直接领、取消、重试、换手、接管、放回、签收、退回在哪里办：任务页，还是只在运行页。 */
   managed_by: 'task' | 'run'
+  /** 只能由建单时指给的角色做：不能换手，本人也不代做。 */
+  fixed_role: boolean
 }
 
 const PLAIN: BasisRules = {
@@ -175,6 +187,7 @@ const PLAIN: BasisRules = {
   resend_key: 'optional',
   old_claim_continues: true,
   managed_by: 'task',
+  fixed_role: false,
 }
 const RULES: Readonly<Record<TaskBasisKind, BasisRules>> = {
   relayed: PLAIN,
@@ -185,7 +198,9 @@ const RULES: Readonly<Record<TaskBasisKind, BasisRules>> = {
     resend_key: 'required',
     old_claim_continues: false,
     managed_by: 'run',
+    fixed_role: false,
   },
+  norm_review: { ...PLAIN, audience: 'holder', fixed_role: true },
 }
 
 /** 这种来源的任务照什么规矩；没有来源传 null，就是原来的规矩。 */

@@ -54,6 +54,8 @@ declare module 'hono' {
      * 不自己看钟，认证和读请求体花多久都不改判。
      */
     arrivedAt: number
+    /** 同一刻账本写到了第几条（add-playbook-pages P5）：之后才开始的领取，不算这次请求的。没接账本时为 0。 */
+    arrivedSeq: number
   }
 }
 
@@ -70,17 +72,20 @@ const MIDDLEWARE = new WeakSet<object>()
  * 键是这个模块里的符号，外面的请求造不出来；登录签发的令牌因此只能经专用地址用，直接拿去请求 `/v1` 是 401。
  */
 const CONNECT_CODE = Symbol('connect-code')
-/** 同上，带的是外层请求到达的时刻：重走一遍不另算到达。 */
+/** 同上，带的是外层请求到达的时刻和账本序号：重走一遍不另算到达。 */
 const ARRIVED_AT = Symbol('arrived-at')
+const ARRIVED_SEQ = Symbol('arrived-seq')
 interface InnerEnv {
   [CONNECT_CODE]?: string | undefined
   [ARRIVED_AT]?: number
+  [ARRIVED_SEQ]?: number
 }
 /** 从外层请求取要带进去的。 */
 export const innerEnv = (outer: Context): object =>
   ({
     [CONNECT_CODE]: outer.get('connectCode'),
     [ARRIVED_AT]: outer.get('arrivedAt'),
+    [ARRIVED_SEQ]: outer.get('arrivedSeq'),
   }) satisfies InnerEnv
 const innerOf = (c: Context): InnerEnv => (c.env as InnerEnv | undefined) ?? {}
 const connectCodeOf = (c: Context): string | undefined =>
@@ -205,6 +210,8 @@ const digest = (value: string) => createHash('sha256').update(value).digest()
 export interface HubAuthOptions {
   /** 中枢的时钟，记请求到达的时刻用；默认系统时钟。 */
   now?: () => number
+  /** 账本最新序号，记请求到达时用。 */
+  ledgerSeq?: () => number
   /** user token（`state/hub.token`）。 */
   token?: string
   tokens?: BoundTokenLookup
@@ -253,11 +260,12 @@ export interface HubAuthOptions {
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, principals, roleEvidence, now = Date.now } = options
+  const { token, tokens, principals, roleEvidence, now = Date.now, ledgerSeq = () => 0 } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
     // 先记到达的时刻，再认证：下面读角色文件花多久都不算进去。
     c.set('arrivedAt', innerOf(c)[ARRIVED_AT] ?? now())
+    c.set('arrivedSeq', innerOf(c)[ARRIVED_SEQ] ?? ledgerSeq())
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
       c.set('actor', 'unknown')
       c.set('auth', { kind: 'none' })

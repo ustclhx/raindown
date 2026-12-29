@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { CHECKER_ID_RE, DELIVERABLE_NAME_RE } from '../deliverables/schema.ts'
+import {
+  CHECKER_ID_RE,
+  DELIVERABLE_FIELD_NAME_RE,
+  DELIVERABLE_NAME_RE,
+  REQUIRED_FIELDS_MAX,
+} from '../deliverables/schema.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import {
   judgeOnProblem,
@@ -7,6 +12,7 @@ import {
   measureSchema,
   VERDICT_REJECT_MESSAGE,
 } from '../outcomes/measure.ts'
+import { PRINCIPAL_ID_RE } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { bodyLinksResearch, isResearchSource } from './links.ts'
@@ -145,6 +151,31 @@ const supersededBy = z
 
 // ---------- 规范 ----------
 
+export const NORM_CHECK_TEXT =
+  'check 只有三种写法：remind（提醒，不拦）；{checker: required_fields, fields: [字段名]}（由程序核）；{reviewer: <角色标识>}（交结果后由这个角色核）'
+/** 规范怎么核（add-playbook-pages P6）。新写入必填由写入口核，旧文件没有它也照读。 */
+export const normCheckRule = z
+  .union(
+    [
+      z.literal('remind'),
+      z.strictObject({
+        checker: z.literal('required_fields'),
+        fields: z
+          .array(z.string().regex(DELIVERABLE_FIELD_NAME_RE))
+          .min(1)
+          .max(REQUIRED_FIELDS_MAX)
+          .refine(unique),
+      }),
+      z.strictObject({ reviewer: z.string().regex(PRINCIPAL_ID_RE) }),
+    ],
+    { error: NORM_CHECK_TEXT },
+  )
+  .meta({
+    description:
+      '怎么核：remind 提醒，不拦；{checker: required_fields, fields: [字段名]} 由程序核；{reviewer: <角色标识>} 交结果后由这个角色核',
+  })
+export type NormCheckRule = z.infer<typeof normCheckRule>
+
 export const normHeader = z
   .strictObject({
     title,
@@ -175,6 +206,7 @@ export const normHeader = z
         description: `只适用于这些交付约定（1–${NORM_DELIVERABLES_MAX} 个）；不写表示所有约定`,
       })
       .optional(),
+    check: normCheckRule.optional(),
     enforced_by: z
       .strictObject(
         { checker: z.string().regex(CHECKER_ID_RE).meta({ description: '检查器登记名' }) },
@@ -192,7 +224,22 @@ export type NormHeader = z.infer<typeof normHeader>
 
 export const INTERNAL_TYPES = ['project', 'plan', 'resource', 'decision', 'note'] as const
 export type InternalType = (typeof INTERNAL_TYPES)[number]
-export const RESOURCE_KINDS = ['domain', 'service', 'repo', 'account', 'other'] as const
+export const RESOURCE_KINDS = ['domain', 'service', 'repo', 'account', 'dataset', 'other'] as const
+/** 资料库页（`resource_kind: dataset`）比别的资源多的两项，都必填。 */
+export const DATASET_FIELDS = {
+  updates: chars(
+    'updates',
+    1,
+    200,
+    '资料库多久更新一次，1–200 字；resource_kind 是 dataset 时必填',
+  ),
+  read_with: chars(
+    'read_with',
+    1,
+    500,
+    '用什么工具或入口去读，1–500 字，不写密码；resource_kind 是 dataset 时必填',
+  ),
+} as const
 export const DECISION_STATUSES = ['proposed', 'approved', 'rejected', 'superseded'] as const
 
 /**
@@ -240,7 +287,24 @@ const resourceHeader = z
       .meta({ description: `资源的种类：${RESOURCE_KINDS.join('、')}` }),
   })
   .catchall(z.unknown())
-  .meta({ title: '资源', description: '资源：除了列出的字段，其余键随意' })
+  .superRefine((r, ctx) => {
+    if (r.resource_kind !== 'dataset') return
+    for (const [key, field] of Object.entries(DATASET_FIELDS)) {
+      const value = r[key]
+      const parsed = field.safeParse(value)
+      if (parsed.success) continue
+      ctx.addIssue({
+        code: 'custom',
+        path: [key],
+        message:
+          value === undefined ? `资料库页缺少 ${key}` : (parsed.error.issues[0]?.message ?? ''),
+      })
+    }
+  })
+  .meta({
+    title: '资源',
+    description: `资源：除了列出的字段，其余键随意；资料库（dataset）另必填 ${Object.keys(DATASET_FIELDS).join('、')}`,
+  })
 const decisionHeader = z
   .strictObject({
     ...internalCommon('decision'),
@@ -369,13 +433,6 @@ export const skillHeader = z
         { error: 'metadata 要是"名字: 文字"的映射' },
       )
       .superRefine((m, ctx) => {
-        if (m.version !== undefined && !isSkillVersion(m.version)) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['version'],
-            message: 'metadata.version 只能是不以 0 开头的正整数，例如 3',
-          })
-        }
         if (m.workspace !== undefined && !workspaceRef.safeParse(m.workspace).success) {
           ctx.addIssue({
             code: 'custom',
@@ -385,7 +442,7 @@ export const skillHeader = z
         }
       })
       .meta({
-        description: `附加信息，名字到文字的映射，每个值不超过 ${SKILL_METADATA_VALUE_MAX} 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）、aliases（常见问法与别名，空格或顿号隔开）有特别含义`,
+        description: `附加信息，名字到文字的映射，每个值不超过 ${SKILL_METADATA_VALUE_MAX} 字；workspace（属于哪个项目，不写为全局）、aliases（常见问法与别名，空格或顿号隔开）有特别含义`,
       })
       .optional(),
   })

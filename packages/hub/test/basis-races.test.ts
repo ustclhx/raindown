@@ -579,6 +579,7 @@ describe('最后一次等待之后，写之前再同步读一次角色文件', (
     const t = await setup()
     const tasks = createTaskService({
       ledger: t.e.store,
+      home: t.e.home,
       hooks,
       ...late.service,
       principalNow: principalNowFrom(t.e.home),

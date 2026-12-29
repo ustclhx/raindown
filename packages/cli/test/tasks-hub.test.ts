@@ -485,7 +485,7 @@ describe('HubClient 协议边界', () => {
           routes = createTaskRoutes({
             chat: null,
             ledger,
-            tasks: createTaskService({ ledger }),
+            tasks: createTaskService({ ledger, home }),
           })
           return ledger
         },

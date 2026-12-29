@@ -527,7 +527,9 @@ export function createApplier(db: Database): Applier {
         touchTask(e, '')
         return
       // 补话、断开时关掉的点头：从事件算（`approvals.ts`），投影只刷新最近变动。
+      // 读过哪一页也只从事件算（`page-reads.ts`）。
       case 'task.noted':
+      case 'task.page_read':
       case 'task.approval_closed':
         touchTask(e, '')
         return

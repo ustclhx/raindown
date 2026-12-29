@@ -68,6 +68,7 @@ export type WakeLedger = Pick<
   | 'taskClaims'
   | 'taskObservation'
   | 'reviewOf'
+  | 'latestTaskEvent'
   | 'pickupOverdueRounds'
   | 'eventsAfter'
   | 'seq'
@@ -160,6 +161,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   }
   const queue: DeliveryQueue = createDeliveryQueue({
     ledger,
+    home: o.dataHome,
     principal: roleNow,
     ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
   })

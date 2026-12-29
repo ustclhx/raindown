@@ -6,16 +6,22 @@ import {
   type BriefExtra,
   type BriefNotes,
   briefExtraLeft,
+  briefPlaybook,
   codePoints,
   type EventOf,
   handedContract,
+  jsonBytes,
   type LedgerEvent,
   leastBriefApproval,
+  mustRead,
   NOTES_UNREAD_CHARS_MAX,
   NOTES_UNREAD_MAX,
+  pinnedPageText,
+  type TaskKnowledge,
   titleNote,
 } from '@raindown/core'
 import type { Approval } from '../delivery/approval.ts'
+import { knowledgeIn } from './page-reads.ts'
 
 /**
  * 点头和补话在任务说明里放不放得下（add-conversation D11、D13）。都是纯函数，只看任务自己的事件：
@@ -61,6 +67,18 @@ export interface RoomTask {
   readonly: boolean
   /** 总入口派的一份写明只做哪一份；没有为 null。 */
   title_note: string | null
+  /** 按做法开的任务，做法一节最长的样子；没有为 null。 */
+  playbook: string[] | null
+}
+
+/** 做法一节以后最长能有多长：全都读得到，或者最短的一页换成"有页读不到"那一句。 */
+export function playbookRoom(knowledge: TaskKnowledge | undefined): string[] | null {
+  const pages = mustRead(knowledge).toSorted(
+    (a, b) => jsonBytes(pinnedPageText(a)) - jsonBytes(pinnedPageText(b)),
+  )
+  if (pages.length === 0) return null
+  const [full, lost] = [briefPlaybook(pages, false), briefPlaybook(pages.slice(1), true)]
+  return jsonBytes(full) >= jsonBytes(lost) ? full : lost
 }
 
 /** 原话、标题、上下文、是不是只读，都在建单那条事件里。 */
@@ -80,6 +98,7 @@ export function talkTask(events: readonly LedgerEvent[]): RoomTask {
       created === undefined
         ? null
         : titleNote(created.payload, { external: created.payload.provenance !== undefined }),
+    playbook: playbookRoom(knowledgeIn(events)),
   }
 }
 
@@ -97,6 +116,7 @@ export function talkRoom(
   const left = (approval: BriefApproval) => {
     const extra: BriefExtra = {
       ...(task.readonly ? {} : { approval }),
+      ...(task.playbook === null ? {} : { playbook: task.playbook }),
       ...(unread.length === 0
         ? {}
         : notesSection({

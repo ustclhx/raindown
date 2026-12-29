@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { PinnedDeliverable } from '../deliverables/types.ts'
+import type { DeliverableSpec, PinnedDeliverable } from '../deliverables/types.ts'
+import { principalId } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { dateString } from '../schema/common.ts'
+import { dateString, workspaceRef } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import {
   type GitReadOptions,
@@ -22,9 +23,26 @@ import {
   normsSectionBytes,
   packNorms,
 } from './norms.ts'
-import { classifyBrainPath, SKILL_ENTRY, SKILL_NAME_RE, TIER_DIRS } from './paths.ts'
-import { SKILL_FILES_MAX, type SkillHeader, validateKbFile } from './schema.ts'
+import {
+  classifyBrainPath,
+  classifyEntryId,
+  SKILL_ENTRY,
+  SKILL_NAME_RE,
+  TIER_DIRS,
+} from './paths.ts'
+import {
+  PLAYBOOK_READS_MAX,
+  type Playbook,
+  type PlaybookPageFact,
+  type PlaybookProblem,
+  parsePlaybook,
+  playbookIssues,
+  playbookProblemText,
+  playbookRefProblems,
+} from './playbook.ts'
+import { isCurrent, SKILL_FILES_MAX, type SkillHeader, validateKbFile } from './schema.ts'
 import { pinSkill, SKILLS_PER_TASK_MAX, type SkillPin } from './skills.ts'
+import { pageVersionsAt } from './versions.ts'
 
 /**
  * 规范与技能随任务固定（add-reviewed-knowledge design D8、D9、D15）。
@@ -43,11 +61,18 @@ const objectId = z.string().regex(OBJECT_ID_RE, '应为 40 或 64 位小写十�
 
 const normCheckSchema = z
   .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('hint') }),
+    z.strictObject({
+      kind: z.literal('fields'),
+      fields: z.array(z.string().min(1)).min(1).meta({ description: '交齐就算核过的必填字段' }),
+    }),
+    z.strictObject({ kind: z.literal('reviewer'), role: principalId }),
     z.strictObject({ kind: z.literal('human') }),
     z.strictObject({ kind: z.literal('checker'), id: z.string().min(1), label: z.string() }),
   ])
   .meta({
-    description: '检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）',
+    description:
+      '怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有',
   })
 
 const normPinShape = {
@@ -62,9 +87,36 @@ const normPinSchema = z
   .strictObject({ ...normPinShape, digest: sha256Hex.meta({ description: '规范文件的 sha256' }) })
   .meta({ description: '固定的一条规范' }) satisfies z.ZodType<NormPin>
 
+const pageVersion = z
+  .number()
+  .int()
+  .min(1)
+  .nullable()
+  .meta({ description: '第几版：改动过这一页的提交有几次；算不出为空' })
+/** 所属项目，全局是 `ws/global`。 */
+const pageWorkspace = workspaceRef.meta({ description: '固定时属于哪个项目；全局是 ws/global' })
+/** 固定的一页在事件和给人看的副本里都有的三样；`task.page_read` 也用它。 */
+export const pinnedPageShape = {
+  id: z
+    .string()
+    .refine((s) => ['internal', 'skill'].includes(classifyEntryId(s)?.kind ?? ''), {
+      message: '要是内部知识或技能的标识',
+    })
+    .meta({ description: '做法或必读页的标识' }),
+  version: pageVersion,
+  content: objectId.meta({ description: '内容编号：笔记是文件的、技能是整个文件夹的 git 对象号' }),
+}
+const pinnedPageSchema = z
+  .strictObject({ ...pinnedPageShape, workspace: pageWorkspace })
+  .meta({ description: '固定的一页做法或必读页' })
+export type PinnedPage = z.infer<typeof pinnedPageSchema>
+
 const skillPinShape = {
   id: z.string().regex(/^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  version: z.string().nullable().meta({ description: '技能写的显示版本；没写为空' }),
+  version: z
+    .union([z.string(), z.number().int().min(1)])
+    .nullable()
+    .meta({ description: '第几版（数字）；算不出为空。升级前的任务是技能自己写的文字或空' }),
   description: z.string().meta({ description: '描述的短副本（不超过 200 字节）' }),
 }
 
@@ -72,6 +124,7 @@ const skillPinSchema = z
   .strictObject({
     ...skillPinShape,
     tree: objectId.meta({ description: '固定时技能文件夹的树编号' }),
+    workspace: pageWorkspace.optional(),
   })
   .meta({ description: '固定的一个技能' }) satisfies z.ZodType<SkillPin>
 
@@ -90,6 +143,23 @@ export const taskKnowledgeSchema = z
       norms: z.array(normPinSchema),
       norms_omitted: z.number().int().min(0).meta({ description: '放不下而整条省略的规范条数' }),
       skills: z.array(skillPinSchema),
+      playbook: pinnedPageSchema.optional().meta({ description: '按哪一页做法开的单' }),
+      reads: z
+        .array(pinnedPageSchema)
+        .min(1)
+        .max(PLAYBOOK_READS_MAX)
+        .optional()
+        .meta({ description: '这页做法写的必读页' }),
+      norms_broken: z
+        .array(
+          z.strictObject({
+            id: z.string().min(1),
+            problem: z.string().min(1).meta({ description: '哪一处写坏了' }),
+          }),
+        )
+        .min(1)
+        .optional()
+        .meta({ description: '适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有' }),
     }),
     z.strictObject({
       state: z.literal('unavailable'),
@@ -105,6 +175,11 @@ export const taskKnowledgeSchema = z
   })
 export type TaskKnowledge = z.infer<typeof taskKnowledgeSchema>
 
+const publicPageSchema = z.strictObject({
+  id: pinnedPageShape.id,
+  version: pinnedPageShape.version,
+})
+
 /** 给本人以外的读者看的 `knowledge`：去掉提交号、规范的正文摘要与技能的树编号（D7"提交号只给本人"）。 */
 export const publicTaskKnowledgeSchema = z
   .strictObject({
@@ -112,6 +187,8 @@ export const publicTaskKnowledgeSchema = z
     norms: z.array(z.strictObject(normPinShape)),
     norms_omitted: z.number().int().min(0),
     skills: z.array(z.strictObject(skillPinShape)),
+    playbook: publicPageSchema.optional(),
+    reads: z.array(publicPageSchema).optional(),
   })
   .meta({
     title: 'Task knowledge (public)',
@@ -119,7 +196,16 @@ export const publicTaskKnowledgeSchema = z
   })
 export type PublicTaskKnowledge = z.infer<typeof publicTaskKnowledgeSchema>
 
-export function publicTaskKnowledge(k: TaskKnowledge | PublicTaskKnowledge): PublicTaskKnowledge {
+/** `canRead` 是这位读者读得到哪几页（`kb/pinned.ts`）：读不到的整条去掉，也不写少了几条。 */
+export function publicTaskKnowledge(
+  k: TaskKnowledge | PublicTaskKnowledge,
+  canRead: (id: string) => boolean,
+): PublicTaskKnowledge {
+  const { playbook, reads } = k.state === 'ok' ? k : {}
+  const shown = (pages: readonly { id: string; version: number | null }[]) =>
+    pages.filter((p) => canRead(p.id)).map(({ id, version }) => ({ id, version }))
+  const [book] = playbook === undefined ? [] : shown([playbook])
+  const must = shown(reads ?? [])
   return {
     state: k.state,
     norms: k.norms.map(({ id, version, effective_on, text, check }) => ({
@@ -130,7 +216,11 @@ export function publicTaskKnowledge(k: TaskKnowledge | PublicTaskKnowledge): Pub
       check,
     })),
     norms_omitted: k.norms_omitted,
-    skills: k.skills.map(({ id, version, description }) => ({ id, version, description })),
+    skills: k.skills
+      .filter((s) => canRead(s.id))
+      .map(({ id, version, description }) => ({ id, version, description })),
+    ...(book === undefined ? {} : { playbook: book }),
+    ...(must.length === 0 ? {} : { reads: must }),
   }
 }
 
@@ -148,7 +238,12 @@ export const UNAVAILABLE_KNOWLEDGE: TaskKnowledge = {
  * 3072 字节、技能不超过 3 个、技能与合同里写的一致；试单不带。重放不调用它。返回问题说明，合法时为 null。
  */
 export function taskKnowledgeWriteProblem(payload: {
-  contract: { kind: string; trial?: unknown; skills?: readonly string[] | undefined }
+  contract: {
+    kind: string
+    trial?: unknown
+    skills?: readonly string[] | undefined
+    playbook?: string | undefined
+  }
   knowledge?: TaskKnowledge | undefined
 }): string | null {
   const c = payload.contract
@@ -170,6 +265,15 @@ export function taskKnowledgeWriteProblem(payload: {
   if (wanted.length !== pinned.length || wanted.some((id, i) => id !== pinned[i])) {
     return 'knowledge 里的技能要与合同里写的技能一一对应'
   }
+  if (k.skills.some((s) => s.workspace === undefined)) return 'knowledge 里的技能要带所属项目'
+  const book = k.state === 'ok' ? k.playbook : undefined
+  if (book?.id !== (c.playbook === undefined ? undefined : `skills/${c.playbook}`)) {
+    return 'knowledge 里的做法要与合同里写的做法一致'
+  }
+  const reads = k.state === 'ok' ? (k.reads ?? []) : []
+  if (book === undefined && reads.length > 0) return '没有做法的任务不能带必读页'
+  const pages = [...(book === undefined ? [] : [book]), ...reads, ...k.skills].map((p) => p.id)
+  if (new Set(pages).size !== pages.length) return '做法、必读页、指定的技能不能是同一页'
   return null
 }
 
@@ -182,6 +286,26 @@ export interface KnowledgeSkill {
   workspace: string | null
   /** 合法（入口格式对、文件不超过 50 个、没有符号链接等）时的固定记录；不合法为 null。 */
   pin: SkillPin | null
+  /** 正文里的"怎么跑"；没有这个代码块为 null。 */
+  run: SkillRun | null
+}
+
+/** 一页做法在这个提交里的"怎么跑"。`problems` 不为空就不能用来开单。 */
+export interface SkillRun {
+  deliverable: Playbook['deliverable']
+  reads: string[]
+  problems: PlaybookProblem[]
+}
+
+/** 快照里的一条内部知识：能当必读页。 */
+export interface KnowledgeNote {
+  id: string
+  /** 所属项目；全局是 `ws/global`。 */
+  workspace: string
+  current: boolean
+  /** 文件的 git 对象号。 */
+  content: string
+  version: number | null
 }
 
 export type KnowledgeSnapshot =
@@ -192,6 +316,8 @@ export type KnowledgeSnapshot =
       /** 这个提交里格式合法的规范（不看日期与适用）。 */
       norms: readonly NormRecord[]
       skills: ReadonlyMap<string, KnowledgeSkill>
+      /** 这个提交里格式合法的内部知识，键是标识。 */
+      notes: ReadonlyMap<string, KnowledgeNote>
     }
   | { state: 'unavailable' }
 
@@ -251,7 +377,24 @@ export async function readKnowledgeAt(
       digest: createHash('sha256').update(bytes).digest('hex'),
     })
   }
+  const versions = await pageVersionsAt(brainDir, commit, opts)
+  const notes = new Map<string, KnowledgeNote>()
+  for (const { path, oid, type, allowed } of entries) {
+    if (type !== 'blob' || !allowed || classifyBrainPath(path).kind !== 'internal') continue
+    const bytes = blobs.get(oid)
+    const parsed = bytes ? validateKbFile(path, bytes) : null
+    if (!parsed?.ok || parsed.data.tier !== 'internal') continue
+    const { id, header } = parsed.data
+    notes.set(id, {
+      id,
+      workspace: header.workspace ?? GLOBAL_WORKSPACE_REF,
+      current: isCurrent(parsed.data),
+      content: oid,
+      version: versions?.get(path) ?? null,
+    })
+  }
   const skills = new Map<string, KnowledgeSkill>()
+  const books = new Map<string, Playbook>()
   for (const root of roots) {
     const name = root.path.slice(TIER_DIRS.skill.length + 1)
     const entryPath = `${root.path}/${SKILL_ENTRY}`
@@ -260,23 +403,58 @@ export async function readKnowledgeAt(
     if (entry?.type === 'blob' && entry.allowed) {
       const bytes = blobs.get(entry.oid)
       const parsed = bytes ? validateKbFile(entryPath, bytes) : null
-      if (parsed?.ok && parsed.data.tier === 'skill') header = parsed.data.header
+      if (bytes && parsed?.ok && parsed.data.tier === 'skill') {
+        header = parsed.data.header
+        const book = parsePlaybook({
+          text: bytes.toString('utf8'),
+          body: parsed.data.body,
+          description: header.description,
+        })
+        if (book !== null) books.set(name, book)
+      }
     }
     const workspace = header?.metadata?.workspace
     const valid = header !== null && skillTreeOk(root.path, entries, blobs)
     skills.set(name, {
       name,
       workspace: typeof workspace === 'string' ? workspace : null,
-      pin: valid && header !== null ? pinSkill(header, root.oid) : null,
+      pin:
+        valid && header !== null
+          ? pinSkill(header, root.oid, versions?.get(root.path) ?? null)
+          : null,
+      run: null,
     })
   }
+  const pageOf = (id: string): PlaybookPageFact | null => {
+    if (!id.startsWith('skills/')) return notes.get(id) ?? null
+    const skill = skills.get(id.slice('skills/'.length))
+    return skill?.pin ? { workspace: skill.workspace ?? GLOBAL_WORKSPACE_REF, current: true } : null
+  }
+  for (const [name, book] of books) {
+    const skill = skills.get(name) as KnowledgeSkill
+    const self = { id: `skills/${name}`, workspace: skill.workspace ?? GLOBAL_WORKSPACE_REF }
+    skill.run = {
+      deliverable: book.deliverable,
+      reads: book.reads.map((r) => r.id),
+      problems: playbookIssues(book, playbookRefProblems(self, book.reads, pageOf)),
+    }
+  }
   norms.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return ok({ state: 'ok', commit, norms, skills })
+  return ok({ state: 'ok', commit, norms, skills, notes })
 }
 
 export interface KnowledgeSnapshots {
   /** 取一份快照：读当前提交，按提交号取缓存的解析结果（没有就解析）。读不到知识库时 `unavailable`。 */
   take(): Promise<KnowledgeSnapshot>
+}
+
+/** 仓库还没有任何提交时的快照。 */
+export const EMPTY_KNOWLEDGE: KnowledgeSnapshot = {
+  state: 'ok',
+  commit: null,
+  norms: [],
+  skills: new Map(),
+  notes: new Map(),
 }
 
 /** 最多缓存几个提交的解析结果。 */
@@ -292,7 +470,7 @@ export function knowledgeSnapshots(
     async take() {
       const head = await readHeadCommit(brainDir, opts)
       if (!head.ok) return { state: 'unavailable' }
-      if (head.data === null) return { state: 'ok', commit: null, norms: [], skills: new Map() }
+      if (head.data === null) return EMPTY_KNOWLEDGE
       const hit = cache.get(head.data)
       if (hit) return hit
       const read = await readKnowledgeAt(brainDir, head.data, opts)
@@ -320,8 +498,62 @@ export interface TaskKnowledgeInput {
   today: string
   /** 合同里指定的技能名（0–3 个）。 */
   skills?: readonly string[]
+  /** 按哪页做法做（`playbookOf` 的结果）。 */
+  book?: PinnedPlaybook
   creator: KnowledgeCreator
   labels?: NormLabels
+}
+
+/** 一页能用来开单的做法：编好的交付要求，固定的做法页和必读页。 */
+export interface PinnedPlaybook {
+  deliverable: { name: string; spec: DeliverableSpec }
+  playbook: PinnedPage
+  reads: PinnedPage[]
+}
+
+/** 读不到知识库时按做法开不了单。 */
+export const PLAYBOOK_UNAVAILABLE_MESSAGE = '现在读不到知识库，按做法开不了单，请稍后再试'
+
+const badPlaybook = (message: string): Result<never> =>
+  fail('usage', 'invalid_arguments', message, [
+    { field: 'playbook', code: 'invalid_field', message },
+  ])
+
+/** 从快照取一页做法（add-playbook-pages P1、P3）：写法合法、属于全局或任务的项目、必读页都现行，才能用来开单。 */
+export function playbookOf(
+  snap: KnowledgeSnapshot,
+  name: string,
+  workspace: string,
+): Result<PinnedPlaybook> {
+  if (snap.state === 'unavailable')
+    return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
+  const skill = snap.skills.get(name)
+  if (!skill?.pin) return badPlaybook(skillMissingMessage(name))
+  if (skill.workspace !== null && skill.workspace !== workspace)
+    return badPlaybook(`做法 ${name} 属于别的项目，这个项目不能用`)
+  if (skill.run === null) return badPlaybook(`技能 ${name} 里没有“怎么跑”，只能查阅，不能用来开单`)
+  const { deliverable, reads, problems } = skill.run
+  if (deliverable === null || problems.length > 0)
+    return badPlaybook(
+      `做法 ${name} 现在不能用来开单，请先改好：${problems.map(playbookProblemText).join('；')}`,
+    )
+  const pin = (id: string): PinnedPage => {
+    const note = snap.notes.get(id)
+    if (note !== undefined) {
+      const { content, version, workspace } = note
+      return { id, content, version, workspace }
+    }
+    // 上面已经核过：不是笔记就是这个提交里合法的技能。
+    const page = snap.skills.get(id.slice('skills/'.length)) as KnowledgeSkill
+    const { tree, version, workspace } = page.pin as SkillPin
+    return {
+      id,
+      content: tree,
+      version: version as number | null,
+      workspace: workspace as string,
+    }
+  }
+  return ok({ deliverable, playbook: pin(`skills/${name}`), reads: reads.map(pin) })
 }
 
 /** 指定的技能核不了（读不到知识库）时的说明。 */
@@ -353,7 +585,15 @@ export function taskKnowledgeOf(
         ])
   }
   const skills: SkillPin[] = []
+  const { book } = input
+  const pages = book === undefined ? [] : [book.playbook, ...book.reads].map((p) => p.id)
   for (const name of names) {
+    if (pages.includes(`skills/${name}`)) {
+      const message = `${name} 已经是做法或它的必读页，不用再指定`
+      return fail('usage', 'invalid_arguments', message, [
+        { field: 'skills', code: 'invalid_field', message },
+      ])
+    }
     const skill = snap.skills.get(name)
     if (
       skill === undefined ||
@@ -381,6 +621,8 @@ export function taskKnowledgeOf(
     norms: pack.pins,
     norms_omitted: pack.omitted,
     skills,
+    ...(book === undefined ? {} : { playbook: book.playbook }),
+    ...(book === undefined || book.reads.length === 0 ? {} : { reads: book.reads }),
   })
 }
 

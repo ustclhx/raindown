@@ -37,6 +37,7 @@ import {
   type LedgerEventDraft,
   type ListTasksQuery,
   type MisconfiguredCode,
+  mustRead,
   NEW_REV_REQUEUES,
   type NormalizedField,
   type OutcomeFixed,
@@ -118,6 +119,7 @@ import {
   OUTCOME_SELECT,
   type OutcomeBatch,
 } from './outcome-checks.ts'
+import { knowledgeIn, pageRead, unreadPages } from './page-reads.ts'
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 import {
   CONSTRAINT_UPGRADE_TABLES,
@@ -1173,6 +1175,8 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'task.pickup_overdue': ['hub'],
   // 查过就完成（add-auto-accept D1）只由中枢写入，角色和本人都不能直接写。
   'task.auto_accepted': ['hub'],
+  // 读过哪一页（add-playbook-pages P5）由中枢在给出内容之前写。
+  'task.page_read': ['hub'],
   'task.trial_observed': ['hub'],
   'task.trial_finished': ['hub'],
   // 决策成效（add-decision-outcomes D7）：只由中枢在算日报的那一批里写入。
@@ -1657,9 +1661,13 @@ function createStore(
       },
     )
 
+  /** 暂停着的是在等它来取，不计时。 */
+  const pastDue = (claim: ClaimRow, at: number): boolean =>
+    claim.paused_at === null && claim.due_at !== null && at >= Date.parse(claim.due_at)
+
   /**
    * 领取到了截止就该先记到期（add-role-claims D11），不能再接手或上报；按请求到达的时刻判（add-conversation D2）。
-   * 暂停着的是在等它来取，不计时。上报没另记到达时刻的不判：以前的账本不核这一条，重放要照样收。
+   * 上报没另记到达时刻的不判：以前的账本不核这一条，重放要照样收。
    */
   function overdueProblem(
     draft: EventDraftOf<'task.reclaimed' | 'task.submitted' | 'task.blocked' | 'task.failed'>,
@@ -1670,9 +1678,7 @@ function createStore(
     const wrong = arrivalProblem(draft.payload, ts)
     if (wrong !== null) return invalidEvent(wrong)
     if (draft.type !== 'task.reclaimed' && draft.payload.arrived_at === undefined) return null
-    return claim.paused_at === null &&
-      claim.due_at !== null &&
-      arrivalOf(draft.payload, ts) >= Date.parse(claim.due_at)
+    return pastDue(claim, arrivalOf(draft.payload, ts))
       ? wrongState(status, draft.type, '领取已到截止时间，要先记到期')
       : null
   }
@@ -1788,6 +1794,20 @@ function createStore(
         }
         return ok(null)
       }
+      case 'task.page_read': {
+        if (trialBatch === null) return ok(null)
+        const { claim_id, id, version, content } = draft.payload
+        if (claim?.claim_id !== claim_id || parseRoleActor(claim.claimant) === null)
+          return invalidEvent('读取记录要属于这张任务当前有效的角色领取')
+        if (pastDue(claim, Date.parse(ts)))
+          return wrongState(status, draft.type, '领取已到截止时间，要先记到期')
+        const events = taskEventsOf(taskId, bound)
+        const page = mustRead(knowledgeIn(events)).find((p) => p.id === id)
+        if (page?.version !== version || page.content !== content)
+          return invalidEvent('读取记录与任务固定的做法、必读页不一致')
+        if (pageRead(events, claim_id, id)) return invalidEvent('这次领取已经记过读这一页')
+        return ok(null)
+      }
       case 'task.submitted': {
         const p = draft.payload
         if (!claim || claim.claim_id !== p.claim_id) {
@@ -1823,6 +1843,12 @@ function createStore(
         if (fieldProblem !== null) return invalidEvent(fieldProblem)
         if (get('SELECT 1 FROM task_submissions WHERE submission_id = ?', p.submission_id)) {
           return invalidEvent(`提交编号 ${p.submission_id} 已存在`)
+        }
+        // 重放只核结构：读没读过在写入时已经核过。
+        if (trialBatch !== null && parseRoleActor(actorId) !== null) {
+          const missed = unreadPages(taskEventsOf(taskId, bound), p.claim_id)
+          if (missed.length > 0)
+            return invalidEvent(`这次领取还没读过 ${missed.map((m) => m.id).join('、')}`)
         }
         return (
           refused(submitProblem(taskEventsOf(taskId, bound), draft)) ??

@@ -27,7 +27,14 @@ import { normBudgetCheck } from '../kb/knowledge.ts'
 import { bodyLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
-import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
+import {
+  type PlaybookPageFact,
+  parsePlaybook,
+  playbookIssues,
+  playbookProblemText,
+  playbookRefProblems,
+} from '../kb/playbook.ts'
+import { checkSkillFolderSize, isCurrent, validateKbFile } from '../kb/schema.ts'
 import { entryVisible, supersededById, supersededProblem } from '../kb/superseded.ts'
 import { clipText } from '../ledger/redact.ts'
 import { measureSourceReader } from '../outcomes/source-check.ts'
@@ -499,7 +506,7 @@ const normsOf = (entries: readonly TrustedEntry[]): NormRecord[] =>
 /**
  * `sources` 里引用的条目对这位读者存在（D5"先判范围再判存在"）：外部调研先按项目与身份判可见（`researchVisible`，
  * 经 `getResearch`），再看文件在不在；可信条目要在当前提交里，且对角色而言属于它范围里的项目或是全局。
- * 看不见与不存在同一个回复，不带标识。`superseded_by` 也在这里核（add-knowledge-finding D1），没有 `sources` 也核。
+ * 看不见与不存在同一个回复，不带标识。`superseded_by`（add-knowledge-finding D1）和技能正文里的"怎么跑"（add-playbook-pages P1）也在这里核，没有 `sources` 也核。
  * `commit` 是按哪个提交核，缺省当前提交。
  */
 export async function kbRefsProblem(
@@ -511,6 +518,8 @@ export async function kbRefsProblem(
 ): Promise<Result<null>> {
   const superseded = await supersededRefProblem(home, id, after, reader, opts)
   if (!superseded.ok) return superseded
+  const playbook = await playbookProblem(home, id, after, reader, opts)
+  if (!playbook.ok) return playbook
   const parsed = validateKbFile(kbFilePath(id), after)
   if (!parsed.ok || parsed.data.tier === 'skill_file') return ok(null)
   const sources = (parsed.data.header as { sources?: unknown }).sources
@@ -584,6 +593,54 @@ async function entryFinder(
     const read = trustedEntryOf(path, utf8(r.data.text))
     return read.ok ? read.entry : null
   })
+}
+
+/** "怎么跑"写得对不对：写法和必读页的问题一次列全。没有这个代码块的技能不核。 */
+async function playbookProblem(
+  home: string,
+  id: string,
+  after: string,
+  reader: KbReader,
+  opts: { git?: GitOptions; commit?: string | null },
+): Promise<Result<null>> {
+  const self = trustedEntryOf(kbFilePath(id), utf8(after))
+  if (!self.ok || self.entry.tier !== 'skill') return ok(null)
+  const { header, body } = self.entry
+  const book = parsePlaybook({ text: after, body, description: header.description })
+  if (book === null) return ok(null)
+  const find = await entryFinder(home, opts)
+  if (!find.ok) return find
+  const pages = new Map<string, PlaybookPageFact>()
+  try {
+    for (const { id: page } of book.reads) {
+      const entry = await find.data(page)
+      if (entry !== null && entryVisible(entry, reader))
+        pages.set(page, {
+          workspace: entry.workspaces[0] ?? GLOBAL_WORKSPACE_REF,
+          current: isCurrent(entry),
+        })
+    }
+  } catch {
+    return fail('retryable', 'git_failed', '现在读不到知识库，请稍后重试')
+  }
+  const workspace = self.entry.workspaces[0] ?? GLOBAL_WORKSPACE_REF
+  const issues = playbookIssues(
+    book,
+    playbookRefProblems(
+      { id, workspace },
+      book.reads,
+      (page) => pages.get(page) ?? null,
+      reader.kind === 'user',
+    ),
+  ).map((p) => ({ field: `第 ${p.line} 行`, code: 'playbook', message: playbookProblemText(p) }))
+  return issues.length === 0
+    ? ok(null)
+    : fail(
+        'failure',
+        'validation_failed',
+        `“怎么跑”有 ${issues.length} 处要改：\n${issues.map((i) => i.message).join('\n')}`,
+        { issues },
+      )
 }
 
 /** `superseded_by` 指得对不对（`supersededProblem`），按某个提交核。 */

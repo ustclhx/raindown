@@ -5,9 +5,10 @@ import { readTrustedEntry, scanBrain, type TrustedEntry, trustedEntryOf } from '
 import { raindownPaths } from '../home.ts'
 import { type KbReader, ownerView, publicSources, publicView, readerOrLocal } from '../kb/access.ts'
 import { buildCatalogue, catalogueEntryOf, rankFieldsOf } from '../kb/catalogue.ts'
-import { type GitReadOptions, readFileAt } from '../kb/git-read.ts'
+import { type GitReadOptions, readBlobs, readFileAt } from '../kb/git-read.ts'
 import { classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { isStale } from '../kb/patrol.ts'
+import type { PinnedRef } from '../kb/pinned.ts'
 import { isCurrent, validateKbFile } from '../kb/schema.ts'
 import { SKILL_FILE_NOTE } from '../kb/skills.ts'
 import {
@@ -17,6 +18,7 @@ import {
   supersededFields,
 } from '../kb/superseded.ts'
 import { jsonBytes } from '../kb/text.ts'
+import { currentPageVersion } from '../kb/versions.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   type GetOutput,
@@ -740,10 +742,26 @@ export async function getEntry(
   reader?: KbReader,
   opts: KbReadOptions = {},
 ): Promise<Result<GetOutput>> {
+  const read = await readEntry(home, id, reader, opts)
+  if (!read.ok) return read
+  const { entry, text } = read.data
+  if (entry.tier === 'norm' || entry.tier === 'journal') return ok(entry)
+  return ok({ ...entry, version: await currentPageVersion(raindownPaths(home).brain, id, text) })
+}
+
+/** 同上，不算第几版；`text` 是这一页的全文，没有留着的为 null。 */
+async function readEntry(
+  home: string,
+  id: string,
+  reader: KbReader | undefined,
+  opts: KbReadOptions,
+): Promise<Result<{ entry: GetOutput; text: string | null }>> {
   const r = readerOrLocal(reader)
   // 外部调研（D7）：没资格的读者在碰磁盘之前就得到与不存在相同的 not_found。
-  if (classifyEntryId(id)?.kind === 'research')
-    return getResearch(home, id, r, opts.now ?? new Date())
+  if (classifyEntryId(id)?.kind === 'research') {
+    const found = await getResearch(home, id, r, opts.now ?? new Date())
+    return found.ok ? ok({ entry: found.data, text: null }) : found
+  }
   const visibility = visibilityOfReader(r)
   const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
   if (id.startsWith('journal/')) {
@@ -752,7 +770,10 @@ export async function getEntry(
     const name = `${id.slice('journal/'.length)}.md`
     if (!(await journalFiles(home)).includes(name)) return notFound
     const body = await readFile(join(raindownPaths(home).journal, name), 'utf8')
-    return ok({ id, tier: 'journal', title: id, summary: '', body, fields: {} })
+    return ok({
+      entry: { id, tier: 'journal', title: id, summary: '', body, version: null, fields: {} },
+      text: null,
+    })
   }
   const read = await readTrustedEntry(raindownPaths(home).brain, id)
   if (!read.ok) return notFound
@@ -760,10 +781,14 @@ export async function getEntry(
   const scopes = item.kind === 'entry' ? item.entry.workspaces : item.workspaces
   if (visibility && !scopesVisible(scopes, visibility)) return notFound
   const owner = ownerView(r)
-  if (item.kind === 'attachment') return ok(attachmentOutput(item, owner))
+  if (item.kind === 'attachment')
+    return ok({ entry: attachmentOutput(item, owner), text: item.text })
   const superseded = await readSupersededFields(raindownPaths(home).brain, item.entry, r)
   const today = localDate(opts.now ?? new Date())
-  return ok({ ...entryOutput(item.entry, owner, superseded), ...staleOf(item.entry, today) })
+  return ok({
+    entry: { ...entryOutput(item.entry, owner, superseded), ...staleOf(item.entry, today) },
+    text: item.entry.text,
+  })
 }
 
 /** 这几条里这位读者此刻读得到的（和 `kb_get` 同一个判断）；日志不是条目，不算。 */
@@ -774,7 +799,7 @@ export async function readableEntryIds(
 ): Promise<Set<string>> {
   const seen = await Promise.all(
     [...new Set(ids)].map(async (id) =>
-      classifyEntryId(id) !== null && (await getEntry(home, id, reader)).ok ? id : null,
+      classifyEntryId(id) !== null && (await readEntry(home, id, reader, {})).ok ? id : null,
     ),
   )
   return new Set(seen.filter((id) => id !== null))
@@ -798,6 +823,7 @@ function attachmentOutput(
     title: item.id,
     summary: '',
     body: item.text,
+    version: null,
     fields: { skill: item.root },
     note: SKILL_FILE_NOTE,
     ...(owner ? { file: `brain/${item.path}`, digest: item.digest, bytes: item.bytes } : {}),
@@ -813,8 +839,14 @@ function entryOutput(
   const record = { id: e.id, tier: e.tier, header: e.header, body: e.body }
   const view = publicView(record)
   const type = e.tier === 'internal' ? e.header.type : undefined
+  const version = e.tier === 'norm' ? e.header.version : null
   if (!owner) {
-    return { ...view, fields: { ...view.fields, ...superseded }, ...(type ? { type } : {}) }
+    return {
+      ...view,
+      version,
+      fields: { ...view.fields, ...superseded },
+      ...(type ? { type } : {}),
+    }
   }
   // `superseded` 只用推导出来的，资源自己写的同名字段在原始头部里看。
   const {
@@ -830,6 +862,7 @@ function entryOutput(
     title: view.title,
     summary: view.summary,
     body: e.body,
+    version,
     fields: { ...fields, ...superseded },
     file: e.file,
     digest: e.digest,
@@ -838,56 +871,74 @@ function entryOutput(
   }
 }
 
-/** 任务固定的技能版本已不在仓库里时 `not_found` 的说明（只给看得到这张任务的读者）。 */
-export const PINNED_SKILL_GONE_MESSAGE =
-  '这张任务固定的技能版本已不在知识库里（历史可能被改写）；不会改读当前版本'
+/** 任务固定的那一版已不在仓库里时 `not_found` 的说明（只给看得到任务、也读得到这一页的读者）。 */
+export const PINNED_PAGE_GONE_MESSAGE =
+  '这张任务固定的那一版已不在知识库里（历史可能被改写），不会改读现在的版本；做不下去就报卡住'
+
+/** 带任务编号读，这一页没固定、没有、或者读者没权限：都是这一句（只给看得到任务的读者）。 */
+export const pinnedPageMissing = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'not_found',
+    `未找到条目：${id}。带 task 只能读这张任务固定的几页；去掉 task 可以读现在的版本`,
+  )
+
+/** 标识落在哪一页固定的里：笔记是它自己，技能连同文件夹里的附件。 */
+export const pinnedRefOf = (refs: readonly PinnedRef[], id: string): PinnedRef | undefined =>
+  refs.find((ref) => ref.id === (skillRootOf(id) ?? id))
 
 /**
- * 按任务固定的技能版本读（add-reviewed-knowledge D9，`kb_get` 带 `task`）。调用方已核过任务对读者可见，
- * `pins` 是这张任务 `knowledge.skills` 的 `{id, tree}`。标识必须落在某个固定技能的根之下，按固定的树编号经
- * `git-read.ts` 读；不在固定的技能里、文件不在那棵树里一律与不存在相同的 `not_found`，不回退到当前版本；
- * 树已不在仓库里时 `not_found` 带 `PINNED_SKILL_GONE_MESSAGE`。
+ * 按任务固定的那一版读（`kb_get` 带 `task`，add-playbook-pages P4）。调用方已核过读者看得到任务，`refs` 只给他读得到
+ * 的那几页（`kb/pinned.ts`）。按固定的内容编号经 `git-read.ts` 读，不回退到当前版本。
  */
-export async function getPinnedSkillEntry(
+export async function getPinnedEntry(
   home: string,
-  pins: readonly { id: string; tree: string }[],
+  refs: readonly PinnedRef[],
   id: string,
   reader: KbReader,
   opts: GitReadOptions = {},
 ): Promise<Result<GetOutput>> {
-  const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
+  const notFound = pinnedPageMissing(id)
+  const gone = fail('failure', 'not_found', PINNED_PAGE_GONE_MESSAGE)
   const p = classifyEntryId(id)
-  const root = skillRootOf(id)
-  const pin = root === null ? undefined : pins.find((s) => s.id === root)
-  if (p === null || root === null || pin === undefined) return notFound
+  const ref = pinnedRefOf(refs, id)
+  if (p === null || ref === undefined) return notFound
+  const { brain } = raindownPaths(home)
   const path = entryIdToPath(id) as string
-  const read = await readFileAt(raindownPaths(home).brain, { tree: pin.tree, root }, path, opts)
-  if (!read.ok) {
-    return read.error.code === 'git_failed'
-      ? fail('failure', 'not_found', PINNED_SKILL_GONE_MESSAGE)
-      : notFound
+  const root = skillRootOf(id)
+  let bytes: Uint8Array
+  if (root === null) {
+    const read = await readBlobs(brain, [ref.content], opts)
+    const blob = read.ok ? read.data.get(ref.content) : undefined
+    if (blob === undefined) return gone
+    bytes = new Uint8Array(blob)
+  } else {
+    const read = await readFileAt(brain, { tree: ref.content, root }, path, opts)
+    if (!read.ok) return read.error.code === 'git_failed' ? gone : notFound
+    bytes = new TextEncoder().encode(read.data.text)
   }
-  const bytes = new TextEncoder().encode(read.data.text)
   const owner = ownerView(readerOrLocal(reader))
+  const version = typeof ref.version === 'number' ? ref.version : null
   if (p.kind === 'skill_file') {
     const checked = validateKbFile(path, bytes)
     if (!checked.ok || checked.data.tier !== 'skill_file') return notFound
-    return ok(
-      attachmentOutput(
-        {
-          id,
-          root,
-          path,
-          text: checked.data.text,
-          digest: createHash('sha256').update(bytes).digest('hex'),
-          bytes: checked.data.bytes,
-        },
-        owner,
-      ),
-    )
+    const { root, text, bytes: size } = checked.data
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    return ok({
+      ...attachmentOutput({ id, root, path, text, digest, bytes: size }, owner),
+      version,
+    })
   }
   const parsed = trustedEntryOf(path, bytes)
-  return parsed.ok ? ok(entryOutput(parsed.entry, owner)) : notFound
+  return parsed.ok ? ok({ ...entryOutput(parsed.entry, owner), version }) : notFound
+}
+
+/** 这几页固定的内容还在不在仓库里；返回不在了的标识。 */
+export async function lostPinnedPages(home: string, refs: readonly PinnedRef[]): Promise<string[]> {
+  const read = await Promise.all(
+    refs.map((ref) => getPinnedEntry(home, [ref], ref.id, { kind: 'user' })),
+  )
+  return refs.filter((_, i) => !read[i]?.ok).map((ref) => ref.id)
 }
 
 /** 文件开头 `---` 之间的原始头部文本。 */

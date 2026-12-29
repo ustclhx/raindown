@@ -21,10 +21,14 @@
       "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
     },
     "deliverable": {
-      "default": "general",
+      "description": "交付约定名；不写就用 general。按做法做（playbook）时不写它",
       "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{0,47}$",
-      "description": "交付约定名；副本与版本由中枢固定进任务"
+      "pattern": "^[a-z][a-z0-9-]{0,47}$"
+    },
+    "playbook": {
+      "description": "按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选",
+      "type": "string",
+      "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
     },
     "context": {
       "description": "上下文引用：brain 条目 id、文件路径或网址",

@@ -19,13 +19,12 @@ const issues = (r: {
 }) => (r.error?.issues ?? []).map((i) => `${i.path.join('.')}|${i.message}`).join('\n')
 
 describe('交付：建任务请求与存储合同', () => {
-  test('缺省负责人为 user、约定名为 general，目标去掉首尾空白', () => {
+  test('缺省负责人为 user，不写约定就没有这一项，目标去掉首尾空白', () => {
     const r = createDeliveryTaskRequest.parse({ ...deliveryRequest, goal: '  整理  ' })
     expect(r).toEqual({
       goal: '整理',
       workspace: 'ws/demo',
       owner: 'user',
-      deliverable: DEFAULT_DELIVERABLE_NAME,
     })
     expect(DEFAULT_DELIVERABLE_NAME).toBe('general')
   })

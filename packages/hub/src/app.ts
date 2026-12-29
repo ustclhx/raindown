@@ -170,6 +170,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
     asMiddleware(
       hubAuth({
         now,
+        ledgerSeq,
         ...(deps.token === undefined ? {} : { token: deps.token }),
         ...(deps.tokens ? { tokens: deps.tokens } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),

@@ -10,9 +10,9 @@ afterEach(() => {
 })
 
 async function setup() {
-  const { store: ledger, cleanup } = await tempLedger()
+  const { store: ledger, dir, cleanup } = await tempLedger()
   cleanups.push(cleanup)
-  const tasks = createTaskService({ ledger })
+  const tasks = createTaskService({ ledger, home: dir })
   createDelivery(ledger, 't-1')
   must(ledger.append(startTask(ledger, 't-1')['task.blocked:question'], { actor: 'user' }))
   must(

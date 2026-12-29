@@ -550,6 +550,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             workspace: record.workspace,
             readonly: cand.readonly,
             external: false,
+            pages: [],
           })
         if (conflict) {
           problem =

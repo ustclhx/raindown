@@ -79,6 +79,7 @@ describe('按来源定的规矩', () => {
     resend_key: 'optional',
     old_claim_continues: true,
     managed_by: 'task',
+    fixed_role: false,
   }
   test('没有来源和别处交代的与现在相同，对话只改可见范围，工作流五项都改', () => {
     expect(basisRules(null)).toEqual(plain)
@@ -90,7 +91,9 @@ describe('按来源定的规矩', () => {
       resend_key: 'required',
       old_claim_continues: false,
       managed_by: 'run',
+      fixed_role: false,
     })
+    expect(basisRules('norm_review')).toEqual({ ...plain, audience: 'holder', fixed_role: true })
   })
 
   test('判定可见的字段：只给经手人看的多带两项，其余一项不多', () => {
@@ -106,7 +109,7 @@ describe('按来源定的规矩', () => {
       visibilityTask({ ...row, basis_kind, last_claimant: 'role:bb' })
     expect(of(null)).toEqual(row)
     expect(of('relayed')).toEqual(row)
-    for (const kind of ['chat', 'flow'] as const)
+    for (const kind of ['chat', 'flow', 'norm_review'] as const)
       expect(of(kind)).toEqual({ ...row, audience: 'holder', last_claimant: 'role:bb' })
   })
 })

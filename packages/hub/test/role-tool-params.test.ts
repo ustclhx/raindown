@@ -62,7 +62,7 @@ beforeAll(async () => {
         reads_external: true,
         max_active: 20,
       },
-      cc: { name: '接活的', kind: 'automated', workspaces: [WS], max_active: 20 },
+      cc: { name: '接活的', kind: 'automated', workspaces: [WS, 'ws/global'], max_active: 20 },
       dd: { name: '来核的', kind: 'automated', workspaces: [WS], max_active: 20 },
     },
     registry: [

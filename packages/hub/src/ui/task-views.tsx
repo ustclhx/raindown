@@ -300,7 +300,7 @@ export interface PinnedNormView {
 
 export interface PinnedSkillView {
   id: string
-  version: string | null
+  version: string | number | null
   description: string
   now: 'same' | 'newer' | 'gone' | 'unknown'
 }

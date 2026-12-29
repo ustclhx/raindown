@@ -59,7 +59,7 @@ export const kbGetInput = z.object({
   id: kbEntryIdParam,
   task: taskId
     .optional()
-    .describe('带上任务编号时按这张任务建立时固定的技能版本读（只能读它固定的技能）'),
+    .describe('带上任务编号时按这张任务建立时固定的那个版本读（只能读它固定的几页）'),
 })
 /** 空条件与格式错误由 `queryIndex` 返回 `invalid_filter`（本地与中枢一致）。 */
 export const kbQueryInput = z.object({
@@ -152,6 +152,9 @@ export const kbSearchOutput = z.object({
  * 读一条知识（D7）：本人以外的读者拿公开视图——标识、级、标题、摘要、正文与去掉外部调研项后的其余字段；
  * `file`、`digest`、`bytes`、`raw_header` 只给本人。
  */
+const pageVersion = z.number().int().min(1).nullable().meta({
+  description: '第几版：规范是头部写的，其他页是改动过它的提交有几次；有没提交的改动、算不出时为空',
+})
 const kbGetTrusted = z.object({
   id: z.string(),
   tier: z.enum(KB_RESULT_TIERS),
@@ -159,6 +162,7 @@ const kbGetTrusted = z.object({
   title: z.string(),
   summary: z.string(),
   body: z.string(),
+  version: pageVersion,
   fields: z.record(z.string(), z.unknown()),
   stale: z.boolean().optional().meta({ description: '该重新核实了；只有带核实日期的条目才有' }),
   file: z.string().optional(),
@@ -178,6 +182,7 @@ const kbGetTrusted = z.object({
 export const kbGetResearch = z.strictObject({
   id: z.string(),
   tier: z.literal('research'),
+  version: pageVersion,
   unverified: z.literal(true),
   expired: z.boolean(),
   hint: z.literal(RESEARCH_DATA_HINT),

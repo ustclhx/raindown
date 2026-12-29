@@ -68,6 +68,8 @@ export function createDeliveryRoutes(
    * 与任务服务用同一个；`catalogue`：任务说明"知识目录"一节的条目，也与任务服务用同一个。
    */
   o: {
+    /** 数据目录，与任务服务用同一个。 */
+    home: string
     evidence?: Pick<EvidenceService, 'recheck'>
     samples?: SampleAccess
     catalogue?: CatalogueReader

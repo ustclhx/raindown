@@ -21,7 +21,7 @@ import {
   inboxSource,
   inboxVia,
 } from '../inbox/schema.ts'
-import { taskKnowledgeSchema } from '../kb/knowledge.ts'
+import { pinnedPageShape, taskKnowledgeSchema } from '../kb/knowledge.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
 import { CLAIM_MINUTES_MAX, principalId } from '../principals/types.ts'
 import type { WakePlan } from '../principals/wake.ts'
@@ -182,6 +182,11 @@ export const eventPayloads = {
       .nullable()
       .meta({ description: '截止时间：从接手时按角色当时的时长重算；试单为空' }),
     arrived_at: arrivedAt,
+  }),
+  // 当前领取的角色读到了一页固定的做法或必读页（add-playbook-pages P5）；同一次领取同一页只记一条。
+  'task.page_read': z.strictObject({
+    claim_id: claimId.meta({ description: '请求开始时的有效领取，写入时仍有效' }),
+    ...pinnedPageShape,
   }),
   'task.submitted': z.strictObject({
     submission_id: submissionId,
@@ -567,6 +572,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.created': 'task',
   'task.claimed': 'task',
   'task.reclaimed': 'task',
+  'task.page_read': 'task',
   'task.submitted': 'task',
   'task.checked': 'task',
   'task.accepted': 'task',
@@ -733,6 +739,8 @@ export const TASK_EVENT_RULES: Readonly<
   'task.claimed': { from: ['queued'], to: 'running' },
   // 接手（add-bot-connect D11）：只换领取编号，状态不变。卡住时只有等点头的能换，由账本核（add-conversation D11）。
   'task.reclaimed': { from: ['running', 'blocked'], to: 'unchanged' },
+  // 卡住了、交上去等验收时，领取仍有效，读到也记。
+  'task.page_read': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.submitted': { from: ['running'], to: 'verifying' },
   'task.checked': { from: ['verifying'], to: 'unchanged' },
   'task.accepted': { from: ['verifying'], to: 'done' },

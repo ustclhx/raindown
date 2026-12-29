@@ -17,18 +17,22 @@ import {
   canSeeTask,
   checkAssignee,
   checkContractSecrets,
+  checkDeliverableSpec,
   claimId as claimIdSchema,
   claimNextRequest,
   claimTaskRequest,
   collectProblems,
   containsSpecSecret,
   createDeliveryTaskRequest,
+  DEFAULT_DELIVERABLE_NAME,
   DELIVERY_GOAL_MAX,
   type DecideTaskData,
+  type DeliverableLoadOptions,
   type DeliveryContract,
   type DeliveryRecord,
   type DeliveryReportData,
   type DeliveryReportRequest,
+  deliverableVersion,
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
@@ -59,7 +63,9 @@ import {
   loadPrincipal,
   loadPrincipalSync,
   localDate,
+  lostPinnedPages,
   matchPolicyRules,
+  mustRead,
   type NormalizedSheet,
   normalizeSheet,
   ok,
@@ -67,13 +73,19 @@ import {
   type PermitRole,
   type PermitTask,
   type PinnedDeliverable,
+  type PinnedPage,
+  type PinnedPlaybook,
   type PlatformAnswer,
   PROTOCOL_ERRORS,
   type Principal,
   type Provenance,
+  pageNeeds,
   parseRoleActor,
   permits,
+  pinnedPageText,
+  pinnedRefs,
   planWake,
+  playbookOf,
   policiesAtCreate,
   quotedCapability,
   type RegisteredSecrets,
@@ -110,6 +122,7 @@ import {
   trialResult,
   USER_ACTOR,
   unknownDeliverable,
+  unreadablePages,
   visibilityOfTask,
   workspaceProblemText,
 } from '@raindown/core'
@@ -118,8 +131,9 @@ import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
-import { talkRoom, talkTask } from '../ledger/brief-room.ts'
+import { playbookRoom, talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
+import { knowledgeIn, pagesOf, unreadPages } from '../ledger/page-reads.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey, taskKeyPrefix } from '../ledger/task-rules.ts'
@@ -195,6 +209,7 @@ export type DeliveryLedger = Pick<
   | 'submissionSettlement'
   | 'openAutomationTask'
   | 'taskEvents'
+  | 'latestTaskEvent'
   | 'trialRun'
   | 'evidenceAttempts'
   | 'taskObservation'
@@ -659,11 +674,13 @@ export const permitRoleOf = (p: Principal): PermitRole => ({
 })
 
 /**
- * 判定用到的任务字段（D11）：只读、外部内容累计（取自 `taskObservation`）、试单部位、审查任务被审结果单的交单人。
+ * 判定用到的任务字段（D11）：只读、外部内容累计（取自 `taskObservation`）、试单部位、审查任务被审结果单的交单人、
+ * 固定的页要进得了哪些项目。
  * 交付服务的领取与上报、重试的指派检查共用。
  */
 export function permitTaskFrom(
-  ledger: Pick<LedgerStore, 'taskObservation' | 'reviewOf'>,
+  ledger: Pick<LedgerStore, 'taskObservation' | 'reviewOf' | 'latestTaskEvent'>,
+  home: string,
   task: TaskView,
 ): PermitTask {
   const marks = ledger.taskObservation(task.id)
@@ -673,6 +690,7 @@ export function permitTaskFrom(
     external: marks?.external != null,
     trial: task.contract.trial?.part ?? null,
     review_submitter: ledger.reviewOf(task.id)?.submitted_by ?? null,
+    pages: pagesOf(ledger, home, task.id),
   }
 }
 
@@ -685,6 +703,8 @@ const PERMIT_HOLDER_TEXT: Record<PermitCode, string> = {
   readonly_task: `这张任务只读，开了${quotedCapability('task_create')}这类动手能力的角色不能领或继续处理。请停手，由使用者接管或改派`,
   review_conflict:
     '这是一张审查任务，被审的结果单是你交的，不能由你来审。请停手，由使用者改派给别人',
+  pages_unreadable:
+    '这张任务要用的页，有的你现在读不到，不能领，也不能交新的结果。手上正在做的，用 status: "blocked" 报卡住，由使用者处理',
 }
 
 export const permitFailure = (code: PermitCode): Result<never> =>
@@ -693,12 +713,17 @@ export const permitFailure = (code: PermitCode): Result<never> =>
 /** 指派被拒（建任务、重试、换手转给，D11）：错误码与领取相同，说明写怎么改。 */
 export const assigneeFailure = (
   code: PermitCode | 'role_not_authorized',
-  roleId: string,
-): Result<never> =>
-  fail('failure', code, `不能指给角色 ${roleId}：${ASSIGNEE_FIX[code]}`, {
+  role: PermitRole,
+  task: PermitTask,
+): Result<never> => {
+  const pages = code === 'pages_unreadable' ? unreadablePages(role, task) : []
+  const which = pages.length === 0 ? '' : `（读不到的是 ${pages.join('、')}）`
+  return fail('failure', code, `不能指给角色 ${role.id}：${ASSIGNEE_FIX[code]}${which}`, {
     field: 'assignee',
-    role: roleId,
+    role: role.id,
+    ...(pages.length === 0 ? {} : { pages }),
   })
+}
 
 /** 把失败结果里的说明与详情中的字符串都用登记值和 `hideSecrets` 处理（服务所有失败返回前经过这里）。 */
 function hiddenFailure<T>(r: Result<T>, registered: RegisteredSecrets): Result<T> {
@@ -769,6 +794,43 @@ function rejected(problems: SheetProblem[]) {
     ].join('\n'),
     { problems },
   )
+}
+
+/** 没读过的页，和缺的字段一起列出来。 */
+const unreadProblems = (task: string, pages: readonly PinnedPage[]): SheetProblem[] =>
+  pages.map((page) => ({
+    target: 'sheet',
+    field: null,
+    code: 'missing',
+    label: '要先读的页',
+    message: `这次领取还没读过 ${pinnedPageText(page)}：先调用 kb_get ${JSON.stringify({ id: page.id, task })}，读完按它检查一遍再交`,
+  }))
+
+const pagesLost = (ids: readonly string[]): Result<never> =>
+  fail(
+    'failure',
+    'pages_unreadable',
+    `这张任务固定的页已不在知识库里：${ids.join('、')}。没有收下，请用 status: "blocked" 报卡住，由使用者处理`,
+    { pages: ids },
+  )
+
+/** 领取、重发、权限都过了，是一份新结果：先去查这几页的内容还在不在，再从头判一遍。 */
+interface PagesToCheck {
+  pages: readonly PinnedPage[]
+}
+
+/** 做法编出的交付要求固定进任务；保存以后才登记的密钥在这里拦。 */
+function pinnedSpec(
+  made: PinnedPlaybook['deliverable'],
+  options: DeliverableLoadOptions,
+): Result<PinnedDeliverable> {
+  const checked = checkDeliverableSpec(made.spec, options)
+  if (checked.ok)
+    return ok({ name: made.name, version: deliverableVersion(checked.spec), spec: checked.spec })
+  const message = `这页做法现在不能用来开单：${checked.problems.map((p) => p.message).join('；')}`
+  return fail('usage', 'invalid_arguments', message, [
+    { field: 'playbook', code: 'invalid_field', message },
+  ])
 }
 
 export function createDeliveryService(o: DeliveryServiceOptions): DeliveryService {
@@ -893,8 +955,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       ? { arrived_at: new Date(arrived).toISOString() }
       : {}
 
-  /** 判定用到的任务字段（D11）：只读、外部内容累计、试单部位、审查任务被审结果单的交单人。 */
-  const permitTaskOf = (task: DeliveryTaskView): PermitTask => permitTaskFrom(ledger, task)
+  const permitTaskOf = (task: DeliveryTaskView): PermitTask => permitTaskFrom(ledger, o.home, task)
 
   /**
    * 领取规则（D11，P4 → P3 → P2 → P9）：首次领取、重复领取、代交、提问、报卡住、报失败、交结果每次都核，
@@ -935,6 +996,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const queueOf = (caller: RoleCaller) =>
     createDeliveryQueue({
       ledger,
+      home: o.home,
       principal: (id) => (id === caller.principal.id ? caller.principal : null),
       ...(hooks === undefined ? {} : { refuse: hooks.refuse }),
     })
@@ -1406,7 +1468,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         )
       }
       const code = loaded?.ok
-        ? checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, task))
+        ? checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, o.home, task))
         : null
       const unassigned: ReturnUnassignedReason | null =
         loaded === null
@@ -1647,8 +1709,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     report(
       id: string,
       body: unknown,
-      opts: { caller: Caller; entries: ReadonlySet<string>; settle: SettleFn | null } & Arrival,
-    ): Result<DeliveryReportData>
+      opts: {
+        caller: Caller
+        entries: ReadonlySet<string>
+        settle: SettleFn | null
+        /** 固定的做法和必读页里，内容已不在仓库的；还没查过为 null。 */
+        lost: readonly string[] | null
+      } & Arrival,
+    ): Result<DeliveryReportData> | PagesToCheck
   } = {
     async createTask(body, opts) {
       let { caller } = opts
@@ -1683,6 +1751,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           { field: 'owner_sign_off' },
         )
       }
+      if (request.playbook !== undefined && request.deliverable !== undefined) {
+        const message = 'playbook 和 deliverable 只写一样：按做法做就只写 playbook'
+        return fail('usage', 'invalid_arguments', message, [
+          { field: 'playbook', code: 'invalid_field', message },
+        ])
+      }
       const readonly = request.readonly === true
       const actor = callerActor(caller)
       if (request.owner !== USER_ACTOR) {
@@ -1695,6 +1769,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       let contract: DeliveryContract = {
         kind: 'delivery',
         ...contractInput,
+        deliverable: request.deliverable ?? DEFAULT_DELIVERABLE_NAME,
         owner_sign_off: request.owner_sign_off === true,
       }
       // 结构化值（上下文、父任务、幂等键）含已登记值或高置信疑似密钥时拒绝；目标等走现有的合同检查。
@@ -1760,13 +1835,20 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 授权依据：命中的策略规则与版本固定进任务。
       const policy = policiesAtCreate(o.home)
+      const book =
+        contract.playbook === undefined
+          ? ok(undefined)
+          : playbookOf(snapshot, contract.playbook, contract.workspace)
+      if (!book.ok) return book
       // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
-      const probeSnapshot = await hubProbeSnapshot(
-        o.home,
-        contract.deliverable,
-        contract.workspace,
-        { registry, registeredSecrets },
-      )
+      // 做法里写不了 hub_probe。
+      const probeSnapshot =
+        book.data === undefined
+          ? await hubProbeSnapshot(o.home, contract.deliverable, contract.workspace, {
+              registry,
+              registeredSecrets,
+            })
+          : ok(null)
       if (!probeSnapshot.ok) return probeSnapshot
       if (opts.recheck) {
         const current = await opts.recheck()
@@ -1789,15 +1871,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           return scope.ok ? target : scope
         }
         assigned = target.data
-        // 指派时就按领取规则检查（D11），不等到领取才失败。
-        const code = checkAssignee(permitRoleOf(assigned), {
-          workspace: contract.workspace,
-          readonly,
-          external: false,
-          trial: null,
-          review_submitter: null,
-        })
-        if (code !== null) return assigneeFailure(code, assigned.id)
       }
 
       if (o.stopping?.()) return fail('retryable', 'hub_busy', '中枢正在停止，请稍后再建任务')
@@ -1828,10 +1901,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         }
         if (isTrial(parent)) return trialParent()
       }
-      const pinned = loadDeliverable(o.home, contract.deliverable, {
-        registry,
-        registeredSecrets,
-      })
+      const pinned =
+        book.data === undefined
+          ? loadDeliverable(o.home, contract.deliverable, { registry, registeredSecrets })
+          : pinnedSpec(book.data.deliverable, { registry, registeredSecrets })
       if (!pinned.ok) {
         return caller.kind === 'user'
           ? pinned
@@ -1852,8 +1925,23 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           caller.kind === 'role'
             ? { kind: 'role', workspaces: caller.principal.workspaces }
             : { kind: 'user' },
+        ...(book.data === undefined ? {} : { book: book.data }),
       })
       if (!fixed.ok) return fixed
+      // 指派时就按领取规则检查（D11），不等到领取才失败。
+      if (assigned !== null) {
+        const target: PermitTask = {
+          workspace: contract.workspace,
+          readonly,
+          external: false,
+          trial: null,
+          review_submitter: null,
+          pages: pageNeeds(o.home, pinnedRefs(fixed.data)),
+        }
+        const role = permitRoleOf(assigned)
+        const code = checkAssignee(role, target)
+        if (code !== null) return assigneeFailure(code, role, target)
+      }
 
       let id = newTaskId(now())
       for (let i = 0; ledger.getTask(id) !== null; i++) {
@@ -1875,6 +1963,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             context: handed.context ?? [],
             readonly,
             title_note: null,
+            playbook: playbookRoom(fixed.data),
           },
           [],
           [],
@@ -1909,7 +1998,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         task_id: id,
         workspace: contract.workspace,
         payload: {
-          contract: stored,
+          contract: { ...stored, deliverable: pinned.data.name },
           mandate: {
             created_by: actor,
             origin: actor,
@@ -2124,8 +2213,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 到期了、清扫还没写下，也一样。
       const held = claimId === undefined ? null : ledger.activeClaim(id)
       if (held !== null && isClaimDue(held, now())) return claimInactive(held.claim_id, 'expired')
+      // 读不到固定的页时领取还在，要由它报卡住，不叫它停手。
       const permitted = permitCheck(caller, permitTaskOf(found.data))
-      if (!permitted.ok) return permitted
+      if (!permitted.ok && permitted.error.code !== 'pages_unreadable') return permitted
       const allowed = callerHookCheck(found.data, caller, 'claim')
       return allowed.ok ? ok(caller) : allowed
     },
@@ -2146,7 +2236,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 在解析上报之前：被拒的人得不到任何字段问题，也看不出以前交过什么（add-bot-connect D14）。
       const target = permitTaskOf(task)
       const permitted = permitCheck(caller, target)
-      if (!permitted.ok) return permitted
+      // 固定的页读不到只拦新结果：重发、提问、报卡住、报失败都照收（add-playbook-pages P5）。
+      if (!permitted.ok && permitted.error.code !== 'pages_unreadable') return permitted
       const allowed = callerHookCheck(task, caller, 'report', arrived)
       if (!allowed.ok) return allowed
       // 第 3 步：先只取领取编号（缺失或格式不对仍是 400），核对领取归属与是否失效之后才解析整份上报，
@@ -2426,6 +2517,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // D17 第 5 步：新提交。
       if (!active() || stale()) return inactive()
       if (!canReport) return notRunning()
+      if (!permitted.ok) return permitted
+      if (caller.kind === 'role') {
+        const pages = mustRead(knowledgeIn(events))
+        if (opts.lost === null && pages.length > 0) return { pages }
+        if (opts.lost !== null && opts.lost.length > 0) return pagesLost(opts.lost)
+      }
       const verdict = verdictBy(events, actor, report.did)
       if (verdict.kind === 'invalid') return wrongField('did', verdict.message)
       // 使用者自己交的：补的就是他的话，不用再给他看一遍。
@@ -2449,6 +2546,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const intake = runChecks('intake', spec, normalized.sheet, registry)
       const problems = [
+        ...(caller.kind === 'role' ? unreadProblems(id, unreadPages(events, claimId)) : []),
         ...collectProblems(normalized, intake, spec, { registeredSecrets }),
         ...hiddenKnowledgeProblems(report.knowledge, opts.entries),
       ]
@@ -2786,8 +2884,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             return roleNotAuthorized(target.id, task.workspace)
           }
           // 换手转给也按领取规则检查（D11）：转给领不了的角色当场拒绝。
-          const code = checkAssignee(permitRoleOf(target), permitTaskOf(task as DeliveryTaskView))
-          if (code !== null) return assigneeFailure(code, target.id)
+          const [role, needs] = [permitRoleOf(target), permitTaskOf(task as DeliveryTaskView)]
+          const code = checkAssignee(role, needs)
+          if (code !== null) return assigneeFailure(code, role, needs)
           const allowed = hookCheck(task, target, 'assign')
           if (!allowed.ok) return allowed
         }
@@ -2904,29 +3003,37 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ]
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
       const settle = await settleOf(id, body, opts.caller)
-      if ((ids.length > 0 || settle !== undefined) && opts.confirm) {
-        const same = await opts.confirm()
-        if (!same.ok) {
-          // 读不出角色文件的，说法与下面同步段里的一样：写明可以原样重交。
-          const now = callerNow(opts.caller, RESEND_LATER)
-          return now.ok ? same : now
-        }
-      }
-      // 从这里到写入没有等待。之后的判定、结算和回执里的数量都按此刻的身份。
-      const fresh = callerNow(opts.caller, RESEND_LATER)
-      if (!fresh.ok) return fresh
-      const caller = fresh.data
-      // 条目是按之前的权限读的，权限变了就不能拿来核对。
-      if (
-        ids.length > 0 &&
-        caller.kind === 'role' &&
-        opts.caller.kind === 'role' &&
-        !sameReadScope(caller.principal, opts.caller.principal)
-      ) {
-        return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
-      }
       const at = opts.at === undefined ? {} : { at: opts.at }
-      return hide(service.report(id, body, { caller, entries, settle: settle ?? null, ...at }))
+      /** 从头判一遍。`waited`：刚等待过，先再核一次交的人。 */
+      const judge = async (lost: readonly string[] | null, waited: boolean) => {
+        if (waited && opts.confirm) {
+          const same = await opts.confirm()
+          if (!same.ok) {
+            // 读不出角色文件的，说法与下面同步段里的一样：写明可以原样重交。
+            const now = callerNow(opts.caller, RESEND_LATER)
+            return now.ok ? same : now
+          }
+        }
+        // 从这里到写入没有等待。之后的判定、结算和回执里的数量都按此刻的身份。
+        const fresh = callerNow(opts.caller, RESEND_LATER)
+        if (!fresh.ok) return fresh
+        const caller = fresh.data
+        // 条目是按之前的权限读的，权限变了就不能拿来核对。
+        if (
+          ids.length > 0 &&
+          caller.kind === 'role' &&
+          opts.caller.kind === 'role' &&
+          !sameReadScope(caller.principal, opts.caller.principal)
+        ) {
+          return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
+        }
+        return service.report(id, body, { caller, entries, settle: settle ?? null, lost, ...at })
+      }
+      const first = await judge(null, ids.length > 0 || settle !== undefined)
+      if (!('pages' in first)) return hide(first)
+      const second = await judge(await lostPinnedPages(o.home, first.pages), true)
+      if ('pages' in second) return fail('failure', 'internal_error', '固定的页没有核对完')
+      return hide(second)
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),

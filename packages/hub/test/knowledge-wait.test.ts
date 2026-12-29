@@ -141,6 +141,7 @@ checks:
           return {
             state: 'ok',
             commit: 'f'.repeat(40),
+            notes: new Map(),
             norms: [
               {
                 id: 'norms/count',
@@ -166,7 +167,9 @@ checks:
                     tree: 'b'.repeat(40),
                     version: null,
                     description: '核对单据',
+                    workspace: 'ws/global',
                   },
+                  run: null,
                 },
               ],
             ]),

@@ -173,6 +173,7 @@ export async function deliveryEnv(
   const hooks = joined === undefined ? {} : { hooks: joined }
   const tasks = createTaskService({
     ledger: services,
+    home,
     ...hooks,
     principals: (id: string) => loadPrincipal(home, id),
     principalNow: principalNowFrom(home),
@@ -253,6 +254,7 @@ export async function deliveryEnv(
       {
         path: '/',
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {
+          home,
           ...(joined === undefined ? {} : { briefExtra: joined.briefExtra }),
           chat,
           ...(evidence ? { evidence } : {}),

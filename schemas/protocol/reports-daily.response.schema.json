@@ -1422,7 +1422,8 @@
                     "enum": [
                       "chat",
                       "relayed",
-                      "flow"
+                      "flow",
+                      "norm_review"
                     ]
                   }
                 }

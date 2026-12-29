@@ -95,6 +95,7 @@ const task = (over: Partial<PermitTask> = {}): PermitTask => ({
   workspace: 'ws/demo',
   readonly: false,
   external: false,
+  pages: [],
   ...over,
 })
 const asRole = (r: PermitRole) => ({ kind: 'role' as const, role: r })
@@ -165,6 +166,7 @@ describe('权限 permits（D11 表逐格）', () => {
       [
         'external_reader_limit',
         'external_task',
+        'pages_unreadable',
         'readonly_task',
         'review_conflict',
         'role_not_authorized',

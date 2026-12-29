@@ -736,7 +736,7 @@ export function mountRolePages(
       )
       const task = written.ok ? scratch.getTask(id) : null
       if (!task) return null
-      const brief = await roleBriefOf(scratch, role, task)
+      const brief = await roleBriefOf(scratch, role, task, { home: deps.home })
       if (!brief.ok) return null
       return { text: JSON.stringify(brief.data, null, 2), bytes: jsonBytes(brief.data) }
     } finally {

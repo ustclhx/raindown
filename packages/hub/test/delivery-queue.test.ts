@@ -60,6 +60,7 @@ async function setup() {
   ])
   const queue = createDeliveryQueue({
     ledger: t.store,
+    home: t.dir,
     principal: (id) => roles.get(id) ?? null,
   })
   return { store: t.store, queue, roles }

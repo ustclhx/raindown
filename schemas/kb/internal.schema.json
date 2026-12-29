@@ -240,9 +240,10 @@
             "service",
             "repo",
             "account",
+            "dataset",
             "other"
           ],
-          "description": "资源的种类：domain、service、repo、account、other"
+          "description": "资源的种类：domain、service、repo、account、dataset、other"
         }
       },
       "required": [
@@ -256,7 +257,7 @@
       ],
       "additionalProperties": {},
       "title": "资源",
-      "description": "资源：除了列出的字段，其余键随意"
+      "description": "资源：除了列出的字段，其余键随意；资料库（dataset）另必填 updates、read_with"
     },
     {
       "type": "object",

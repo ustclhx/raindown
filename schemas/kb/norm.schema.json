@@ -59,6 +59,51 @@
       },
       "description": "只适用于这些交付约定（1–20 个）；不写表示所有约定"
     },
+    "check": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "remind"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "checker": {
+              "type": "string",
+              "const": "required_fields"
+            },
+            "fields": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              }
+            }
+          },
+          "required": [
+            "checker",
+            "fields"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reviewer": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$"
+            }
+          },
+          "required": [
+            "reviewer"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "怎么核：remind 提醒，不拦；{checker: required_fields, fields: [字段名]} 由程序核；{reviewer: <角色标识>} 交结果后由这个角色核"
+    },
     "enforced_by": {
       "type": "object",
       "properties": {

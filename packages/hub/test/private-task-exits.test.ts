@@ -441,7 +441,7 @@ describe('读到一半换手', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(
       join(dir, 'SKILL.md'),
-      '---\nname: hello\ndescription: 打个招呼\n---\n固定的那一版\n',
+      `---\nname: hello\ndescription: 打个招呼\nmetadata:\n  workspace: ${WS}\n---\n固定的那一版\n`,
     )
     const brain = raindownPaths(e.home).brain
     expect((await git(brain, ['add', '-A'])).code).toBe(0)

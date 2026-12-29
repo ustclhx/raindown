@@ -1,15 +1,17 @@
 import { fail, ok, type Result } from '../result.ts'
+import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { type GitReadOptions, readFileAt, readTreeId } from './git-read.ts'
 import { classifyBrainPath, SKILL_ENTRY, SKILL_NAME_RE, skillRootOf } from './paths.ts'
 import { isSkillVersion, SKILL_FILES_MAX, type SkillHeader, validateKbFile } from './schema.ts'
 import { fitGraphemes, jsonBytes, truncateUtf8 } from './text.ts'
+import { pageVersionsAt } from './versions.ts'
 
 /**
  * 技能（add-reviewed-knowledge design D2"技能的版本"、D9、D10）：技能根判定、按提交读树编号与入口、
  * 固定记录 `{id, tree, version, description}`、任务说明里 512 字节的"技能"一节。
  *
  * 技能的内容版本是 git 里 `skills/<名>` 的**树编号**：附件改了、`SKILL.md` 没改也会变。
- * `metadata.version` 只用来显示，没写为 null。Raindown 不执行、不加载技能里的任何文件。
+ * 给人看的"第几版"按提交次数算（`versions.ts`）。Raindown 不执行、不加载技能里的任何文件。
  */
 
 export const SKILLS_SECTION_MAX_BYTES = 512
@@ -29,16 +31,18 @@ export interface SkillPin {
   id: string
   /** 固定时 `skills/<名>` 的树编号。 */
   tree: string
-  /** `metadata.version`（只用于显示），没写为 null。 */
-  version: string | null
+  /** 第几版，算不出为 null；升级前的任务是技能自己写的文字或空。 */
+  version: string | number | null
   /** 描述的短副本，不超过 200 字节，按完整字形截短。 */
   description: string
+  /** 固定时所属的项目，全局是 `ws/global`；升级前的任务没有。 */
+  workspace?: string | undefined
 }
 
 /** 任务说明里的一项（不带树编号）。 */
 export interface SkillBriefItem {
   id: string
-  version: string | null
+  version: string | number | null
   description: string
 }
 
@@ -54,11 +58,12 @@ export const skillVersionOf = (h: SkillHeader): string | null => {
   return isSkillVersion(v) ? v : null
 }
 
-/** 由技能入口的头部与树编号生成固定记录。 */
-export const pinSkill = (h: SkillHeader, tree: string): SkillPin => ({
+/** 由技能入口的头部、树编号与第几版生成固定记录。 */
+export const pinSkill = (h: SkillHeader, tree: string, version: number | null): SkillPin => ({
   id: `skills/${h.name}`,
   tree,
-  version: skillVersionOf(h),
+  version,
+  workspace: h.metadata?.workspace ?? GLOBAL_WORKSPACE_REF,
   description: truncateUtf8(h.description, SKILL_PIN_DESCRIPTION_MAX_BYTES).text,
 })
 
@@ -106,7 +111,8 @@ export async function readSkillPin(
   const parsed = validateKbFile(`${root}/${SKILL_ENTRY}`, entry.data.text)
   if (!parsed.ok || parsed.data.tier !== 'skill')
     return fail('failure', 'not_found', '没有这个技能')
-  return ok(pinSkill(parsed.data.header, tree.data))
+  const versions = await pageVersionsAt(brainDir, commit, opts)
+  return ok(pinSkill(parsed.data.header, tree.data, versions?.get(root) ?? null))
 }
 
 /** 任务说明里 `,"skills":{…}` 的字节数（含前导逗号）。 */

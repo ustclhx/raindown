@@ -112,7 +112,7 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
   const l = await tempLedger()
   cleanups.push(l.cleanup)
   const { proxy, calls } = counted(l.store)
-  const tasks = o.tasks?.(proxy) ?? createTaskService({ ledger: proxy })
+  const tasks = o.tasks?.(proxy) ?? createTaskService({ ledger: proxy, home: l.dir })
   const hits: string[] = []
   const delivery = deliveryStub(hits)
   const roleIdentity = {
@@ -138,7 +138,7 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     principals: async () => ok(o.principal ?? principal()),
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: proxy, tasks, chat: null }) },
-      { path: '/', app: createDeliveryRoutes(delivery, proxy, { chat: null }) },
+      { path: '/', app: createDeliveryRoutes(delivery, proxy, { home: l.dir, chat: null }) },
       { path: '/', app: createWorkerReportRoutes({ ledger: proxy, delivery, chat: null }) },
     ],
   })
@@ -552,7 +552,7 @@ describe('角色读详情', () => {
     const broken = () => fail('failure', 'validation_failed', '装不下')
     const w = await world({
       tasks: (s) => {
-        const real = createTaskService({ ledger: s })
+        const real = createTaskService({ ledger: s, home: tmpdir() })
         return { ...real, roleShowTask: async () => broken(), roleListTasks: broken }
       },
     })

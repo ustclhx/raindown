@@ -95,6 +95,10 @@ export const DELIVERY_CONTEXT_ITEM_MAX = 512
 /** 建交付任务时不指定约定名就用它。 */
 export const DEFAULT_DELIVERABLE_NAME = 'general'
 
+const skillName = z
+  .string()
+  .regex(SKILL_NAME_RE, '技能名只能用小写字母、数字和单个连字符，1–64 字符')
+
 /** 交付合同除 `kind` 外的字段；建交付任务请求（protocol.ts）从它派生。 */
 export const deliveryContractShape = {
   goal: z.string().trim().min(1).max(DELIVERY_GOAL_MAX).meta({ description: '任务目标' }),
@@ -104,6 +108,10 @@ export const deliveryContractShape = {
       '负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）',
   }),
   deliverable: deliverableName.meta({ description: '交付约定名；副本与版本由中枢固定进任务' }),
+  playbook: skillName.optional().meta({
+    description:
+      '按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选',
+  }),
   context: z
     .array(z.string().min(1).max(DELIVERY_CONTEXT_ITEM_MAX))
     .max(DELIVERY_CONTEXT_MAX_ITEMS)
@@ -121,12 +129,7 @@ export const deliveryContractShape = {
       '要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改',
   }),
   skills: z
-    .array(
-      z
-        .string()
-        .regex(SKILL_NAME_RE, '技能名只能用小写字母、数字和单个连字符，1–64 字符')
-        .meta({ description: '技能名（skills/<名> 里的 <名>）' }),
-    )
+    .array(skillName.meta({ description: '技能名（skills/<名> 里的 <名>）' }))
     .max(SKILLS_PER_TASK_MAX, `一张任务最多指定 ${SKILLS_PER_TASK_MAX} 个技能`)
     .refine((names) => new Set(names).size === names.length, '同一个技能只能写一次')
     .optional()

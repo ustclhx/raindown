@@ -675,7 +675,7 @@ export function mountTaskPages(
         : null
     // 领取规则（add-observations-and-triage D11、D12）：带不带外部内容、现在的持有人还能不能继续。
     // 持有人是此刻的领取人，待领时是指给的角色；按此刻的角色文件判，和领取、上报时同一个判断。
-    const permitTask = permitTaskFrom(ledger, task)
+    const permitTask = permitTaskFrom(ledger, deps.home, task)
     const holderId = claim?.claimant.startsWith('role:')
       ? claim.claimant.slice('role:'.length)
       : task.status === 'queued'

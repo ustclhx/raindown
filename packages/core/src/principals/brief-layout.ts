@@ -569,6 +569,8 @@ const CONTRACT_COVERED = {
   workspace: true,
   context: true,
   deliverable: true,
+  // 做法和必读页在"做法"一节。
+  playbook: true,
   // 技能在"技能"一节；要不要本人看在"谁签收"一行；试单另外判。
   skills: true,
   owner_sign_off: true,
@@ -628,6 +630,7 @@ const GAP_OF = {
   // 另加的几段里没放全的，读法写在它们自己里面。
   flow: null,
   approval: null,
+  playbook: null,
   notes: null,
   experience: 'experience',
   observation: 'history',

@@ -65,6 +65,11 @@
                   "pattern": "^[a-z][a-z0-9-]{0,47}$",
                   "description": "交付约定名；副本与版本由中枢固定进任务"
                 },
+                "playbook": {
+                  "description": "按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选",
+                  "type": "string",
+                  "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+                },
                 "context": {
                   "description": "上下文引用：brain 条目 id、文件路径或网址",
                   "maxItems": 20,
@@ -1126,6 +1131,31 @@
                     "round",
                     "inputs",
                     "missing"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "norm_review"
+                    },
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "核的是哪张任务"
+                    },
+                    "submission_id": {
+                      "type": "string",
+                      "pattern": "^s-[0-9a-f]{16}$",
+                      "description": "结果单的提交编号，由中枢在交结果时生成"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "task",
+                    "submission_id"
                   ],
                   "additionalProperties": false
                 }
