@@ -12,7 +12,7 @@
 
 1 合并后 2、3、4 同时开。**5.4 之前不部署**。
 
-开工前：`remove-managed-dispatch`、`add-conversation` 归档后，把每条 MODIFIED 和现文再对一次，重跑 `openspec validate add-playbook-pages --strict`。
+代码已经是 `remove-managed-dispatch`、`add-conversation` 做完的样子，不用等它们归档就能开工；归档本变更之前，要等它们先归档，再把每条 MODIFIED 和现文对一次，重跑 `openspec validate add-playbook-pages --strict`。
 
 每组合并的条件：`bun test`、`bun run lint`、`bun run typecheck`、`bun run schemas:check` 全过；对应的每个 Scenario 都有测试，合并请求列出对照；只用临时 `RAINDOWN_HOME` 和虚构名字。
 
