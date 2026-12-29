@@ -47,6 +47,10 @@ export const WAKE_TRIGGER_EVENTS = [
   // 对话（add-conversation D14）：说了一句，或回完一轮还有在等的。
   'chat.sent',
   'chat.ended',
+  // 运行的事告诉总入口（add-playbook-flows F7）：停下来等本人、结束、没开成。
+  'flow.paused',
+  'flow.ended',
+  'flow.missed',
 ] as const
 export type WakeTriggerEvent = (typeof WAKE_TRIGGER_EVENTS)[number]
 
@@ -70,7 +74,7 @@ export const wakeRecentRecord = z
       .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
       .max(WAKE_RECENT_TRIGGERS_MAX)
       .meta({
-        description: `触发它的事件类型与任务编号（对话是那一轮的编号），最多 ${WAKE_RECENT_TRIGGERS_MAX} 个`,
+        description: `触发它的事件类型与任务编号（对话是那一轮的，运行是那一次的），最多 ${WAKE_RECENT_TRIGGERS_MAX} 个`,
       }),
     more_triggers: z
       .number()
@@ -82,6 +86,8 @@ export const wakeRecentRecord = z
 /** 触发它的是一轮对话，不是任务。 */
 export const isChatTrigger = (t: { event: WakeTriggerEvent }): boolean =>
   t.event === 'chat.sent' || t.event === 'chat.ended'
+/** 触发它的是一次运行，或者一次没开成的。 */
+export const isRunTrigger = (t: { event: WakeTriggerEvent }): boolean => t.event.startsWith('flow.')
 export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
 /** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能用（不是合格网址或不能放进请求头）。 */

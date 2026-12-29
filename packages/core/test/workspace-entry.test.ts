@@ -24,14 +24,14 @@ import {
   readWorkspaceEntrySync,
   saveWorkspaceEntry,
   WORKSPACE_FILE_MAX_BYTES,
-  type WorkspaceEntry,
+  type WorkspaceEntryNext,
 } from '../src/index.ts'
 
 /** 项目文件里的总入口（add-conversation 4.1）：只改 `entry` 那一段，别的一个字节不动。 */
 
 setDefaultTimeout(20_000)
 
-const NEW: WorkspaceEntry = { role: 'demo-bot', can_send_to: ['aa', 'cc'], deliverable: 'general' }
+const NEW: WorkspaceEntryNext = { role: 'demo-bot', can_send_to: ['aa', 'cc'], playbook: 'weekly' }
 const BASE = `# 最上面
 id: demo-app
 kind: product   # 种类
@@ -86,9 +86,7 @@ describe('改原文', () => {
         expect(set.endsWith(tail.trimStart())).toBe(true)
       }
       const after = parse(set)
-      // 约定写的就是缺省的，没写过就不添。
       expect({
-        deliverable: 'general',
         ...after.entry,
         can_send_to: after.entry.can_send_to.toSorted(),
       }).toEqual({
@@ -176,7 +174,7 @@ async function setup(text = VALID, name = 'demo-app.yaml') {
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x')
   const read = () => readWorkspaceEntrySync(home, REF)
   const save = (
-    next: WorkspaceEntry | null,
+    next: WorkspaceEntryNext | null,
     seen = read()?.version ?? '',
     check = () => ok(null),
   ) => saveWorkspaceEntry(home, REF, next, seen, check)
@@ -184,19 +182,19 @@ async function setup(text = VALID, name = 'demo-app.yaml') {
 }
 
 describe('只改变的那个值', () => {
-  const put = (entry: string, next: WorkspaceEntry) => {
+  const put = (entry: string, next: WorkspaceEntryNext) => {
     const out = editWorkspaceEntry(withEntry(`${entry}\n`), next)
     return out === null ? null : out.slice(withEntry('').indexOf('\n# 仓库')).split('\n\n# 仓库')[0]
   }
   test('没变就一个字节不动：引号、注释、写着缺省的、名单换了次序', () => {
     for (const [entry, next] of [
       ['entry: {role: "aa"} # IMPORTANT', { role: 'aa' }],
-      ['entry: {role: aa, paused: false}', { role: 'aa', deliverable: 'general' }],
+      ['entry: {role: aa, paused: false}', { role: 'aa' }],
       [
         'entry:\n  role: "aa"\n  can_send_to: [bb, "cc"] # 两个',
         { role: 'aa', can_send_to: ['cc', 'bb'] },
       ],
-    ] as [string, WorkspaceEntry][])
+    ] as [string, WorkspaceEntryNext][])
       expect(put(entry, next)).toBe(entry)
     expect(editWorkspaceEntry('{id: a, entry: {role: aa}}', { role: 'aa' })).toBe(
       '{id: a, entry: {role: aa}}',
@@ -212,10 +210,28 @@ describe('只改变的那个值', () => {
       [{ ...all, can_send_to: ['cc'] }, from.replace("bb, 'cc'", "'cc'")],
       [{ ...all, can_send_to: ['bb', 'ee'] }, from.replace("'cc'", 'ee')],
       [{ ...all, can_send_to: ['ee'] }, from.replace("bb, 'cc'", 'ee')],
-      [{ ...all, deliverable: 'other' }, from.replace('true}', 'true, deliverable: other}')],
+      [{ ...all, playbook: 'other' }, from.replace('true}', 'true, playbook: other}')],
       [{ role: 'aa', paused: true }, from.replace("can_send_to: [bb, 'cc'], ", '')],
-    ] as [WorkspaceEntry, string][])
+    ] as [WorkspaceEntryNext, string][])
       expect(put(from, next)).toBe(want)
+  })
+
+  test('保存时去掉升级前写的约定，连同它自己的注释；别的注释留着', () => {
+    for (const [from, want] of [
+      [
+        'entry:\n  role: aa # 谁\n  deliverable: general # 约定\n  paused: true # 停着',
+        'entry:\n  role: aa # 谁\n  paused: true # 停着',
+      ],
+      [
+        'entry: {role: aa, deliverable: design-review, paused: true} # 总',
+        'entry: {role: aa, paused: true} # 总',
+      ],
+      [
+        'entry:\n  role: aa\n  playbook: weekly\n  deliverable: general\n  paused: true',
+        'entry:\n  role: aa\n  paused: true',
+      ],
+    ] as [string, string][])
+      expect(put(from, { role: 'aa', paused: true })).toBe(want)
   })
 
   test('留不住注释、写成引用的整段：不改', () => {

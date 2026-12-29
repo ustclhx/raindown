@@ -810,7 +810,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                   {
                     role,
                     can_send_to: scope === 'all' ? null : others,
-                    deliverable: deliverable === '' ? null : deliverable,
+                    playbook: ['', 'general'].includes(deliverable) ? null : deliverable,
                     paused,
                   },
                   formValue(form, 'version') ?? '',
@@ -824,7 +824,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   onEntry('/projects/:id/entry/remove', async (c, form, ref) => {
     const r = await entry.save(
       ref,
-      { role: null, can_send_to: null, deliverable: null, paused: false },
+      { role: null, can_send_to: null, playbook: null, paused: false },
       formValue(form, 'version') ?? '',
     )
     if (r.ok) return saved(c, ref, r.data.note)

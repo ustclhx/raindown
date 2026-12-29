@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  DELIVERY_GOAL_MAX,
-  deliverablesDir,
-  ENTRY_DAILY_RELAYED_MAX,
-  editWorkspaceEntry,
-} from '@raindown/core'
+import { DELIVERY_GOAL_MAX, ENTRY_DAILY_RELAYED_MAX, editWorkspaceEntry } from '@raindown/core'
 import { createChatReal, credsOf } from './chat-real.ts'
 import { codeIn, entryRig, HERE, OTHER } from './entry-rig.ts'
 import { must } from './ledger-helpers.ts'
@@ -101,10 +96,24 @@ describe('口头交代', () => {
     expect(again.body.data).toEqual({ ...made.body.data, created: false })
   })
 
-  test('先核权限，再认重发号，最后看张数', async () => {
+  test('先核是不是总入口，再认重发号；没有旧的才看名单，最后看张数', async () => {
     const s = await start()
     const first = { goal: '第一张', idempotency_key: 'k' }
     const made = await s.relay(first)
+    // 名单改得没有它了：原样重发照样拿回来，换了内容是号用过，新派的才说不在名单里。
+    must(await s.save({ can_send_to: ['bb'] }))
+    expect((await s.nothing(() => s.relay(first))).body.data).toEqual({
+      ...made.body.data,
+      created: false,
+    })
+    for (const [more, code] of [
+      [{ ...first, goal: '换一张' }, 'idempotency_conflict'],
+      [{ ...first, goal: '长'.repeat(DELIVERY_GOAL_MAX + 1) }, 'idempotency_conflict'],
+      [{ ...first, assignee: undefined }, 'idempotency_conflict'],
+      [{}, 'invalid_arguments'],
+    ] as const)
+      expect([more, codeIn(await s.nothing(() => s.relay(more)))]).toEqual([more, code])
+    must(await s.save())
     for (let i = 1; i < ENTRY_DAILY_RELAYED_MAX; i++) madeBy(s, await s.relay())
     const again = await s.nothing(() => s.relay(first))
     expect(again.body.data.task.id).toBe(made.body.data.task.id)
@@ -154,11 +163,6 @@ describe('只有总入口能派', () => {
     })
     const file = join(s.env.home, 'config', 'workspaces', 'demo-app.yaml')
     const before = readFileSync(file, 'utf8')
-    const general = join(deliverablesDir(s.env.home), 'general.yaml')
-    writeFileSync(
-      join(deliverablesDir(s.env.home), 'plain.yaml'),
-      readFileSync(general, 'utf8').replace('name: general', 'name: plain'),
-    )
     const set = (next: Parameters<typeof editWorkspaceEntry>[1]) => () =>
       writeFileSync(file, editWorkspaceEntry(before, next) as string)
     const cases: [() => unknown, string][] = [
@@ -166,8 +170,7 @@ describe('只有总入口能派', () => {
       [set({ role: 'dd' }), 'not_entry'],
       [set({ role: 'demo-bot', paused: true }), 'not_entry'],
       [set({ role: 'demo-bot', can_send_to: ['cc'] }), 'invalid_arguments'],
-      [set({ role: 'demo-bot', deliverable: 'plain' }), 'hub_busy'],
-      [() => s.role('demo-bot', { can: [] }), 'role_unavailable'],
+      [() => s.role('demo-bot', { can: [] }), 'forbidden'],
       [() => s.role('aa', { workspaces: [OTHER] }), 'invalid_arguments'],
     ]
     for (const [change, code] of cases) {
@@ -181,15 +184,6 @@ describe('只有总入口能派', () => {
       s.role('aa', {})
     }
     madeBy(s, await s.relay())
-  })
-
-  test('约定不在了：设置写明，建不了', async () => {
-    const s = await start()
-    rmSync(join(deliverablesDir(s.env.home), 'general.yaml'), { force: true })
-    rmSync(join(deliverablesDir(s.env.home), 'general.yml'), { force: true })
-    const now = await s.entry.setting(HERE)
-    expect(now?.problem?.code).toBe('deliverable_missing')
-    expect(codeIn(await s.nothing(() => s.relay()))).toBe('not_entry')
   })
 })
 

@@ -10,7 +10,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { replaceFile } from './replace-file.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry, workspaceItems } from './schema/workspace.ts'
+import { WORKSPACE_KIND_PROBLEM, workspaceItems } from './schema/workspace.ts'
 import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import {
   editWorkspaceEntry,
@@ -18,6 +18,7 @@ import {
   readWorkspaceEntrySync,
   readWorkspaceItemsSync,
   WORKSPACE_FILE_MAX_BYTES,
+  type WorkspaceEntryNext,
   type WorkspaceEntryRead,
   type WorkspaceItemEdit,
   type WorkspaceItemsRead,
@@ -308,7 +309,7 @@ export type SavedWorkspaceEntry = WorkspaceEntryRead & { recorded: boolean }
 export const saveWorkspaceEntry = (
   home: string,
   ref: string,
-  next: WorkspaceEntry | null,
+  next: WorkspaceEntryNext | null,
   seen: string,
   check: () => Result<unknown>,
 ): Promise<Result<SavedWorkspaceEntry>> =>

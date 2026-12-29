@@ -438,6 +438,7 @@ export const WAKE_TRANSPORT_HEADERS = [
 
 export {
   isChatTrigger,
+  isRunTrigger,
   WAKE_METHODS,
   WAKE_RECENT_TRIGGERS_MAX,
   WAKE_RESULT_CODES,
@@ -555,6 +556,15 @@ export type WakeTrigger =
       seq: number
       /** 那一轮的编号（`q-…`）。 */
       task_id: string
+    }
+  | {
+      /** 告诉总入口的（add-playbook-flows F7）：`flow.paused` 是第一次停下来等本人，轮到本人看稿也算。 */
+      kind: 'run'
+      event: 'flow.paused' | 'flow.ended' | 'flow.missed'
+      seq: number
+      /** 运行的编号（`r-…`），或没开成的（`miss-…`）。 */
+      task_id: string
+      workspace: string
     }
 
 export interface WakeTarget {

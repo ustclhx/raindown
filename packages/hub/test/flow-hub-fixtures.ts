@@ -13,6 +13,7 @@ import {
   type Principal,
   raindownPaths,
   readableEntryIds,
+  type WorkspaceItemEdit,
 } from '@raindown/core'
 import { initTempHome, writeWorkspace } from '../../core/test/helpers.ts'
 import { createEntryService } from '../src/chat/entry.ts'
@@ -21,6 +22,7 @@ import { type DeliveryHooks, joinDeliveryHooks, type RoleCaller } from '../src/d
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../src/delivery/service.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
+import { createEntryView } from '../src/flows/entry-view.ts'
 import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
 import type { RunSeatView, RunView } from '../src/flows/types.ts'
 import {
@@ -49,6 +51,7 @@ import {
   type FlowPage,
   pageKnowledge,
   savePages,
+  setItem,
   setPosts,
   threeDrafts,
 } from './flow-page-fixtures.ts'
@@ -259,6 +262,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     registeredSecrets,
     now,
     refuse,
+    knowledge,
   })
   const chat = createChatService({
     ledger: store,
@@ -293,9 +297,9 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     rejections,
     credentials,
     entry,
-    approvalUrl: testApprovalUrl,
     runs: runtime,
     knowledge,
+    approvalUrl: testApprovalUrl,
   })
   const reactor = o.inbox
     ? createInboxReactor({
@@ -349,7 +353,15 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     tokens: credentials,
     principals: (id: string) => loadPrincipal(home, id),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now }) },
+      {
+        path: '/',
+        app: createTaskRoutes({
+          ...{ ledger: store, tasks, chat, now },
+          runs: createEntryView({
+            ...{ ledger: store, home, flows: runtime, tasks: delivery, entry, knowledge, now },
+          }),
+        }),
+      },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {
@@ -520,6 +532,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     setPosts(home, workspace, page.posts)
     limits = page.limits
   }
+  const change = (workspace: string, edit: WorkspaceItemEdit) => setItem(home, workspace, edit)
   /** 本人开始一次，不成的原样返回。 */
   async function tryStart(workspace: string, page: FlowPage, ask = ASK, key = `start-${keys++}`) {
     await prepare(workspace, page)
@@ -556,6 +569,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     runtime,
     service: runtime.service,
     app,
+    credentials,
     reactor,
     wake,
     tasks,
@@ -584,6 +598,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     lose,
     question,
     prepare,
+    change,
     tryStart,
     start,
     decide,

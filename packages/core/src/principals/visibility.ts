@@ -193,6 +193,13 @@ export const roleTaskListData = z
     chats: z.string().optional().meta({
       description: '有几轮对话在等你、怎么取；没有在等的、请求里没写明收得懂的不出现',
     }),
+    runs: z.array(z.string()).optional().meta({
+      description:
+        '只给总入口：正在跑的和最近 24 小时走完、停掉、没开成的，最多 5 条，每条是编号、哪一页、到哪一步或结果；按编号读详情',
+    }),
+    playbooks: z.array(z.string()).optional().meta({
+      description: '只给总入口：此刻能用来开工的做法，每条是技能名和说明，最多 10 页',
+    }),
   })
   .meta({ title: 'GET /v1/tasks（角色）', description: '角色看到的任务列表' })
 export type RoleTaskListData = z.infer<typeof roleTaskListData>
@@ -245,9 +252,40 @@ export function roleContractOf(
   }
 }
 
+// ---------- 总入口读运行（add-playbook-flows F7） ----------
+
+/** 没开成的一次按事件的序号读。 */
+export const MISSED_ID_RE = /^miss-[1-9]\d{0,14}$/
+export const missedId = (seq: number): string => `miss-${seq}`
+
+/** 总入口按编号读到的一次运行，或者一次没开成的。 */
+export const entryRunShown = z
+  .strictObject({
+    id: z.string().meta({ description: '运行的编号 `r-…`，或没开成的 `miss-…`' }),
+    workspace: workspaceRef,
+    page: z.string().meta({ description: '哪一页做法' }),
+    status: z.string().meta({ description: '到哪一步、为什么没开成，或者走完是否符合预期' }),
+    planned: z.string().optional().meta({ description: '没开成的：原定什么时候开始' }),
+    started_at: z.string().optional(),
+    ended_at: z.string().optional(),
+    ask: z.string().optional().meta({ description: '开始时写的要求，最多 200 字' }),
+    steps: z.array(z.string()).optional().meta({ description: '每步是谁、第几轮、到哪了' }),
+    why: z.array(z.string()).optional().meta({ description: '为什么停、谁为什么没做成' }),
+    result: z
+      .strictObject({
+        who: z.string(),
+        summary: z.string(),
+        fields: z.array(z.strictObject({ name: z.string(), text: z.string() })),
+      })
+      .optional()
+      .meta({ description: '走完以后的最后结果；长文只写多少字' }),
+  })
+  .meta({ title: 'GET /v1/tasks/:id（总入口读一次运行）' })
+export type EntryRunShown = z.infer<typeof entryRunShown>
+
 /**
  * 角色读任务详情的响应：任务说明、历史分页、合同（D8），工作流的任务另有长文的一页（add-flows D8）；
- * 编号是一轮对话（`q-…`）时，是翻看的一页（add-conversation D2）。
+ * 编号是一轮对话（`q-…`）时，是翻看的一页（add-conversation D2）；总入口按运行的编号读的是 `entryRunShown`。
  */
 export const roleTaskShowData = z.union([
   taskBriefSchema,
@@ -255,5 +293,6 @@ export const roleTaskShowData = z.union([
   roleTaskContract,
   chatPage,
   flowDocPage,
+  entryRunShown,
 ])
 export type RoleTaskShowData = z.infer<typeof roleTaskShowData>

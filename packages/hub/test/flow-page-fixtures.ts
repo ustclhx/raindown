@@ -7,6 +7,7 @@ import {
   knowledgeSnapshots,
   raindownPaths,
   readWorkspaceItemsSync,
+  type WorkspaceItemEdit,
 } from '@raindown/core'
 import { type Gives, pageGives, playbookText } from '../../core/test/flow-def.ts'
 import { writeText } from '../../core/test/helpers.ts'
@@ -140,12 +141,15 @@ export async function savePages(home: string, pages: readonly FlowPage[]): Promi
 
 /** 填岗位：照页面和命令行用的那个改法改项目文件。 */
 export function setPosts(home: string, workspace: string, posts: FlowPage['posts']): void {
-  for (const [item, next] of Object.entries(posts)) {
-    const read = readWorkspaceItemsSync(home, workspace)
-    const text = read && editWorkspaceItem(read.text, { section: 'posts', item, next })
-    if (read === null || text === null) throw new Error(`${workspace} 的岗位 ${item} 没改成`)
-    if (text !== read.text) writeText(join(raindownPaths(home).workspaces, read.name), text)
-  }
+  for (const [item, next] of Object.entries(posts))
+    setItem(home, workspace, { section: 'posts', item, next })
+}
+/** 改项目文件里的一项岗位或开关，照页面用的那个改法。 */
+export function setItem(home: string, workspace: string, edit: WorkspaceItemEdit): void {
+  const read = readWorkspaceItemsSync(home, workspace)
+  const text = read && editWorkspaceItem(read.text, edit)
+  if (read === null || text === null) throw new Error(`${workspace} 的 ${edit.item} 没改成`)
+  if (text !== read.text) writeText(join(raindownPaths(home).workspaces, read.name), text)
 }
 
 const taken = new Map<string, ReturnType<KnowledgeSnapshots['take']>>()

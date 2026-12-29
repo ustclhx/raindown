@@ -85,7 +85,8 @@ test('总入口用的约定写坏了和缺了：它建任务时回答一致，�
       idempotency_key: 'k1',
     })
   const absent = await ask()
-  expect(absent.body.error.code).toBe('not_entry')
+  expect(absent.body.error.code).toBe('invalid_arguments')
+  expect(absent.body.error.message).toContain('请到项目页选一页做法')
   expect(JSON.stringify(absent.body)).not.toContain('config/')
   writeFileSync(file, 'bad: [')
   expect(await ask()).toEqual(absent)

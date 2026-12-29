@@ -11,6 +11,7 @@
  *   没了、密钥没取到），能了以后再看一遍，仍按原来的时刻和编号。
  * - 没有新事也会再看一遍：名额从满变成有空 60 秒后仍有空，以及中枢启动后。
  * - 工作流的任务看轮到谁（add-flows D3，见 `flow-turns.ts`）：没轮到的不叫，也不算在等。
+ * - 运行停下、结束、没开成告诉总入口（add-playbook-flows F7，见 `entry-notices.ts`），不占名额。
  * - 停止（D11）：先停订阅、不再放新的触发，再交给发送器丢弃待发、取消在途地址请求、整组结束在途命令；
  *   之后才由中枢关账本。
  *
@@ -44,6 +45,7 @@ import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
+import { createEntryNotices } from './entry-notices.ts'
 import { createFlowTurns, type FlowTurnSource } from './flow-turns.ts'
 import {
   createWakeSender,
@@ -74,6 +76,7 @@ export type WakeLedger = Pick<
   | 'seq'
   | 'eventsBetween'
   | 'chats'
+  | 'flowRun'
 >
 
 export interface WakeServiceOptions
@@ -241,7 +244,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       ready_at <= now() ? [trigger] : [],
     )
     const held = offered.filter((t) => !early.has(t.seq) && stillHeld(role, principal, t))
-    return [...chats, ...rounds, ...held]
+    const news = offered.filter((t) => t.kind === 'run' && notices?.current(role, t) === true)
+    return [...chats, ...news, ...rounds, ...held]
   }
 
   // ---------- 对话 ----------
@@ -298,6 +302,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   /** 引起这次通知的那一轮还在不在等它。不看此刻能不能发：补发到时发不了，还在等的就停着（D14）。 */
   const stillWaiting = (role: string, t: SendTrigger): boolean => {
     if (t.kind === 'chat') return waitingTurn(role, t.seq) !== undefined
+    if (t.kind === 'run') return notices?.current(role, t) === true
     const round = ledger.taskRound(t.task_id)
     if (round === null) return heldSince(role, t)
     if (round.seq !== t.seq) return false
@@ -471,9 +476,21 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           call: (role) => sender.review(role),
         })
 
+  const notices =
+    o.flows === null
+      ? null
+      : createEntryNotices({
+          ledger,
+          flows: o.flows,
+          home: o.dataHome,
+          state,
+          call: (role, trigger) => sender.enqueue(role, trigger),
+        })
+
   const onEvent = (event: LedgerEvent) => {
     if (isChatEventType(event.type)) return reviewChats()
     if (stopped) return
+    notices?.onEvent(event)
     if (event.task_id !== undefined)
       for (const claimant of new Set(ledger.taskClaims(event.task_id).map((c) => c.claimant))) {
         const role = parseRoleActor(claimant)
