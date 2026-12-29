@@ -353,6 +353,25 @@ describe('能用的做法', () => {
     expect(full.body.error.code).toBe('dispatch_limit')
   })
 
+  test('这个项目今天剩的份数不够这一页用：不列，别的照列；第二天又有', async () => {
+    const h = await fresh()
+    await h.allow(runs)
+    await h.allow(single())
+    const names = async () => ((await list(h)).playbooks as string[]).map((x) => x.split('：')[0])
+    for (;;) {
+      const r = await h.tryStart(APP, runs)
+      if (!r.ok) {
+        expect(r.error.code).toBe('flow_limit')
+        break
+      }
+      expect(await names()).toContain('one-step')
+      await h.decide(r.data.run_id, { op: 'stop' })
+    }
+    expect(await names()).toEqual(['one-step'])
+    await h.clock.advance(24 * 3_600_000)
+    expect(await names()).toEqual([runs.id, 'one-step'])
+  })
+
   test('超过 10 页的写明还有几页、去哪里找', async () => {
     const h = await fresh()
     for (let i = 10; i < 23; i++) await h.allow(makeAndCheck('aa', 'bb', { id: `page-${i}` }))

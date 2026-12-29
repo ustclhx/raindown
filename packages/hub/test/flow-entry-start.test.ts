@@ -16,7 +16,7 @@ import { credId, roleRecord, roleSecret, writeRegistry } from './roles-fixtures.
 setDefaultTimeout(30_000)
 const bench = entryBench()
 
-/** `during(n, 做什么)`：第 n 次取完快照、还没往下走时做；`after` 是再往下走一点，正在查建页时刻时做。 */
+/** `during(n, 做什么)`：第 n 次取完快照、还没往下走时做；`after` 是再往下走，正要查建页时刻时做。 */
 async function fresh() {
   let real: KnowledgeSnapshots | undefined
   let taken = 0
@@ -28,8 +28,18 @@ async function fresh() {
       if (at !== null && taken === at.n) {
         const { run, later } = at
         at = null
-        if (later) setImmediate(run)
-        else await run()
+        if (!later) await run()
+        else if (snap.state === 'ok') {
+          // 查建页时刻从读这个提交开始。
+          let first = true
+          return Object.defineProperty({ ...snap }, 'commit', {
+            get() {
+              if (first) run()
+              first = false
+              return snap.commit
+            },
+          })
+        }
       }
       return snap
     },
