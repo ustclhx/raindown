@@ -44,6 +44,7 @@ export * from './init.ts'
 export * from './interface.ts'
 export * from './kb/access.ts'
 export * from './kb/catalogue.ts'
+export { DATASET_EXAMPLE, DATASET_SECTIONS } from './kb/dataset.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
 export {
@@ -58,7 +59,7 @@ export {
 export { rewriteHeader, splitKbText } from './kb/header-edit.ts'
 export * from './kb/knowledge.ts'
 export { bodyLinks, markdownTarget, sourceLinks, wikiTarget } from './kb/links.ts'
-export { checkText, DEFAULT_NORM_LABELS, HUMAN_CHECK_TEXT } from './kb/norms.ts'
+export { checkText, NORM_REVIEWS_MAX, normCheck } from './kb/norms.ts'
 export {
   classifyBrainPath,
   classifyEntryId,
@@ -81,6 +82,7 @@ export {
   type InternalType,
   isCurrent,
   type NormHeader,
+  normCheckRule,
   RESOURCE_KINDS,
   type ResearchHeader,
   researchHeader,

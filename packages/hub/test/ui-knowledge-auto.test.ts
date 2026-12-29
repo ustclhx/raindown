@@ -173,7 +173,7 @@ describe('建议页', () => {
 
     const norm = await proposedKb(e, CURATOR, NORM, normDoc(1))
     expect(await held(norm)).toBe(
-      '这份要你批：规范、技能、决策、计划、项目说明和账号类资源的改动都要你批。',
+      '这份要你批：规范、技能、决策、计划、项目说明、账号和资料库的改动都要你批。',
     )
     expect(e.store.getSuggestion(norm)?.state).toBe('pending')
 

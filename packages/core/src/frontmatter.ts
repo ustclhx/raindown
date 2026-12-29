@@ -9,6 +9,10 @@ export interface ParsedDocument {
 
 const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
 
+/** 开头那段 YAML 的原文；没有为 null。 */
+export const frontmatterText = (text: string): string | null =>
+  FM_RE.exec(text.replace(/^\uFEFF/, ''))?.[1] ?? null
+
 /**
  * 解析 Markdown 文件开头的 YAML frontmatter。使用 yaml 包默认的 core schema，
  * 日期保持为字符串，不会被转成 Date。

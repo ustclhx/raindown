@@ -38,12 +38,7 @@ import {
   experienceDataRef,
   packExperience,
 } from '../src/kb/experience.ts'
-import {
-  HUMAN_CHECK_TEXT,
-  NORMS_SECTION_MAX_BYTES,
-  type NormPack,
-  type NormPin,
-} from '../src/kb/norms.ts'
+import { NORMS_SECTION_MAX_BYTES, type NormPack, type NormPin } from '../src/kb/norms.ts'
 import { classifyEntryId } from '../src/kb/paths.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES, type SkillPin } from '../src/kb/skills.ts'
 import { briefPlaybook, PLAYBOOK_SECTION_MAX_BYTES } from '../src/principals/brief.ts'
@@ -342,7 +337,7 @@ const briefNorm = (n: NormPin) => ({
   version: n.version,
   effective_on: n.effective_on,
   text: n.text,
-  check: n.check.kind === 'checker' ? `由程序检查：${n.check.label}` : HUMAN_CHECK_TEXT,
+  check: n.check.kind === 'checker' ? `由程序检查：${n.check.label}` : '需要人核对',
 })
 
 /** 一组在任务说明里恰好凑满 3072 字节的规范（含转义与多字节字符），省略数取给定值。 */

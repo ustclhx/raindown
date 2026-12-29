@@ -333,6 +333,8 @@ export const PROTOCOL_ERRORS = {
   evidence_not_passed: { status: 409, kind: 'failure' },
   /** 规范合计超过 3072 字节（add-reviewed-knowledge D8）：说明是哪个项目和约定、超了多少。 */
   norm_budget_exceeded: { status: 409, kind: 'failure' },
+  /** 适用这张任务的规范有带不上的（add-playbook-pages P6）：没有建；说明与 `details.norms` 写是哪一条、怎么改。 */
+  norms_unclear: { status: 409, kind: 'failure' },
   /** 知识差异提出后，目标条目在知识库里又改过（add-reviewed-knowledge D5）：这份差异不能再批准。 */
   kb_base_changed: { status: 409, kind: 'failure' },
   // 知识写入沿用的码（D15"沿用"）在接口上的状态：提知识差异与以后的写入接口共用。

@@ -253,7 +253,7 @@ export async function validateBrain(
   })
 }
 
-/** 每类问题的条数（八类都有，没有的为 0）。 */
+/** 每类问题的条数（每一类都有，没有的为 0）。 */
 export function patrolCounts(issues: readonly PatrolIssue[]): Record<PatrolKind, number> {
   const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as Record<PatrolKind, number>
   for (const i of issues) counts[i.kind]++
@@ -459,6 +459,10 @@ const KIND_LABEL: Record<PatrolKind, { title: string; fix: string }> = {
   norm_too_long: {
     title: '规范超长（某个项目与约定的组合放不下）',
     fix: '缩短或合并规范，让每个组合合计不超过 3072 字节',
+  },
+  playbook_broken: {
+    title: '做法不能用',
+    fix: '按每一条写的改 SKILL.md 里的“怎么跑”',
   },
   broken_link: { title: '断链', fix: '改正链接，或补上被链接的条目' },
   no_source: { title: '没有出处', fix: '在 sources 里加至少一条不是外部调研的出处' },

@@ -118,7 +118,7 @@ export const emptyKbForm = (): KbFormValues => ({
   effective_on: '',
   workspace: '',
   deliverables: [],
-  check: 'human',
+  check: 'remind',
   type: '',
   sources: '',
   verified_on: '',
@@ -198,8 +198,8 @@ export function kbFormOf(
     v.effective_on = today
     v.workspace = str(header.workspace)
     v.deliverables = Array.isArray(header.deliverables) ? header.deliverables.map(str) : []
-    const by = header.enforced_by as { checker?: string } | undefined
-    v.check = by?.checker ? `checker:${by.checker}` : 'human'
+    const { check = 'remind' } = header
+    v.check = typeof check === 'string' ? check : JSON.stringify(check)
   } else if (tier === 'internal') {
     v.type = Object.hasOwn(INTERNAL_TYPE_TEXT, str(header.type))
       ? (str(header.type) as InternalTypeName)
@@ -297,6 +297,15 @@ export function measureOfForm(
   }
 }
 
+/** 怎么核：提醒是文字，另外两种在表单里是一段 JSON；读不懂的原样交给校验去说明。 */
+export function checkOfForm(s: string): unknown {
+  try {
+    return JSON.parse(s)
+  } catch {
+    return s
+  }
+}
+
 /** 版本照写；是整数就按数，不是就原样交给校验去说明。 */
 const versionOf = (s: string): number | string => (/^\d{1,16}$/.test(s.trim()) ? Number(s) : s)
 const linesOf = (s: string) =>
@@ -344,7 +353,7 @@ const FIELDS_OF: Record<string, readonly FormKey[]> = {
   aliases: ['aliases'],
   workspace: ['workspace'],
   deliverables: ['deliverables'],
-  enforced_by: ['check'],
+  check: ['check'],
   sources: ['sources'],
   verified_on: ['verified_on'],
   superseded_by: ['superseded_by'],
@@ -408,8 +417,6 @@ export function kbFileOf(
   const asked = linesOf(v.aliases)
   const aliases = asked.length > 0 ? asked : undefined
   if (tier === 'norm') {
-    const [kind, ...rest] = v.check.split(':')
-    const target = rest.join(':')
     managed = {
       title: v.title.trim(),
       summary: v.summary.trim(),
@@ -419,7 +426,8 @@ export function kbFileOf(
       owner: 'user',
       workspace: opt(v.workspace),
       deliverables: v.deliverables.length > 0 ? v.deliverables : undefined,
-      enforced_by: kind === 'checker' && target ? { checker: target } : undefined,
+      check: checkOfForm(v.check),
+      enforced_by: undefined,
     }
   } else if (tier === 'internal') {
     const type = v.type || str(current?.type)

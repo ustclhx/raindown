@@ -101,7 +101,7 @@ test('该放：新建一条笔记；在笔记、资源文末补一段', () => {
 })
 
 describe('第 1 条：只新建笔记或在文末补充', () => {
-  test('规范、技能、决策、计划、项目说明、账号类资源、新建资源', () => {
+  test('规范、技能、决策、计划、项目说明、账号和资料库、新建资源', () => {
     const of = (type: 'project' | 'plan' | 'resource' | 'decision', over = {}) =>
       doc(internalHeaderOf(type, { workspace: 'ws/demo', sources: ['task:t-1'], ...over }))
     for (const type of ['project', 'plan', 'decision'] as const)
@@ -113,6 +113,19 @@ describe('第 1 条：只新建笔记或在文末补充', () => {
     expect(reasons(created({}, { before: account, after: `${account}\n多一段\n` }))).toEqual([
       'kind_not_allowed',
     ])
+    const dataset = of('resource', {
+      resource_kind: 'dataset',
+      updates: '每天',
+      read_with: '只读账号',
+    })
+    expect(
+      reasons(created({}, { before: dataset, after: `${dataset}\n再补一条查询。\n` })),
+    ).toEqual(['kind_not_allowed'])
+    const book = (kind: string) =>
+      `---\nname: a\ndescription: 周报\n---\n\`\`\`yaml raindown-run\nkind: ${kind}\n\`\`\`\n`
+    expect(
+      reasons(created({}, { id: 'skills/a', before: book('one'), after: book('two') })),
+    ).toEqual(['kind_not_allowed'])
     expect(reasons(created({}, { after: '没有头部' }))).toEqual(['not_readable'])
   })
 

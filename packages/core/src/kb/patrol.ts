@@ -3,8 +3,15 @@ import { parseFrontmatter } from '../frontmatter.ts'
 import { dateString } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { extractLinks, type KbLink } from './links.ts'
-import { checkNormBudget, DEFAULT_NORM_LABELS, type NormRecord } from './norms.ts'
+import { checkNormBudget, missingNormFields, type NormRecord, requiredFieldsOf } from './norms.ts'
 import { type BrainPath, classifyBrainPath, type FsNodeType } from './paths.ts'
+import {
+  type Playbook,
+  parsePlaybook,
+  playbookIssues,
+  playbookProblemText,
+  playbookRefProblems,
+} from './playbook.ts'
 import {
   checkSkillFolderSize,
   isCurrent,
@@ -21,11 +28,12 @@ import {
  * 外部调研只用标识与到期日：快照对它的 `read` 永远不会被调用，输出里也没有它的标题与正文。
  */
 
-/** 八类，顺序即优先级（靠前的优先）。 */
+/** 九类，顺序即优先级（靠前的优先）。 */
 export const PATROL_KINDS = [
   'invalid',
   'legacy',
   'norm_too_long',
+  'playbook_broken',
   'broken_link',
   'no_source',
   'stale',
@@ -87,7 +95,7 @@ export interface PatrolIssue {
   kind: PatrolKind
   /** 条目标识；旧格式文件是它的路径。 */
   id: string
-  /** 同一条目同一类里区分问题的对象（断链的目标、超限的组合）。 */
+  /** 同一条目同一类里区分问题的对象（断链的目标、超限的组合、做法哪一处不对和怎么改）。 */
   target?: string
   /** sha256(类、标识、目标) 的前 12 位十六进制：同一问题两次运行相同。 */
   key: string
@@ -145,6 +153,7 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
   const present = new Set<string>()
   const entries: Entry[] = []
   const normRecords: NormRecord[] = []
+  const books = new Map<string, Playbook>()
 
   for (const { f, p } of classified) {
     if (p.kind === 'reserved' || p.kind === 'bot_archive') continue
@@ -182,6 +191,10 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
         path: f.path,
         valid: true,
       })
+      if (file.tier === 'skill') {
+        const book = parsePlaybook({ text, body: file.body, description: file.header.description })
+        if (book !== null) books.set(p.id, book)
+      }
       if (file.tier === 'norm') {
         normRecords.push({
           id: p.id,
@@ -267,6 +280,31 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
   for (const [from, links] of linksOf) {
     for (const l of links) if (l.entry !== null && l.entry.id !== from) inbound.add(l.entry.id)
   }
+  for (const book of books.values()) for (const read of book.reads) inbound.add(read.id)
+
+  // 做法不能用：写法、必读页、由程序核的规范要的字段。
+  const pageOf = (id: string) => {
+    const e = byId.get(id)
+    return e?.valid ? { workspace: homeOf(e) as string, current: isCurrent(e) } : null
+  }
+  const kinds = new Set(registry.deliverables)
+  for (const [id, book] of books) {
+    const workspace = homeOf(byId.get(id) as Entry) as string
+    const refs = playbookRefProblems({ id, workspace }, book.reads, pageOf)
+    for (const p of playbookIssues(book, refs))
+      issues.push(issueAt('playbook_broken', id, playbookProblemText(p)))
+    if (book.deliverable === null) continue
+    const { name: kind, spec } = book.deliverable
+    kinds.add(kind)
+    const work = {
+      label: id,
+      kind,
+      workspace: workspace === GLOBAL_WORKSPACE_REF ? undefined : workspace,
+      required: requiredFieldsOf(spec),
+    }
+    for (const text of missingNormFields(normRecords, work))
+      issues.push(issueAt('playbook_broken', id, text))
+  }
 
   // 断链：目标条目不在快照里、raw 文件不存在、规范里的检查器/交付约定没登记。
   for (const e of entries) {
@@ -300,14 +338,13 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
         issues.push(issueAt('broken_link', e.id, `checker:${h.enforced_by.checker}`))
       }
       for (const d of h.deliverables ?? []) {
-        if (!registry.deliverables.has(d))
-          issues.push(issueAt('broken_link', e.id, `deliverable:${d}`))
+        if (!kinds.has(d)) issues.push(issueAt('broken_link', e.id, `deliverable:${d}`))
       }
     }
   }
 
   // 规范组合超限：归到排序后第一条放不下的规范，每个组合一条。
-  for (const o of checkNormBudget(normRecords, DEFAULT_NORM_LABELS)) {
+  for (const o of checkNormBudget(normRecords)) {
     issues.push(
       issueAt('norm_too_long', o.first_unfit, `${o.workspace_label} × ${o.deliverable_label}`),
     )

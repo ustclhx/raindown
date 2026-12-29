@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
+import { loadDeliverable } from '../deliverables/load.ts'
+import { NO_REGISTERED_SECRETS } from '../deliverables/secrets.ts'
 import { type TrustedEntry, trustedEntryOf } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
@@ -25,7 +27,17 @@ import {
 import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
 import { normBudgetCheck } from '../kb/knowledge.ts'
 import { bodyLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
-import type { NormRecord } from '../kb/norms.ts'
+import {
+  missingNormFields,
+  NORM_REVIEWS_MAX,
+  type NormRecord,
+  type NormWork,
+  normCheck,
+  normCovers,
+  requiredFieldsOf,
+  reviewOverflow,
+  uncheckedFields,
+} from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import {
   type PlaybookPageFact,
@@ -501,6 +513,74 @@ const normsOf = (entries: readonly TrustedEntry[]): NormRecord[] =>
       : [],
   )
 
+/** 库里能用来开单的做法，各是哪类活、必填什么。 */
+const playbookWorks = (entries: readonly TrustedEntry[]): NormWork[] =>
+  entries.flatMap((e) => {
+    if (e.tier !== 'skill') return []
+    const { text, body, header } = e
+    const run = parsePlaybook({ text, body, description: header.description })?.deliverable
+    return run
+      ? [
+          {
+            label: `做法 ${header.name}`,
+            kind: run.name,
+            workspace: e.workspaces[0],
+            required: requiredFieldsOf(run.spec),
+          },
+        ]
+      : []
+  })
+
+/**
+ * 写下 `id` 以后，由程序核、由角色核的规范核不核得了（add-playbook-pages P6）。`entries` 是写后的全部条目。
+ * 写规范时核它管的每份约定和做法、由角色核的条数；写做法时核管着它的规范。
+ */
+function normWorkProblem(home: string, entries: readonly TrustedEntry[], id: string): Result<null> {
+  const self = entries.find((e) => e.id === id)
+  const issues: { field: string; code: string; message: string }[] = []
+  const add = (field: string, code: string, message: string) =>
+    issues.push({ field, code, message })
+  if (self?.tier === 'skill') {
+    for (const work of playbookWorks([self]))
+      for (const text of missingNormFields(normsOf(entries), work)) add('body', 'norm_fields', text)
+  } else if (self?.tier === 'norm') {
+    const { header } = self
+    if (normCheck(header).kind === 'fields') {
+      if (header.deliverables === undefined)
+        add('deliverables', 'missing_field', '由程序核的规范要写 deliverables，写明管哪几类活')
+      const books = playbookWorks(entries)
+      for (const kind of header.deliverables ?? []) {
+        const file = loadDeliverable(home, kind, { registeredSecrets: NO_REGISTERED_SECRETS })
+        if (!file.ok && file.error.code === 'invalid_deliverable')
+          add('deliverables', 'norm_fields', `交付约定 ${kind} 写坏了，核不了；请先改好它`)
+        const works: NormWork[] = [
+          ...(file.ok
+            ? [{ label: `交付约定 ${kind}`, kind, required: requiredFieldsOf(file.data.spec) }]
+            : []),
+          ...books.filter((b) => b.kind === kind && normCovers(header, b)),
+        ]
+        if (works.length === 0 && !file.ok && file.error.code !== 'invalid_deliverable')
+          add('deliverables', 'norm_fields', `没有哪份交付约定或做法叫 ${kind}，核不了`)
+        for (const work of works) {
+          const loose = uncheckedFields(header, work.required)
+          if (loose.length > 0)
+            add('check', 'norm_fields', `请先在${work.label}里加上必填的 ${loose.join('、')}`)
+        }
+      }
+    }
+    const over = reviewOverflow(normsOf(entries), id)
+    if (over !== null)
+      add(
+        'check',
+        'norm_reviews',
+        `${over.label} 由角色核的规范有 ${over.count} 条，最多 ${NORM_REVIEWS_MAX} 条；请合并几条，或改成提醒`,
+      )
+  }
+  return issues.length === 0
+    ? ok(null)
+    : fail('failure', 'validation_failed', issues.map((i) => i.message).join('；'), { issues })
+}
+
 // ---------- 引用 ----------
 
 /**
@@ -816,8 +896,8 @@ async function changeIssues(
   current: string | null,
   after: string | null,
   o: GitReadOptions,
-  /** 批准与本人直接写传 true：再查决策度量的数据源（只给本人，D1）；角色提差异不查。 */
-  owner = false,
+  /** `owner`：批准与本人直接写再查决策度量的数据源（只给本人，D1），角色提差异不查。 */
+  { owner = false, restoring = false }: { owner?: boolean; restoring?: boolean } = {},
 ): Promise<Result<null>> {
   const brain = raindownPaths(home).brain
   const ws = await loadWorkspaces(home)
@@ -834,6 +914,7 @@ async function changeIssues(
         }
       : {}),
     ownerChange: false,
+    restoring,
     head: async (path) => {
       if (head === null) return null
       const r = await textAt(brain, head, path, o)
@@ -1100,15 +1181,10 @@ async function applyChange(
     const same = plan.fingerprint(facts.data)
     if (!same.ok) return same
   }
-  const checked = await changeIssues(
-    home,
-    view.data,
-    filePath,
-    facts.data.current,
-    plan.after,
-    o,
-    true,
-  )
+  const checked = await changeIssues(home, view.data, filePath, facts.data.current, plan.after, o, {
+    owner: true,
+    restoring: plan.op === 'revert',
+  })
   if (!checked.ok) return checked
   if (plan.after !== null) {
     const refs = await kbRefsProblem(home, plan.id, plan.after, plan.reader, {
@@ -1118,6 +1194,8 @@ async function applyChange(
     })
     if (!refs.ok) return refs
   }
+  const works = normWorkProblem(home, entries, plan.id)
+  if (!works.ok) return works
   if (classifyBrainPath(filePath).kind === 'norm') {
     const budget = normBudgetCheck(normsOf(entries))
     if (!budget.ok) return budget

@@ -16,9 +16,15 @@ import { countSkillFiles, pathReadable, scanBrain, trustedEntryOf } from '../ent
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { datasetProblems } from '../kb/dataset.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
 import { entryIdToPath, skillRootOf } from '../kb/paths.ts'
-import { checkSkillFolderSize, type KbIssue, validateKbFile } from '../kb/schema.ts'
+import {
+  checkSkillFolderSize,
+  type KbIssue,
+  NORM_CHECK_TEXT,
+  validateKbFile,
+} from '../kb/schema.ts'
 import { supersededProblem } from '../kb/superseded.ts'
 import {
   measureSourceProblem,
@@ -232,6 +238,8 @@ export interface EntryCheckContext {
   exists: (path: string) => Promise<boolean>
   skillFileCount: (root: string) => Promise<number>
   ownerChange: boolean
+  /** 退回以前的内容：旧规范没写怎么核也放行。 */
+  restoring?: boolean
   /**
    * 读决策度量指向的数据源（不存在或读不出为 null）。只有本人写入与批准知识差异的路径提供；
    * 不提供就不查（角色提差异时不能从说明里打听数据源，add-decision-outcomes D1）。
@@ -262,6 +270,9 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       if (!size.ok && p.after !== null) at(path, '', 'invalid_file', size.error.message)
     }
     if (p.after === null) continue
+    // 头部不对时也查，缺的一次列全。
+    if (path.startsWith('internal/'))
+      for (const d of datasetProblems(p.after)) at(path, d.field, 'dataset', d.message)
     const checked = validateKbFile(path, p.after)
     if (!checked.ok) {
       const list = (checked.error.details as { issues?: KbIssue[] } | undefined)?.issues
@@ -286,6 +297,17 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     }
     if (file.tier === 'research') continue
     const header = file.header as Record<string, unknown>
+    if (file.tier === 'norm' && ctx.restoring !== true) {
+      if (file.header.enforced_by !== undefined)
+        at(
+          path,
+          'enforced_by',
+          'invalid_field',
+          `enforced_by 不再使用，请删掉它，改写 check。${NORM_CHECK_TEXT}`,
+        )
+      else if (file.header.check === undefined)
+        at(path, 'check', 'missing_field', `规范要写明怎么核。${NORM_CHECK_TEXT}`)
+    }
     const ws = workspaceOf(path, header)
     if (typeof ws === 'string') {
       const defined = ctx.workspaces.get(ws)

@@ -13,19 +13,21 @@ import {
   type TreeEntry,
 } from './git-read.ts'
 import {
+  type BrokenNorm,
+  brokenNorm,
   checkNormBudget,
-  DEFAULT_NORM_LABELS,
   NORMS_SECTION_MAX_BYTES,
-  type NormLabels,
   type NormPin,
   type NormRecord,
   normBudgetMessage,
   normsSectionBytes,
   packNorms,
+  requiredFieldsOf,
 } from './norms.ts'
 import {
   classifyBrainPath,
   classifyEntryId,
+  pathToEntryId,
   SKILL_ENTRY,
   SKILL_NAME_RE,
   TIER_DIRS,
@@ -48,7 +50,7 @@ import { pageVersionsAt } from './versions.ts'
  * 规范与技能随任务固定（add-reviewed-knowledge design D8、D9、D15）。
  *
  * - **快照**：中枢在建任务的同步写段之前 `await` 一份按 `brain` 当前提交解析好的快照（规范集合、技能记录）。
- *   只缓存解析结果、按提交号缓存；生效日期、是否适用、检查器是否登记每次建任务时现判。
+ *   只缓存解析结果、按提交号缓存；生效日期、是否适用、交付要求里哪些必填每次建任务时现判。
  * - **固定**：同步段里用 `taskKnowledgeOf` 从快照构造 `task.created.knowledge`，以取快照那一刻的提交为准，
  *   不重取、不循环核对。快照只固定知识内容，不固定调用方资格与任务状态：等待之后照常按现状复核。
  * - **出口**：提交号、树编号、正文摘要只给本人；给别的读者一律用 `publicTaskKnowledge`。
@@ -315,6 +317,8 @@ export type KnowledgeSnapshot =
       commit: string | null
       /** 这个提交里格式合法的规范（不看日期与适用）。 */
       norms: readonly NormRecord[]
+      /** 这个提交里写坏了的规范。 */
+      norms_broken: readonly BrokenNorm[]
       skills: ReadonlyMap<string, KnowledgeSkill>
       /** 这个提交里格式合法的内部知识，键是标识。 */
       notes: ReadonlyMap<string, KnowledgeNote>
@@ -342,7 +346,7 @@ function skillTreeOk(
 }
 
 /**
- * 按某个提交解析规范与技能（只读：列树、按提交读文件，经 `git-read.ts`）。格式不合法的规范不进集合；
+ * 按某个提交解析规范与技能（只读：列树、按提交读文件，经 `git-read.ts`）。格式不合法的规范另记在 `norms_broken`；
  * 技能文件夹不合法时记下名字与项目（项目读不出为 null）但没有固定记录。git 读不出时返回失败。
  */
 export async function readKnowledgeAt(
@@ -354,7 +358,7 @@ export async function readKnowledgeAt(
   if (!listed.ok) return listed
   const { tree: entries, blobs } = listed.data
   const normPaths = entries.filter(
-    (e) => e.type === 'blob' && e.allowed && classifyBrainPath(e.path).kind === 'norm',
+    (e) => e.type !== 'tree' && classifyBrainPath(e.path).kind === 'norm',
   )
 
   const roots = entries.filter(
@@ -365,11 +369,20 @@ export async function readKnowledgeAt(
       SKILL_NAME_RE.test(e.path.slice(TIER_DIRS.skill.length + 1)),
   )
   const norms: NormRecord[] = []
-  for (const { path, oid } of normPaths) {
-    const bytes = blobs.get(oid)
-    if (!bytes) continue
+  const norms_broken: BrokenNorm[] = []
+  for (const { path, oid, allowed } of normPaths) {
+    const id = pathToEntryId(path) as string
+    const bytes = allowed ? blobs.get(oid) : undefined
+    if (!bytes) {
+      norms_broken.push(brokenNorm(id, '', '它不是普通文件，请换成普通的文件'))
+      continue
+    }
     const parsed = validateKbFile(path, bytes)
-    if (!parsed.ok || parsed.data.tier !== 'norm') continue
+    if (!parsed.ok) {
+      norms_broken.push(brokenNorm(id, bytes.toString('utf8'), parsed.error.message))
+      continue
+    }
+    if (parsed.data.tier !== 'norm') continue
     norms.push({
       id: parsed.data.id,
       header: parsed.data.header,
@@ -440,7 +453,7 @@ export async function readKnowledgeAt(
     }
   }
   norms.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return ok({ state: 'ok', commit, norms, skills, notes })
+  return ok({ state: 'ok', commit, norms, norms_broken, skills, notes })
 }
 
 export interface KnowledgeSnapshots {
@@ -453,6 +466,7 @@ export const EMPTY_KNOWLEDGE: KnowledgeSnapshot = {
   state: 'ok',
   commit: null,
   norms: [],
+  norms_broken: [],
   skills: new Map(),
   notes: new Map(),
 }
@@ -492,7 +506,7 @@ export type KnowledgeCreator =
 
 export interface TaskKnowledgeInput {
   workspace: string
-  /** 这张任务固定的约定副本：规范按约定名判适用，检查方式按它实际用了的检查器判。 */
+  /** 这张任务固定的约定副本：规范按约定名判适用，由程序核的字段要在它的必填里。 */
   deliverable: Pick<PinnedDeliverable, 'name' | 'spec'>
   /** 中枢本地当天，`YYYY-MM-DD`。 */
   today: string
@@ -501,7 +515,6 @@ export interface TaskKnowledgeInput {
   /** 按哪页做法做（`playbookOf` 的结果）。 */
   book?: PinnedPlaybook
   creator: KnowledgeCreator
-  labels?: NormLabels
 }
 
 /** 一页能用来开单的做法：编好的交付要求，固定的做法页和必读页。 */
@@ -556,9 +569,15 @@ export function playbookOf(
   return ok({ deliverable, playbook: pin(`skills/${name}`), reads: reads.map(pin) })
 }
 
-/** 指定的技能核不了（读不到知识库）时的说明。 */
-export const SKILLS_UNAVAILABLE_MESSAGE =
-  '现在读不到知识库，核不了指定的技能；请稍后再建，或先不指定技能'
+/** 读不到知识库时，不知道要守哪些规范，本人和角色都开不了单。 */
+export const NORMS_UNAVAILABLE_MESSAGE =
+  '现在读不到知识库，没法知道这张任务要守哪些规范，请稍后再试'
+/** 规范说不清时的说明：哪一条、怎么改。 */
+export const normsUnclearMessage = (gaps: readonly { id?: string; problem: string }[]): string =>
+  `有 ${gaps.length} 条规范说不清，请先改好再来：${gaps
+    .map((g) => (g.id === undefined ? g.problem : `${g.id}：${g.problem}`))
+    .join('；')}`
+const UNPLACED_NORM = '有一条规范写坏了，看不出它管哪个项目，请使用者检查'
 export const skillMissingMessage = (name: string) => `技能 ${name} 不存在`
 
 /** 技能对建任务的人可见：本人与中枢都可见；角色要能进它所属的项目（全局技能要有 ws/global）。 */
@@ -570,20 +589,21 @@ function skillVisible(skill: KnowledgeSkill, creator: KnowledgeCreator): boolean
 /**
  * 从快照构造这张任务的 `knowledge`（D8、D9）：规范按当天、项目、约定现判适用并打包进 3072 字节；
  * 指定的技能必须在快照里、合法、全局或属于任务的项目、对建任务的人可见，否则 `invalid_arguments`
- * （对角色而言看不到与不存在相同）。读不到知识库时：没指定技能照常建（`unavailable`），指定了就拒绝。
+ * （对角色而言看不到与不存在相同）。
+ *
+ * 规范说不清（读不到知识库，或有适用的规范带不上）时，本人和角色开的拒绝；中枢自动开的照常，带不上的记进
+ * `norms_broken`。工作流开始前也用它核：`creator` 写成开始它的人。
  */
 export function taskKnowledgeOf(
   snap: KnowledgeSnapshot,
   input: TaskKnowledgeInput,
 ): Result<TaskKnowledge> {
   const names = input.skills ?? []
-  if (snap.state === 'unavailable') {
-    return names.length === 0
+  const hub = input.creator.kind === 'hub'
+  if (snap.state === 'unavailable')
+    return hub
       ? ok(UNAVAILABLE_KNOWLEDGE)
-      : fail('usage', 'invalid_arguments', SKILLS_UNAVAILABLE_MESSAGE, [
-          { field: 'skills', code: 'invalid_field', message: SKILLS_UNAVAILABLE_MESSAGE },
-        ])
-  }
+      : fail('retryable', 'hub_busy', NORMS_UNAVAILABLE_MESSAGE)
   const skills: SkillPin[] = []
   const { book } = input
   const pages = book === undefined ? [] : [book.playbook, ...book.reads].map((p) => p.id)
@@ -608,13 +628,17 @@ export function taskKnowledgeOf(
     }
     skills.push(skill.pin)
   }
-  const pack = packNorms(snap.norms, {
+  const pack = packNorms(snap.norms, snap.norms_broken, {
     workspace: input.workspace,
     deliverable: input.deliverable.name,
     today: input.today,
-    checkersInUse: new Set(input.deliverable.spec.checks.map((c) => c.checker)),
-    ...(input.labels ? { labels: input.labels } : {}),
+    required: requiredFieldsOf(input.deliverable.spec),
   })
+  const gaps = pack.gaps.map(({ id, problem, unplaced }) =>
+    unplaced && input.creator.kind === 'role' ? { problem: UNPLACED_NORM } : { id, problem },
+  )
+  if (!hub && gaps.length > 0)
+    return fail('failure', 'norms_unclear', normsUnclearMessage(gaps), { norms: gaps })
   return ok({
     state: 'ok',
     commit: snap.commit,
@@ -623,6 +647,9 @@ export function taskKnowledgeOf(
     skills,
     ...(book === undefined ? {} : { playbook: book.playbook }),
     ...(book === undefined || book.reads.length === 0 ? {} : { reads: book.reads }),
+    ...(pack.gaps.length === 0
+      ? {}
+      : { norms_broken: pack.gaps.map(({ id, problem }) => ({ id, problem })) }),
   })
 }
 
@@ -633,11 +660,8 @@ export function taskKnowledgeOf(
  * 有组合超过 3072 字节时返回 409 `norm_budget_exceeded`，说明超得最多的那个组合（哪个项目和约定、超了多少），
  * `details.overflows` 列出全部超了的组合。没有超的返回 `ok(null)`。
  */
-export function normBudgetCheck(
-  norms: readonly NormRecord[],
-  labels: NormLabels = DEFAULT_NORM_LABELS,
-): Result<null> {
-  const over = checkNormBudget(norms, labels)
+export function normBudgetCheck(norms: readonly NormRecord[]): Result<null> {
+  const over = checkNormBudget(norms)
   const first = over[0]
   if (first === undefined) return ok(null)
   return fail('failure', 'norm_budget_exceeded', normBudgetMessage(first), {

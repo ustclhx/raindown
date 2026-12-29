@@ -80,11 +80,12 @@ const k = (r: DailyReport): ReportKnowledge => {
 }
 
 describe('计数、key 与只计数的几类', () => {
-  test('八类都计数；keys 只列要提醒的五类，按巡检的稳定顺序；旧格式、孤页、外部调研过期只计数', () => {
+  test('每一类都计数；keys 只列要提醒的六类，按巡检的稳定顺序；旧格式、孤页、外部调研过期只计数', () => {
     const issues = [
       issue('invalid', 'internal/bad'),
       issue('legacy', 'resources/x.md'),
       issue('norm_too_long', 'norms/a', '全局 × 全部'),
+      issue('playbook_broken', 'skills/weekly', '第 5 行'),
       issue('broken_link', 'internal/a', 'internal/nope'),
       issue('no_source', 'internal/r'),
       issue('stale', 'internal/old'),
@@ -96,13 +97,14 @@ describe('计数、key 与只计数的几类', () => {
       invalid: 1,
       legacy: 1,
       norm_too_long: 1,
+      playbook_broken: 1,
       broken_link: 1,
       no_source: 1,
       stale: 1,
       orphan: 1,
       research_expired: 1,
     })
-    expect(k(r).keys).toEqual([0, 2, 3, 4, 5].map((i) => (issues[i] as PatrolIssue).key))
+    expect(k(r).keys).toEqual([0, 2, 3, 4, 5, 6].map((i) => (issues[i] as PatrolIssue).key))
     expect([k(r).truncated, k(r).new]).toEqual([false, []])
   })
 
@@ -117,6 +119,15 @@ describe('计数、key 与只计数的几类', () => {
       k(before),
     )
     expect([k(r).keys, k(r).new, r.attention]).toEqual([[], [], false])
+  })
+
+  test('升级前的日报没有“做法不能用”这一类：照样读得进，下一份也接得上', () => {
+    const r = day([], null)
+    const { playbook_broken: _none, ...counts } = k(r).counts
+    const old = { ...r, knowledge: { ...k(r), counts } }
+    expect(reportDailyPayload.safeParse(old).success).toBe(true)
+    const next = day([issue('playbook_broken', 'skills/weekly', '第 5 行')], old.knowledge)
+    expect([k(next).new.length, next.attention]).toEqual([1, true])
   })
 
   test('知识一节只有计数与 key：模式不收标题、正文、出处之类的字段', () => {

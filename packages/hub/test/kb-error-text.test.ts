@@ -35,6 +35,7 @@ const NOT_FROM_WEB: Record<string, string> = {
   invalid_actor: 'commitWrite 的操作者检查，知识写入不经过它',
   invalid_change: 'commitWrite 的参数检查，知识写入不经过它',
   forbidden: '任务建议的权限检查',
+  norms_unclear: '建任务时才有，知识写入与批驳不经过它',
   role_not_authorized: '任务建议的执行人检查',
   too_many_suggestions: '角色提建议时的名额',
   unknown_role: '任务建议的执行人检查',

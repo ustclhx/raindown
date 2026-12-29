@@ -41,10 +41,10 @@
 
 ## 2. 知识库其余
 
-- [ ] 2.1 `core/src/kb/norms.ts`、`core/src/write/`：三种 `check`、写入必填、程序核的字段、最多 8 条；删掉 `HUMAN_CHECK_TEXT`。验证：前两条规范条文的场景；标注不超过原来的字节数。
-- [ ] 2.2 `core/src/kb/knowledge.ts`：快照带上写坏的规范，给出"说得清吗、哪条说不清"的函数；`hub/src/{chat,suggestions,automation}/` 接上，本人与角色建单由第 3 组在 `service.ts` 接。验证："规范说不清时怎么开单"的场景，每个入口各一例。
-- [ ] 2.3 资料库页的校验，`core/src/write/lane.ts` 排除自动生效。验证："资料库页"场景，自动生效新增两例。
-- [ ] 2.4 `core/src/kb/patrol.ts`：做法不能用，必读页不算孤页。验证：该报、不误报各一份。
+- [x] 2.1 `core/src/kb/norms.ts`、`core/src/write/`：三种 `check`、写入必填、程序核的字段、最多 8 条；删掉 `HUMAN_CHECK_TEXT`。验证：前两条规范条文的场景；标注不超过原来的字节数。
+- [x] 2.2 `core/src/kb/knowledge.ts`：快照带上写坏的规范，给出"说得清吗、哪条说不清"的函数；`hub/src/{chat,suggestions,automation}/` 接上，本人与角色建单由第 3 组在 `service.ts` 接。验证："规范说不清时怎么开单"的场景，每个入口各一例。
+- [x] 2.3 资料库页的校验，`core/src/write/lane.ts` 排除自动生效。验证："资料库页"场景，自动生效新增两例。
+- [x] 2.4 `core/src/kb/patrol.ts`：做法不能用，必读页不算孤页。验证：该报、不误报各一份。
 
 ## 3. 规范复核
 

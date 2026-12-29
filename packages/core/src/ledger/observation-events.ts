@@ -331,6 +331,7 @@ export const REPORT_KNOWLEDGE_NEW_MAX = 50
 export const KNOWLEDGE_ALERT_KINDS = [
   'invalid',
   'norm_too_long',
+  'playbook_broken',
   'broken_link',
   'no_source',
   'stale',
@@ -344,7 +345,12 @@ const patrolIssueKey = z
 const reportPatrol = z.strictObject({
   counts: z
     .strictObject(
-      Object.fromEntries(PATROL_KINDS.map((k) => [k, count])) as Record<PatrolKind, typeof count>,
+      // 升级前的日报没有 playbook_broken。
+      Object.fromEntries(
+        PATROL_KINDS.map((k) => [k, k === 'playbook_broken' ? count.optional() : count]),
+      ) as Record<Exclude<PatrolKind, 'playbook_broken'>, typeof count> & {
+        playbook_broken: z.ZodOptional<typeof count>
+      },
     )
     .meta({ description: '每类问题的条数' }),
   keys: z
@@ -491,7 +497,7 @@ function knowledgeProblem(r: z.infer<typeof reportDailyPayload>): string | null 
   const k = reportPatrolOf(r)
   const flagged = r.attention_reasons.includes('knowledge_new')
   if (k === null) return flagged ? '没有巡检计数时不能以"知识库有新问题"提醒' : null
-  const alerts = KNOWLEDGE_ALERT_KINDS.reduce((n, kind) => n + k.counts[kind], 0)
+  const alerts = KNOWLEDGE_ALERT_KINDS.reduce((n, kind) => n + (k.counts[kind] ?? 0), 0)
   const keys = new Set(k.keys)
   if (keys.size !== k.keys.length || new Set(k.new).size !== k.new.length) return 'key 不能重复'
   if (k.truncated !== alerts > REPORT_KNOWLEDGE_KEYS_MAX) return 'truncated 要与要提醒的问题数一致'

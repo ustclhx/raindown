@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { writeResearch } from '@raindown/core'
 import { stringify } from 'yaml'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
+import type { EventInput } from '../src/index.ts'
 import { WS } from './delivery-fixtures.ts'
 import {
   BOTH,
@@ -19,6 +20,7 @@ import {
   put,
   readBrain,
 } from './kb-diff-fixtures.ts'
+import { deliveryDrafts, must } from './ledger-helpers.ts'
 import { roleSecret } from './roles-fixtures.ts'
 import { currentOf } from './shell-html.ts'
 import {
@@ -495,7 +497,7 @@ describe('同源检查与停止时不写', () => {
       version: '1',
       effective_on: '2026-12-01',
       workspace: '',
-      check: 'human',
+      check: 'remind',
     }
     const denied = await e.post('/ui/knowledge/new', fields, cross)
     expect([denied.status, existsSync(join(brainOf(e.e), 'norms/cite-sources.md'))]).toEqual([
@@ -722,12 +724,14 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     await withNorm(e)
     const git = join(brainOf(e.e), '.git')
     renameSync(git, `${git}-away`)
-    let id = ''
     try {
-      id = (await e.create()).id
+      await expect(e.create()).rejects.toThrow('读不到知识库')
     } finally {
       renameSync(`${git}-away`, git)
     }
+    // 中枢自动开的那种，照这一状态建成。
+    const id = 't-20261201-abcd'
+    must(e.store.append(deliveryDrafts(id)['task.created'] as EventInput, { actor: 'user' }))
     const page = await open(e, `/ui/tasks/${id}`)
     checks({
       说法: page.text.includes('建任务时读不到知识库，这张任务没带规范'),
