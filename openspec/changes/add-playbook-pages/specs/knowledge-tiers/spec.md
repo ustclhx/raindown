@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: 资料库页
-内部知识 SHALL 能写资料库页：`type: resource`、`resource_kind: dataset`，说明一个数据库、表格或接口怎么用。除资源原有的必填项外，头部 MUST 有 `updates`（多久更新一次，1–200 字）和 `read_with`（用什么工具或入口去读，1–500 字）；正文 MUST 有四个二级标题：里面有什么、字段、口径、常用查询，每节不能空。缺哪几样 MUST 一次列全。常用查询只是给人和 bot 看的文字，Raindown MUST NOT 执行、连接或校验它，页面写明"查询由你自己的工具执行，Raindown 没有验证过"。写入时照其他知识一样查密钥，连接串里的密码 MUST 被拒绝。它沿用资源的核实日期、过期提醒、出处、检索和权限；其他种类的资源 MUST NOT 接受 `updates` 与 `read_with` 之外的新限制，已有资源照常可读可写。
+内部知识 SHALL 能写资料库页：`type: resource`、`resource_kind: dataset`，说明一个数据库、表格或接口怎么用。除资源原有的必填项外，头部 MUST 有 `updates`（多久更新一次，1–200 字）和 `read_with`（用什么工具或入口去读，1–500 字）；正文 MUST 有五个二级标题：里面有什么、字段、口径、谁能写、常用查询，每节不能空。缺哪几样 MUST 一次列全；样例在"常用查询"里提醒写一条能检验口径的查询。常用查询只是给人和 bot 看的文字，Raindown MUST NOT 执行、连接或校验它，页面写明"查询由你自己的工具执行，Raindown 没有验证过"。写入时照其他知识一样查密钥，连接串里的密码 MUST 被拒绝。它沿用资源的核实日期、过期提醒、出处、检索和权限；其他种类的资源不受影响。
 
 #### Scenario: 写一页资料库
-- **WHEN** 本人写 `internal/orders-db`，四节和两个字段都齐，出处是"用户确认（2026-12-29）"
+- **WHEN** 本人写 `internal/orders-db`，五节和两个字段都齐，出处是"用户确认（2026-12-29）"
 - **THEN** 写入成功；`kb_search` 搜"退款口径"能找到它；能进这个项目的 bot 用 `kb_get` 读到全文
 
 #### Scenario: 缺两样
-- **WHEN** 本人写的资料库页没有 `updates`，正文没有"口径"一节
+- **WHEN** 本人写的资料库页没有 `updates`，正文没有"谁能写"一节
 - **THEN** 返回 `validation_failed`，两样一次列全
 
 #### Scenario: 查询不会被执行
