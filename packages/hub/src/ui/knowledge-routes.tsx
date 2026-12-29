@@ -851,13 +851,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   /** 还没保存的一页会怎么走；写坏了的写在正文下面。 */
   const draftOf = async (id: string, text: string) => {
     const snap = await readKbSnapshot(deps.home, today())
-    if (!snap.ok) return null
+    if (!snap.ok) return 'unavailable' as const
     const ctx = await rowContext(snap, await projectNames())
+    if (ctx.know.state !== 'ok') return 'unavailable' as const
     return playbookDraft(ctx.know, id, text, viewContext(snap, ctx))
   }
   /** 点了“先看一眼”：什么都不写，把流程、每一步和会影响哪里摆在同一张表单下面。 */
   const lookAhead = async (id: string, text: string) => {
-    const [view, impact] = [await draftOf(id, text), await impactOf(id, text)]
+    const [ahead, impact] = [await draftOf(id, text), await impactOf(id, text)]
+    const view = ahead === 'unavailable' ? null : ahead
     const bad = view === null || view.problems.length > 0
     return {
       preview: bad ? null : view,
@@ -867,9 +869,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         ? {
             code: 'validation_failed',
             message:
-              view === null
-                ? '现在看不了会怎么走：两行 ``` 之间的内容读不出来，或者现在读不到知识库。写的都还在。'
-                : '正文里有写得不对的地方，改好才看得到会怎么走。写的都还在。',
+              ahead === 'unavailable'
+                ? '现在读不到知识库，暂时看不了会怎么走。写好的内容都在，稍后再试。'
+                : view === null
+                  ? '正文里两行 ``` 之间的内容写坏了或没写全，暂时看不了会怎么走。写好的内容都在。'
+                  : '正文里有写得不对的地方，改好才看得到会怎么走。写好的内容都在。',
             problems: [],
           }
         : null,
@@ -1584,7 +1588,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     return uses
       .filter((u) => u !== null)
       .filter((u) => u.opens === 'run' || u.entry !== null)
-      .map((u) => ({ ...u, missing: u.missing.map((m) => webWording(m)) }))
+      .map((u) => ({ ...u, missing: u.missing.map((m) => ({ ...m, text: webWording(m.text) })) }))
   }
 
   /** 表单与字段表没管到的头部键：原样列出（例如资源的自定义字段、决策的度量）。 */
@@ -1812,7 +1816,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         auto: await autoLast(),
       })
     }
-    return gate.page(c, <KbEntryPage model={model} projects={await projectNames()} saved={saved} />)
+    return gate.page(
+      c,
+      <KbEntryPage
+        model={model}
+        projects={await projectNames()}
+        saved={saved}
+        showPages={c.req.query('pages') !== 'off'}
+      />,
+    )
   })
 
   app.post('/knowledge/entry/*', async (c) => {

@@ -442,7 +442,7 @@ const RoleFields: FC<{
             id="r-model"
             label="用的模型"
             limit={PRINCIPAL_MODEL_MAX}
-            help={`可以不填。工作流要求几个 bot 用不同的模型时，按这里写的名字来分，Raindown 不核实。${
+            help={`可以不填。做法里要求几个 bot 用不同的模型时，按这里写的名字来分，Raindown 不核实。${
               models.length > 0
                 ? `同一个模型，名字要写得一样，别的角色写过：${models.join('、')}。`
                 : ''
@@ -2145,7 +2145,7 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
                     <Alert variant="waiting" title="这条现在不会执行">
                       到点就开的活改写在做法里了：照
                       <TextLink href={sampleHref('daily')}>“每天检查”样例</TextLink>
-                      写一页，再到项目页打开“自己开始”。写好以后，把这条规则删掉。
+                      写一页，再到项目页打开“自己开始”。这条旧规则留着也不会执行，想删就在终端改规则文件。
                     </Alert>
                   </div>
                 ) : null}

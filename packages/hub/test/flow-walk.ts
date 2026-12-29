@@ -30,7 +30,6 @@ import { startOfLocalDay } from '../src/inbox/cadence.ts'
 import { pageRead } from '../src/ledger/page-reads.ts'
 import { unboundEvent } from '../src/ledger/unbound.ts'
 import { canvasOfRun } from '../src/ui/canvas-model.ts'
-import { taskHref } from '../src/ui/task-shared.tsx'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { type FlowTurn, wakeStatePath } from '../src/wake/state.ts'
 import {
@@ -146,8 +145,11 @@ function holderIn(events: readonly LedgerEvent[]): {
   turn: number
   /** 换给了他，他还没来取。 */
   given: boolean
+  /** 他这一轮最近一次领取，到期了也算；还没领的为 null。 */
+  claim: string | null
 } {
   let [who, turn, given] = ['', 1, false]
+  let claim: string | null = null
   for (const e of events) {
     if (e.type === 'task.created') {
       if (e.payload.contract.kind === 'delivery') who = e.payload.contract.assignee ?? ''
@@ -155,13 +157,17 @@ function holderIn(events: readonly LedgerEvent[]): {
     } else if (e.type === 'task.handed_off' && e.payload.to_claim) {
       who = e.payload.to_claim.claimant.slice('role:'.length)
       given = true
-    } else if (e.type === 'task.claimed' || e.type === 'task.reclaimed') given = false
-    else if (e.type === 'task.requeued') {
+      claim = null
+    } else if (e.type === 'task.claimed' || e.type === 'task.reclaimed') {
+      given = false
+      claim = e.payload.claim_id
+    } else if (e.type === 'task.requeued') {
+      claim = null
       if ('assignee' in e.payload && e.payload.assignee) who = e.payload.assignee
       if ('round' in e.payload) turn = e.payload.round as number
     }
   }
-  return { who, turn, given }
+  return { who, turn, given, claim }
 }
 /** 账本里的状态，图上可以写成哪几种。 */
 const SHOWN_AS: Record<TaskView['status'], Status[]> = {
@@ -653,37 +659,71 @@ async function open(base: WalkBase, seed: number) {
   }
 
   const canvas = () => canvasOfRun(view(), { titleOf: () => null, edits: [] })
-  /** 图上每一格的人、轮次、状态、读过没有，和这张任务在账本里的比。 */
+  /**
+   * 图和账本按每一格最新的那张任务两头比：账本里有的，图上要有这一格；图上写着有人在做、交了的，账本里要有这张任务。
+   * 人、轮次、状态、读过没有都从账本事件另算一遍，不用页面那一份。
+   */
   function checkCanvas(): void {
     const drawn = canvas().steps.flat()
-    for (const task of tasks()) {
+    const latest = new Map<string, TaskView>()
+    for (const id of h.store.flowTasks(run)) {
+      const task = h.store.getTask(id) as TaskView
       const at = flowBasisOf(task) as NonNullable<ReturnType<typeof flowBasisOf>>
-      const step = drawn.find((s) => s.id === at.step)
-      const seat = step?.seats.find((s) => s.href === taskHref(task.id))
-      // 不在图上的是换下来、重做前的，都已经结束。
-      if (step === undefined || seat === undefined) {
-        if (!dead(task)) bad('图和账本对不上', `${at.step}.${at.seat} 在做，图上没有`)
-        continue
+      latest.set(`${at.step}.${at.seat}`, task)
+    }
+    /** 还没轮到、重做还没轮到、不做了的：没有手上的任务。 */
+    const idle: Status[] = ['not_yet', 'cancelled', 'absent']
+    for (const [key, task] of latest) {
+      const [id = '', n = ''] = key.split('.')
+      const step = drawn.find((s) => s.id === id)
+      const seat = step?.seats[Number(n) - 1]
+      if (seat === undefined) bad('图和账本对不上', `${key} 有任务 ${task.id}，图上没有这一格`)
+      else if (idle.includes(seat.status?.status as Status) && !dead(task))
+        bad('图和账本对不上', `${key} 在做 ${task.id}，图上写没有人做`)
+    }
+    for (const step of drawn) {
+      /** 在场的每一份：谁手上的哪次领取，还没领的为 null。 */
+      const claims: { task: TaskView | undefined; claim: string | null }[] = []
+      for (const [i, seat] of step.seats.entries()) {
+        const key = `${step.id}.${i + 1}`
+        const status = seat.status?.status as Status
+        const task = latest.get(key)
+        if (status !== 'absent') claims.push({ task, claim: null })
+        if (idle.includes(status)) continue
+        if (task === undefined) {
+          bad('图和账本对不上', `图上 ${key} 写 ${status}，账本里没有这张任务`)
+          continue
+        }
+        const events = h.store.taskEvents(task.id)
+        const { who, turn, given, claim } = holderIn(events)
+        if (seat.who.split(' · ')[0] !== h.people[who]?.name)
+          bad('图和账本对不上', `${key} 是 ${who}，图上写 ${seat.who}`)
+        const round = step.seats.length > 1 ? seat.notes : [step.note]
+        if (round.includes(`第 ${turn} 轮`) !== turn > 1)
+          bad('图和账本对不上', `${key} 是第 ${turn} 轮，图上写 ${round}`)
+        if (
+          given && task.status === 'running'
+            ? status !== 'todo' && status !== 'stuck'
+            : !SHOWN_AS[task.status].includes(status)
+        )
+          bad('图和账本对不上', `${key} 是 ${task.status}，图上写 ${status}`)
+        claims[claims.length - 1] = { task, claim }
       }
-      const events = h.store.taskEvents(task.id)
-      const { who, turn, given } = holderIn(events)
-      if (!seat.who.startsWith(h.people[who]?.name ?? '没有这个人'))
-        bad('图和账本对不上', `${at.step}.${at.seat} 是 ${who}，图上写 ${seat.who}`)
-      const round = step.seats.length > 1 ? seat.notes : [step.note]
-      if (round.includes(`第 ${turn} 轮`) !== turn > 1)
-        bad('图和账本对不上', `${at.step}.${at.seat} 是第 ${turn} 轮，图上写 ${round}`)
-      const status = seat.status?.status as Status
-      if (
-        given && task.status === 'running'
-          ? status !== 'todo' && status !== 'stuck'
-          : !SHOWN_AS[task.status].includes(status)
-      )
-        bad('图和账本对不上', `${at.step}.${at.seat} 是 ${task.status}，图上写 ${status}`)
-      const claim = h.store.activeClaim(task.id)
-      if (claim === null || step.seats.length > 1) continue
-      for (const r of step.reads)
-        if ((r.state === '读过') !== (pageRead(events, claim.claim_id, r.page) !== undefined))
-          bad('图和账本对不上', `${at.step} 读 ${r.page}，图上写 ${r.state}`)
+      for (const r of step.reads) {
+        const read = claims.filter(
+          ({ task, claim }) =>
+            task && claim && pageRead(h.store.taskEvents(task.id), claim, r.page),
+        ).length
+        const want = claims.every((c) => c.claim === null)
+          ? '还没开始'
+          : read === claims.length
+            ? '读过'
+            : read === 0
+              ? '还没读'
+              : `${claims.length} 份里 ${read} 份读过`
+        if (r.state !== want)
+          bad('图和账本对不上', `${step.id} 读 ${r.page} 该写 ${want}，图上写 ${r.state}`)
+      }
     }
   }
 

@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
+  FLOW_SEATS_MAX,
   type KnowledgeSnapshot,
   type KnowledgeSnapshots,
   listPrincipals,
@@ -6,6 +8,7 @@ import {
   readWorkspaceItemsSync,
 } from '@raindown/core'
 import type { FlowService, RunSummary } from '../flows/types.ts'
+import type { CarriedDraft } from './forms.ts'
 import { type PlaybookUse, type PlaybookUseDeps, playbookUse, usableIn } from './playbook-use.ts'
 
 /** 项目页的“做法”一节要的（add-playbook-flows F3、F5）：现读，不存。 */
@@ -26,11 +29,12 @@ export interface ProjectPost {
   /** 项目文件里这一项写坏了：哪里不对。 */
   broken: string | null
 }
-/** 没保存成的一次：写好的留着。 */
+/** 没保存的一张岗位表单：选好的留着，中间空着的也照原样。 */
 export interface PostDraft {
   post: string
   who: string[]
-  message: string
+  /** 为什么没保存；只是还没点保存的为 null。 */
+  message: string | null
 }
 export interface ProjectPlaybooksModel {
   /** 照哪一版出的，保存时带回去；变了就不写。 */
@@ -41,7 +45,7 @@ export interface ProjectPlaybooksModel {
   /** 能进这个项目的 bot。 */
   people: { id: string; name: string }[]
   runs: RunSummary[]
-  draft: PostDraft | null
+  drafts: PostDraft[]
   /** 没有照做的原因。 */
   problem: string | null
 }
@@ -62,7 +66,7 @@ export async function projectPlaybooks(
     flows?: Pick<FlowService, 'preview' | 'runs'> | undefined
   },
   ref: string,
-  more: { draft?: PostDraft; problem?: string } = {},
+  more: { drafts?: PostDraft[]; problem?: string } = {},
 ): Promise<ProjectPlaybooksModel | null> {
   const items = readWorkspaceItemsSync(deps.home, ref)
   if (items === null) return null
@@ -111,7 +115,7 @@ export async function projectPlaybooks(
     }),
     people,
     runs: runs.slice(0, RUNS_SHOWN),
-    draft: more.draft ?? null,
+    drafts: more.drafts ?? [],
     problem: more.problem ?? null,
   }
 }
@@ -129,3 +133,23 @@ export function nextSwitch(
   const next = on === null ? rest : { ...rest, [what]: on }
   return Object.keys(next).length === 0 ? null : (next as PlaybookSwitch)
 }
+
+/** 岗位表单里第几个的名字：每个位置一项，中间空着的看得出来。 */
+export const placeField = (i: number) => `who_${i + 1}`
+export const PLACE_FIELDS = Array.from({ length: FLOW_SEATS_MAX }, (_, i) => placeField(i))
+export const postForm = (post: string) => `post-${post}`
+/** 别的岗位表单里选了、还没保存的；和现在一样的不算。 */
+export const carriedPosts = (
+  drafts: readonly CarriedDraft[],
+  posts: Readonly<Record<string, readonly string[]>>,
+): PostDraft[] =>
+  drafts.flatMap(({ form, fields }) => {
+    if (!form.startsWith(postForm(''))) return []
+    const post = form.slice(postForm('').length)
+    const who = trimPlaces(PLACE_FIELDS.map((name) => fields[name] ?? ''))
+    const now = Object.hasOwn(posts, post) ? posts[post] : []
+    return isDeepStrictEqual(who, now) ? [] : [{ post, who, message: null }]
+  })
+/** 去掉后面空着的几个。 */
+export const trimPlaces = (who: readonly string[]): string[] =>
+  who.slice(0, who.findLastIndex((id) => id !== '') + 1)

@@ -68,7 +68,8 @@ describe('写一页做法', () => {
         `${entry(PLAYBOOK_SAMPLES[key].name)}?saved=1`,
       ])
       const shown = await open(e, entry(PLAYBOOK_SAMPLES[key].name))
-      expect(shown.html).toContain('data-action="open-task"')
+      // 还没有哪个项目配齐人的几步做法，先不放按钮。
+      expect(shown.html.includes('data-action="open-task"')).toBe(key === 'one')
     })
   }
 
@@ -161,8 +162,10 @@ describe('做法页', () => {
     await withPage(e, 'several')
     setItems(e, STAFFED)
     const after = await open(e, entry('feature-plan'))
-    expect(block(after.html, 'data-step="draft"', '</dl>')).toContain('要由 写手dd 核')
-    expect(block(after.html, `data-use="${WS}"`, '</li>')).toContain('能看，还不能开始')
+    expect(block(after.html, 'data-step="draft"', '</dl>')).toContain(
+      '这条规范设为由 写手dd 核，分几步的做法不支持',
+    )
+    expect(block(after.html, `data-use="${WS}"`, '</li>')).toContain('还不能开始')
   })
 
   test('全局的按项目写：谁还缺人、开没开', async () => {
@@ -174,9 +177,9 @@ describe('做法页', () => {
     expect(uses.length).toBeGreaterThan(1)
     const mine = block(shown.html, `data-use="${WS}"`, '</li>')
     expect(mine).toContain('会自己开始')
-    expect(mine).toContain('总入口不能用')
+    expect(mine).not.toContain('总入口')
     const other = block(shown.html, `data-use="${uses.find((u) => u !== WS)}"`, '</li>')
-    expect(other).toContain('岗位 checker 还没有人')
+    expect(other).toContain('checker 岗位还没有人')
     expect(other).toContain('没有打开自己开始')
   })
 

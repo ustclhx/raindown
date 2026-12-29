@@ -39,8 +39,67 @@ function tidy(model: ReturnType<typeof draw>, pages = true) {
     expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= at.width && a.y + a.h <= at.height).toBe(true)
     for (const b of boxes.slice(i + 1)) expect(overlaps(a, b)).toBe(false)
   }
+  // 线不穿过任何一张卡：只在自己的两头挨着边。
+  for (const { d } of at.lines)
+    for (const s of segments(d))
+      for (const box of boxes)
+        if (overlaps(s, { x: box.x + 1, y: box.y + 1, w: box.w - 2, h: box.h - 2 }))
+          throw new Error(`线 ${d} 穿过了 ${JSON.stringify(box)}`)
+  // 每一条先后都有一条线，从那一张的右边到这一张的左边。
+  const ends = at.lines.filter((l) => l.kind === 'flow').map((l) => segments(l.d))
+  const joined = (a: Box, b: Box) =>
+    ends.some((path) => {
+      const [first, last] = [path[0], path.at(-1)]
+      return (
+        first?.from[0] === a.x + a.w &&
+        Math.abs(first.from[1] - (a.y + a.h / 2)) < 1 &&
+        last?.to[0] === b.x - 2 &&
+        Math.abs(last.to[1] - (b.y + b.h / 2)) < 1
+      )
+    })
+  const boxOf = new Map(at.cards.map((c) => [c.step.id, c.box]))
+  const last = new Set(at.cards.flatMap((c) => c.step.after))
+  for (const { step, box } of at.cards) {
+    for (const from of step.after.length === 0 ? [at.start] : step.after.map((x) => boxOf.get(x)))
+      expect([step.id, joined(from as Box, box)]).toEqual([step.id, true])
+    if (!last.has(step.id)) expect(joined(box, at.end)).toBe(true)
+  }
+  // 各走各的竖线，看得出谁接谁。
+  const lanes = ends.flatMap((path) =>
+    path.filter((s) => s.from[0] === s.to[0]).map((s) => ({ ...s, path })),
+  )
+  for (const [i, a] of lanes.entries())
+    for (const b of lanes.slice(i + 1))
+      if (a.x === b.x && a.y < b.y + b.h && b.y < a.y + a.h && !sameEnd(a.path, b.path))
+        throw new Error(`两条线叠在一起：${JSON.stringify([a.path, b.path])}`)
   return at
 }
+type Segment = Box & { from: [number, number]; to: [number, number] }
+/** 一条线拆成一段一段；横竖线只有 M、H、V 三种写法。 */
+function segments(d: string): Segment[] {
+  const out: Segment[] = []
+  let [x, y] = [0, 0]
+  for (const [, op, nums] of d.matchAll(/([MHV])([-\d. ]+)/g)) {
+    const [a, b] = (nums as string).trim().split(' ').map(Number) as [number, number]
+    const from: [number, number] = [x, y]
+    if (op === 'M') [x, y] = [a, b]
+    else if (op === 'H') x = a
+    else y = a
+    if (op === 'M') continue
+    const box = { x: Math.min(from[0], x), y: Math.min(from[1], y) }
+    out.push({ ...box, w: Math.abs(x - from[0]), h: Math.abs(y - from[1]), from, to: [x, y] })
+  }
+  return out
+}
+/** 从同一张出来、或到同一张去的，共用一段是对的。 */
+const sameEnd = (a: Segment[], b: Segment[]) =>
+  String(a[0]?.from) === String(b[0]?.from) || String(a.at(-1)?.to) === String(b.at(-1)?.to)
+
+const one = (id: string, after: string[], over = {}) => ({
+  ...{ id, post: `p-${id}`, do: `第 ${id} 件事，把前面交的都看一遍再写`, gives: doc },
+  ...(after.length === 0 ? {} : { after }),
+  ...over,
+})
 
 describe('由做法页画出流程', () => {
   test('先后、份数、岗位、退回的线、要读的几页都写着', () => {
@@ -98,13 +157,25 @@ describe('排版', () => {
     expect(bare.lines.every((l) => l.kind === 'flow')).toBe(true)
   })
 
-  test('十二步、二十份，几步同时做、跨着接：节点不重叠', () => {
-    const one = (id: string, after: string[], over = {}) => ({
-      ...{ id, post: `p-${id}`, do: `第 ${id} 件事，把前面交的都看一遍再写`, after, gives: doc },
-      ...over,
-    })
+  test('八步同时做再合成一稿', () => {
+    const ids = [...'abcdefgh']
+    tidy(draw({ kind: 'demo', steps: [...ids.map((id) => one(id, [])), one('z', ids)] }))
+  })
+
+  test('几支交叉着接、跨着接', () => {
     const steps = [
-      { ...one('a', []), after: undefined, copies: 5 },
+      ...['a', 'b', 'c'].map((id) => one(id, [])),
+      ...[one('d', ['c']), one('e', ['a']), one('f', ['b'])],
+      ...[one('g', ['e', 'a']), one('h', ['d', 'b']), one('i', ['f', 'c'])],
+      one('z', ['g', 'h', 'i', 'a']),
+    ]
+    tidy(draw({ kind: 'demo', steps }))
+    tidy(draw({ kind: 'demo', steps }), false)
+  })
+
+  test('十二步、二十份，几步同时做、跨着接：节点不重叠', () => {
+    const steps = [
+      one('a', [], { copies: 5 }),
       one('b', ['a']),
       one('c', ['b'], { copies: 4, reads: ['internal/points'] }),
       one('d', ['b'], { reads: ['internal/points'] }),
@@ -116,7 +187,7 @@ describe('排版', () => {
       one('j', ['i'], { copies: 2 }),
       one('k', ['j']),
       one('l', ['k', 'b']),
-    ].map(({ after, ...s }) => (after === undefined ? s : { ...s, after }))
+    ]
     const at = tidy(draw({ kind: 'demo', steps }))
     expect(at.cards).toHaveLength(12)
     expect(at.cards.reduce((n, c) => n + c.step.seats.length, 0)).toBe(20)
@@ -128,7 +199,7 @@ describe('排版', () => {
 
 test('读过没有：没领、没读、读了几份、都读了', () => {
   const seat = (read: string[] | null, state = 'working') => ({ read, state }) as never
-  expect(readText([seat(null), seat(null)], 'p')).toBe('还没领')
+  expect(readText([seat(null), seat(null)], 'p')).toBe('还没开始')
   expect(readText([seat([]), seat(null)], 'p')).toBe('还没读')
   expect(readText([seat(['p']), seat(null)], 'p')).toBe('2 份里 1 份读过')
   expect(readText([seat(['p']), seat(['p', 'q'])], 'p')).toBe('读过')

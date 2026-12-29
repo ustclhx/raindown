@@ -1,6 +1,13 @@
-import type { TaskView } from '@raindown/core'
+import type { RunVerdict, TaskView } from '@raindown/core'
 import type { Status } from '@raindown/ui'
-import type { FlowService, RunSeatView, RunStatus, RunView } from '../flows/types.ts'
+import type {
+  FlowService,
+  RunSeatView,
+  RunStatus,
+  RunStepView,
+  RunSummary,
+  RunView,
+} from '../flows/types.ts'
 
 /** 工作流几页共用的地址和叫法（add-flows D12）。 */
 
@@ -29,14 +36,22 @@ export const headline = (text: string, max = 60): string => {
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
 
-/** 运行的状态 → `StatusBadge` 的名字。 */
-export const RUN_BADGE = {
+const RUN_BADGE = {
   running: 'doing',
   paused: 'paused',
   your_turn: 'waiting',
-  done: 'done',
+  done: 'finished',
   stopped: 'halted',
-} as const satisfies Record<RunStatus, string>
+} as const satisfies Record<RunStatus, Status>
+const VERDICT_BADGE = {
+  as_expected: 'as_expected',
+  differs: 'differs',
+  no_expectation: 'finished',
+  no_result: 'no_result',
+} as const satisfies Record<RunVerdict, Status>
+/** 一次运行写成哪个状态：走完的写结果和预期比得怎样，列表、页头、图的终点都用它。 */
+export const runBadge = (run: Pick<RunSummary, 'status' | 'verdict'>): Status =>
+  run.verdict === null ? RUN_BADGE[run.status] : VERDICT_BADGE[run.verdict]
 
 /** 一格的状态：图上和下面的列表用同一份。 */
 const SEAT_BADGE: Record<RunSeatView['state'], { status: Status; detail?: string }> = {
@@ -55,6 +70,21 @@ export const seatBadge = (run: Pick<RunView, 'status'>, seat: RunSeatView) =>
   run.status === 'stopped' && seat.state === 'waiting'
     ? ({ status: 'cancelled' } as const)
     : SEAT_BADGE[seat.state]
+
+/** 本人看的一步：图上和下面的列表用同一份。 */
+export const ownerBadge = (
+  run: Pick<RunView, 'status'>,
+  step: Pick<RunStepView, 'state'>,
+): { status: Status } => ({
+  status:
+    step.state === 'owner_turn'
+      ? 'waiting'
+      : step.state === 'done'
+        ? 'done'
+        : run.status === 'stopped'
+          ? 'cancelled'
+          : 'not_yet',
+})
 
 /** 一张任务属于哪次运行、哪一步。 */
 export interface TaskRun {

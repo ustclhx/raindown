@@ -311,7 +311,7 @@ export const saveWorkspaceEntry = (
   ref: string,
   next: WorkspaceEntryNext | null,
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
 ): Promise<Result<SavedWorkspaceEntry>> =>
   saveWorkspacePart(home, ref, seen, check, {
     read: () => readWorkspaceEntrySync(home, ref),
@@ -326,7 +326,7 @@ export const saveWorkspaceItem = async (
   ref: string,
   edit: WorkspaceItemEdit,
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
 ): Promise<Result<WorkspaceItemsRead & { recorded: boolean }>> => {
   const [bad] =
     edit.next === null
@@ -345,7 +345,7 @@ async function saveWorkspacePart<R extends { name: string; text: string; version
   home: string,
   ref: string,
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
   o: {
     read: () => R | null
     edit: (text: string) => string | null
@@ -400,7 +400,7 @@ async function saveWorkspacePart<R extends { name: string; text: string; version
     if (now === null) return unusable()
     if (now.version !== seen)
       return changed(`${o.what}的设置刚才变了，这次没有改。下面是最新的，请看过再改`)
-    const checked = check()
+    const checked = await check()
     if (!checked.ok) return checked
     const edited = o.edit(now.text)
     if (edited === null) {

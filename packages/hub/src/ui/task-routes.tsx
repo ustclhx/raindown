@@ -104,7 +104,7 @@ import {
 import { normLinks } from './norm-links.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
 import { confirmField, stepOrder, stepWho } from './playbook-steps.ts'
-import { playbookUse, usableIn } from './playbook-use.ts'
+import { previewLacks, usableIn } from './playbook-use.ts'
 import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
@@ -203,8 +203,6 @@ const CREATE_FORM_FIELDS = new Set([
   'sign_off',
   'skills',
 ])
-/** 每个项目每页多步做法各带一项 `_seen`，比别的表单多。 */
-const NEW_TASK_PARTS_MAX = 1000
 /** 开成一次运行时带不进去的几样，在页面上叫什么。 */
 const RUN_CANNOT: Record<string, string> = {
   assignee: '指给谁',
@@ -358,19 +356,28 @@ export function mountTaskPages(
       .join('、')
   }
 
-  /** 会开成一次运行的做法，和它在每个能用的项目里的样子；写坏的另外列。 */
+  /**
+   * 会开成一次运行的做法，和它在每个能用的项目里的样子；写坏的另外列。选着的那一个组合，步骤、人和版本都取自同一份预览。
+   */
   const runChoices = async (
     know: KnowledgeSnapshot,
     refs: readonly string[],
     names: ReadonlyMap<string, string>,
+    picked: string,
   ): Promise<RunChoice[]> => {
-    if (know.state !== 'ok' || deps.flows === undefined) return []
+    const { flows } = deps
+    if (know.state !== 'ok' || flows === undefined) return []
     const all = [...know.skills.values()].map(async (skill): Promise<RunChoice[]> => {
-      const graph = playbookOk(know, skill.name) ? skill.run?.graph : null
-      if (graph == null) return []
-      const uses = await Promise.all(
-        usableIn(know, skill.name, refs).map((ws) => playbookUse(deps, know, ws, skill.name)),
+      const listed = playbookOk(know, skill.name) ? skill.run?.graph : null
+      if (listed == null) return []
+      const at = await Promise.all(
+        usableIn(know, skill.name, refs).map(async (workspace) => ({
+          workspace,
+          preview: await flows.preview(workspace, skill.name),
+        })),
       )
+      const now = at.find((x) => x.workspace === picked)?.preview
+      const graph = now?.ok ? now.data.graph : listed
       const steps = stepOrder(graph)
       return [
         {
@@ -379,21 +386,17 @@ export function mountTaskPages(
           steps: steps.map((s) => ({ id: s.id, title: s.goal, who: stepWho(s) })),
           copies: steps.reduce((n, s) => n + s.copies, 0),
           confirm: confirmField(graph),
-          at: uses.flatMap((u) =>
-            u === null
-              ? []
-              : [
-                  {
-                    workspace: u.workspace,
-                    posts: u.posts.map((p) => ({
-                      post: p.post,
-                      who: p.who.map((id) => names.get(id) || id),
-                    })),
-                    missing: u.missing,
-                    seen: u.seen,
-                  },
-                ],
-          ),
+          at: at.map(({ workspace, preview }) => ({
+            workspace,
+            posts: preview.ok
+              ? preview.data.posts.map(({ post, who }) => ({
+                  post,
+                  who: who.map((id) => names.get(id) || id),
+                }))
+              : [],
+            missing: previewLacks(preview),
+            seen: preview.ok ? preview.data.seen : null,
+          })),
         },
       ]
     })
@@ -441,7 +444,7 @@ export function mountTaskPages(
           titleOf,
         }),
       ),
-      runs: hideDeep(await runChoices(know, projects.refs, namesOf(roles))),
+      runs: hideDeep(await runChoices(know, projects.refs, namesOf(roles), values.workspace)),
       playbooks_broken: hideDeep(brokenPlaybooks(know)),
       role_names: namesOf(roles),
       skills: hideDeep(skills),
@@ -1319,62 +1322,67 @@ export function mountTaskPages(
     return task ? { task } : { res: notFound(c) }
   }
 
-  write(
-    '/tasks',
-    SMALL_FORM_MAX_BYTES,
-    async (c, form) => {
-      const values = {
-        workspace: formValue(form, 'workspace') ?? '',
-        goal: formValue(form, 'goal') ?? '',
-        deliverable: formValue(form, 'deliverable') ?? '',
-        context: formValue(form, 'context') ?? '',
-        parent: (formValue(form, 'parent') ?? '').trim(),
-        assignee: (formValue(form, 'assignee') ?? '').trim(),
-        readonly: formValue(form, 'readonly') === 'yes',
-        sign_off: formValue(form, 'sign_off') === 'yes',
-        skills: form.get('skills') ?? [],
-      }
-      // 只认表单里的这几项：带试单标记（trial）或其他不认识的项按未知字段拒绝，不建任务（D13）。
-      const unknown = [...form.keys()].filter((k) => !CREATE_FORM_FIELDS.has(k))
-      if (unknown.length > 0) {
-        const model = await newTaskModel(
-          values,
-          {
-            code: 'invalid_arguments',
-            message: `表单里有 ${unknown.length} 项不认识的内容，任务没有创建。请刷新页面后重新填写。`,
-            problems: [],
-          },
-          true,
-        )
-        return gate.page(c, <NewTaskPage model={model} />, 400)
-      }
-      const context = formLines(values.context)
-      const key = formValue(form, '_key')
-      // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口缺省的“通用”上。
-      const missing = [
-        ...(values.workspace.trim() ? [] : ['请选择项目']),
-        ...(values.goal.trim() ? [] : ['请填写目标']),
-        ...(values.deliverable.trim() ? [] : ['请选一页做法']),
-      ]
-      if (missing.length > 0) {
-        const model = await newTaskModel(
-          values,
-          { code: 'invalid_arguments', message: missing.join('；'), problems: [] },
-          true,
-        )
-        return gate.page(c, <NewTaskPage model={model} />, 400)
-      }
-      const playbook = playbookIn(values.deliverable)
-      const seen =
-        playbook === null ? undefined : seenIn(form.get('_seen') ?? [], values.workspace, playbook)
-      // 打开页面以后这一页才改成要开运行的：他看到的还是一张普通任务，先给他看。
-      const preview =
-        playbook === null || seen !== undefined
-          ? undefined
-          : await deps.flows?.preview(values.workspace, playbook)
-      const isRun = seen !== undefined || preview?.ok === true
-      const r = preview?.ok
-        ? fail('failure', 'flow_changed', '这一页刚才变了，请看过现在的样子再开始')
+  write('/tasks', SMALL_FORM_MAX_BYTES, async (c, form) => {
+    const values = {
+      workspace: formValue(form, 'workspace') ?? '',
+      goal: formValue(form, 'goal') ?? '',
+      deliverable: formValue(form, 'deliverable') ?? '',
+      context: formValue(form, 'context') ?? '',
+      parent: (formValue(form, 'parent') ?? '').trim(),
+      assignee: (formValue(form, 'assignee') ?? '').trim(),
+      readonly: formValue(form, 'readonly') === 'yes',
+      sign_off: formValue(form, 'sign_off') === 'yes',
+      skills: form.get('skills') ?? [],
+    }
+    // 只认表单里的这几项：带试单标记（trial）或其他不认识的项按未知字段拒绝，不建任务（D13）。
+    const unknown = [...form.keys()].filter((k) => !CREATE_FORM_FIELDS.has(k))
+    if (unknown.length > 0) {
+      const model = await newTaskModel(
+        values,
+        {
+          code: 'invalid_arguments',
+          message: `表单里有 ${unknown.length} 项不认识的内容，任务没有创建。请刷新页面后重新填写。`,
+          problems: [],
+        },
+        true,
+      )
+      return gate.page(c, <NewTaskPage model={model} />, 400)
+    }
+    const context = formLines(values.context)
+    const key = formValue(form, '_key')
+    // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口缺省的“通用”上。
+    const missing = [
+      ...(values.workspace.trim() ? [] : ['请选择项目']),
+      ...(values.goal.trim() ? [] : ['请填写目标']),
+      ...(values.deliverable.trim() ? [] : ['请选一页做法']),
+    ]
+    if (missing.length > 0) {
+      const model = await newTaskModel(
+        values,
+        { code: 'invalid_arguments', message: missing.join('；'), problems: [] },
+        true,
+      )
+      return gate.page(c, <NewTaskPage model={model} />, 400)
+    }
+    const playbook = playbookIn(values.deliverable)
+    const seen =
+      playbook === null ? undefined : seenIn(formValue(form, '_seen'), values.workspace, playbook)
+    const know = await knowledge.take()
+    const opensRun =
+      playbook !== null &&
+      know.state === 'ok' &&
+      know.skills.get(playbook)?.run?.opens === 'run' &&
+      usableIn(know, playbook, [values.workspace]).length > 0 &&
+      playbookOk(know, playbook)
+    const isRun = seen !== undefined || opensRun
+    // 会开成运行的，要他看过这个项目里此刻由谁做才开；刚换了选的、当时没读到的，先给他看。
+    const r =
+      opensRun && seen === undefined
+        ? fail(
+            'failure',
+            'flow_changed',
+            '还没有开始。先看“按什么做”下面写的由谁做，再点一次“现在开一次”',
+          )
         : await deps.delivery.createTask(
             {
               workspace: values.workspace,
@@ -1393,79 +1401,77 @@ export function mountTaskPages(
               ...(values.skills.length > 0 ? { skills: values.skills } : {}),
               ...(key ? { idempotency_key: key } : {}),
             },
-            { caller: USER_CALLER },
+            { caller: USER_CALLER, ...(seen === undefined ? { only_task: true } : {}) },
           )
-      if (r.ok) {
-        if ('task' in r.data) return done(c, r.data.task.id)
-        await deps.settle?.()
-        return c.redirect(runHref(r.data.run_id), 303)
-      }
-      // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
-      const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
-      const pages = Array.isArray(details) ? [] : (details?.pages ?? [])
-      const permitText: Record<string, string> = {
-        pages_unreadable: `任务没有创建：所选角色读不到${await pagesWithProject(pages)}。请换一个角色，或给它加上对应的项目（或全局）。`,
-        external_reader_limit:
-          '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
-        readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
-      }
-      const cannot = !isRun
-        ? []
-        : (Array.isArray(details) ? details : []).flatMap((p) => RUN_CANNOT[String(p?.field)] ?? [])
-      const assigneeRejected =
-        Object.hasOwn(permitText, r.error.code) ||
-        r.error.code === 'role_not_authorized' ||
-        (r.error.code === 'invalid_arguments' &&
-          Array.isArray(details) &&
-          details.some((p) => p?.field === 'assignee'))
-      const playbookRejected =
-        r.error.code === 'invalid_arguments' &&
+    if (r.ok) {
+      if ('task' in r.data) return done(c, r.data.task.id)
+      await deps.settle?.()
+      return c.redirect(runHref(r.data.run_id), 303)
+    }
+    // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
+    const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
+    const pages = Array.isArray(details) ? [] : (details?.pages ?? [])
+    const permitText: Record<string, string> = {
+      pages_unreadable: `任务没有创建：所选角色读不到${await pagesWithProject(pages)}。请换一个角色，或给它加上对应的项目（或全局）。`,
+      external_reader_limit:
+        '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
+      readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
+    }
+    const cannot = !isRun
+      ? []
+      : (Array.isArray(details) ? details : []).flatMap((p) => RUN_CANNOT[String(p?.field)] ?? [])
+    const assigneeRejected =
+      Object.hasOwn(permitText, r.error.code) ||
+      r.error.code === 'role_not_authorized' ||
+      (r.error.code === 'invalid_arguments' &&
         Array.isArray(details) &&
-        details.some((p) => p?.field === 'playbook')
-      const error =
-        cannot.length > 0
+        details.some((p) => p?.field === 'assignee'))
+    const playbookRejected =
+      r.error.code === 'invalid_arguments' &&
+      Array.isArray(details) &&
+      details.some((p) => p?.field === 'playbook')
+    const error =
+      cannot.length > 0
+        ? {
+            code: r.error.code,
+            message: `没有开始：这页做法带不了${cannot.map((x) => `“${x}”`).join('')}，请去掉再点一次“现在开一次”。`,
+            problems: [],
+          }
+        : assigneeRejected
           ? {
               code: r.error.code,
-              message: `没有开始：这页做法会开成一次运行，带不了${cannot.map((x) => `“${x}”`).join('')}。请去掉再提交；由谁做写在项目的岗位里。`,
+              message: Object.hasOwn(permitText, r.error.code)
+                ? (permitText[r.error.code] as string)
+                : r.error.code === 'role_not_authorized'
+                  ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
+                  : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
               problems: [],
+              ...(r.error.code === 'pages_unreadable'
+                ? {
+                    links: [{ href: '/ui/roles', title: 'bot 和角色', text: '去这里给它加项目' }],
+                  }
+                : {}),
             }
-          : assigneeRejected
+          : playbookRejected
             ? {
                 code: r.error.code,
-                message: Object.hasOwn(permitText, r.error.code)
-                  ? (permitText[r.error.code] as string)
-                  : r.error.code === 'role_not_authorized'
-                    ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
-                    : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
+                message:
+                  '任务没有创建：“按什么做”选的做法在这个项目里用不了，或者写坏了、已经不在了。请重新选一个；想看哪里不对，到“知识”里打开那一页。',
                 problems: [],
-                ...(r.error.code === 'pages_unreadable'
-                  ? {
-                      links: [{ href: '/ui/roles', title: 'bot 和角色', text: '去这里给它加项目' }],
-                    }
-                  : {}),
               }
-            : playbookRejected
+            : r.error.code === 'norms_unclear'
               ? {
-                  code: r.error.code,
-                  message:
-                    '任务没有创建：“按什么做”选的做法在这个项目里用不了，或者写坏了、已经不在了。请重新选一个；想看哪里不对，到“知识”里打开那一页。',
-                  problems: [],
+                  ...pageError(r.error),
+                  message: '任务没有创建：有规范要先改好。',
+                  ...(await normLinks(
+                    { home: deps.home, today: localDate(new Date(deps.now())), hide },
+                    r.error,
+                  )),
                 }
-              : r.error.code === 'norms_unclear'
-                ? {
-                    ...pageError(r.error),
-                    message: '任务没有创建：有规范要先改好。',
-                    ...(await normLinks(
-                      { home: deps.home, today: localDate(new Date(deps.now())), hide },
-                      r.error,
-                    )),
-                  }
-                : pageError(r.error)
-      const model = await newTaskModel(values, error, true)
-      return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
-    },
-    NEW_TASK_PARTS_MAX,
-  )
+              : pageError(r.error)
+    const model = await newTaskModel(values, error, true)
+    return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
+  })
 
   write('/tasks/:id/claim', SUBMIT_FORM_MAX_BYTES, async (c) => {
     const { task, res } = taskOr404(c)

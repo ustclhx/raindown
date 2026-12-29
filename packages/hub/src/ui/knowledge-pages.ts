@@ -276,6 +276,7 @@ export function playbookDraft(
     {
       id,
       draft: true,
+      title: header.description,
       workspace: workspace === GLOBAL_REF ? null : workspace,
       run: { ...book, reads: [...new Set(book.reads.map((r) => r.id))] },
     },
@@ -290,6 +291,8 @@ function viewOf(
     id: string
     workspace: string | null
     draft?: boolean
+    /** 还没保存的那一页叫什么：表单里填的描述。 */
+    title?: string | undefined
     run: Pick<NonNullable<KnowledgeSkill['run']>, 'deliverable' | 'graph' | 'reads'>
   },
   o: PlaybookViewContext,
@@ -339,7 +342,7 @@ function viewOf(
       lines: flowLines(graph),
       confirm: confirmField(graph),
       canvas: canvasOfPage(graph, {
-        titleOf: o.titleOf,
+        titleOf: (id) => (id === page.id && page.title ? page.title : o.titleOf(id)),
         versionOf: (id) =>
           page.draft === true && id === page.id
             ? '还没保存'

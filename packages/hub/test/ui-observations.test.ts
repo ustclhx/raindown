@@ -195,7 +195,7 @@ describe('建议页', () => {
       理由: p.html.includes('最近一周连续失败都是超时'),
       涉及: p.text.includes('配置'),
       谁提的: p.text.includes('分诊 提的') && !p.text.includes('（triage） 提的'),
-      批准后建什么: /指给谁\s*执行甲\s*交付约定/.test(p.text),
+      批准后建什么: /指给谁\s*执行甲\s*按什么做/.test(p.text),
       带指纹: /^[0-9a-f]{64}$/.test(fingerprint(fields) ?? ''),
       指给aa: fields.assignee === 'aa',
       有驳回: canReject(p.html, id),
@@ -230,7 +230,7 @@ describe('建议页', () => {
     checks({
       状态码: stale.status === 409,
       内容变了: staleText.includes(
-        '刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务',
+        '刚才点击批准时，所选角色或做法已经变了，这次没有批准，也没有建任务',
       ),
       说清变了什么: staleText.includes(`执行甲已不能进项目“${WS.slice(3)}”`),
       显示最新内容: stale.html.includes(GOAL),

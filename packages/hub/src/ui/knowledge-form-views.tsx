@@ -49,7 +49,7 @@ import { KbShell, kbTierHref, RowText, TIER_TEXT, workspaceText } from './knowle
 import type { MeasureFormInfo } from './measure-form.ts'
 import { kbEntryHref } from './page.tsx'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey, sampleHref } from './playbook-samples.ts'
-import { Impact, Playbook } from './playbook-views.tsx'
+import { FlowPicture, Impact, Playbook } from './playbook-views.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
@@ -657,22 +657,25 @@ const BodyHelp: FC<{ model: KbFormModel }> = ({ model }) => {
       </span>
     )
   if (tier !== 'skill' || !values.body.includes(PLAYBOOK_FENCE)) return null
-  return (
-    <>
-      两行 ``` 之间决定要交什么、交了怎么核，照着样例改：kind 写这类活的英文名；gives 里每项的 name
-      用英文，label 写中文名，type 可填 doc（长文）、text（短文）、choice（单选，选项写在 options
-      里）、number（数字）、evidence（网址或文件位置），必填的加 required: true。加上 checks:
-      [human_confirm] 就等你看过才算完成。
-    </>
-  )
+  return <>两行 ``` 之间决定要交什么、怎么走，照样例改就行。</>
 }
 
 const code = (text: string) => <code className="font-mono wrap-anywhere">{text}</code>
-/** 几步的、自己开始的做法多出来的几项怎么写。 */
+/** 做法里的每一项怎么写。 */
 const RunHelp: FC = () => (
-  <Disclosure summary="分几步、自己开始怎么写" data-section="run-help">
+  <Disclosure summary="各项怎么写" data-section="run-help">
     <KeyValue
       items={[
+        { label: 'kind', value: '这类活的英文名。' },
+        {
+          label: 'gives',
+          value:
+            '要交的几项。每项的 name 用英文，label 写中文名，type 可填 doc（长文）、text（短文）、choice（单选，选项写在 options 里）、number（数字）、evidence（网址或文件位置），必填的加 required: true。',
+        },
+        {
+          label: 'checks',
+          value: <>交了怎么核。写 {code('[human_confirm]')} 就等你看过才算完成。</>,
+        },
         {
           label: 'steps',
           value:
@@ -696,7 +699,10 @@ const RunHelp: FC = () => (
         {
           label: 'back',
           value: (
-            <>选了哪一项就退回前一步重做，例如 {code('{ when: { verdict: 要改 }, max: 2 }')}。</>
+            <>
+              选了哪一项就退回前一步重做，例如 {code('{ when: { verdict: 要改 }, max: 2 }')}。超过
+              max 次就停下等你定。
+            </>
           ),
         },
         { label: 'result', value: '哪一步交的算最后结果。只有一步是最后时可以不写。' },
@@ -706,7 +712,7 @@ const RunHelp: FC = () => (
             <>
               什么时候自己开始，三选一：{code('{ daily_at: 09:00 }')}、
               {code('{ weekly: { day: mon, at: 09:00 } }')}、{code('{ every_minutes: 60 }')}
-              。保存后还要在项目页里打开。
+              。day 填 mon 到 sun，是周一到周日。保存后还要在项目页里打开。
             </>
           ),
         },
@@ -720,15 +726,18 @@ const RunHelp: FC = () => (
 )
 
 /** 从哪份样例写起；换一份会换掉下面填的，所以放在最前面。 */
-const Samples: FC<{ now: PlaybookSampleKey | null }> = ({ now }) => (
-  <Segmented
-    label="照哪份样例写"
-    items={(Object.keys(PLAYBOOK_SAMPLES) as PlaybookSampleKey[]).map((key) => ({
-      label: PLAYBOOK_SAMPLES[key].label,
-      href: sampleHref(key),
-      current: key === now,
-    }))}
-  />
+const Samples: FC<{ now: PlaybookSampleKey | null; workspace: string }> = ({ now, workspace }) => (
+  <div className="flex flex-col gap-2">
+    <p className="font-medium">照哪份样例写（切换会换掉下面填的）</p>
+    <Segmented
+      label="照哪份样例写"
+      items={(Object.keys(PLAYBOOK_SAMPLES) as PlaybookSampleKey[]).map((key) => ({
+        label: PLAYBOOK_SAMPLES[key].label,
+        href: sampleHref(key, workspace === '' ? null : workspace),
+        current: key === now,
+      }))}
+    />
+  </div>
 )
 
 /** 一项表单字段。 */
@@ -1192,6 +1201,10 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
               ? '供参考的技能'
               : TIER_NAME[model.tier]
   const playbook = model.values.body.includes(PLAYBOOK_FENCE)
+  const flow = model.preview?.flow ?? null
+  const part = flow === null ? 'contents' : 'flex w-full max-w-form flex-col gap-6'
+  // 做法用不上的两项收起来。
+  const tucked: FieldKey[] = playbook ? ['license', 'compatibility'] : []
   const name =
     model.values.title ||
     (playbook ? model.values.description : '') ||
@@ -1214,19 +1227,23 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         ...(!isNew && model.id ? [{ label: name, href: kbEntryHref(model.id) }] : []),
       ]}
     >
-      <PageBody width="form">
-        <PageHeader title={heading} />
-        {model.error ? (
-          <div data-error-code={model.error.code}>
-            <Alert variant="danger" title={model.error.message}>
-              {rest}
-            </Alert>
-          </div>
-        ) : null}
-        {model.draft !== undefined ? <Draft model={model} /> : null}
-        {isNew && playbook && !model.error && model.preview === null ? (
-          <Samples now={model.sample} />
-        ) : null}
+      <PageBody width={flow === null ? 'form' : 'full'}>
+        <div className={part}>
+          <PageHeader title={heading} />
+          {model.error ? (
+            <div data-error-code={model.error.code}>
+              <Alert variant="danger" title={model.error.message}>
+                {rest}
+                {/* 正文框有二十多行，写在它下面的第一眼看不到。 */}
+                {playbook ? problemsOf(model, 'body') : null}
+              </Alert>
+            </div>
+          ) : null}
+          {model.draft !== undefined ? <Draft model={model} /> : null}
+          {isNew && playbook && !model.error && model.preview === null ? (
+            <Samples now={model.sample} workspace={model.values.workspace} />
+          ) : null}
+        </div>
         {model.choose_type ? (
           <TypeChooser model={model} />
         ) : chooseProject ? (
@@ -1241,32 +1258,55 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
           >
             {isNew ? <input type="hidden" name="tier" value={model.tier} /> : null}
             {model.base ? <input type="hidden" name="_base" value={model.base} /> : null}
-            {fieldOrder(model).map((key) => (
-              <FormItem key={key} model={model} name={key} />
-            ))}
+            <div className={cn(part, 'gap-4')}>
+              {fieldOrder(model)
+                .filter((key) => !tucked.includes(key))
+                .map((key) => (
+                  <FormItem key={key} model={model} name={key} />
+                ))}
+              {tucked.length === 0 ? null : (
+                <Disclosure
+                  summary="更多"
+                  open={tucked.some((key) => model.values[key] !== '' || model.problems.has(key))}
+                >
+                  <div className="flex flex-col gap-4">
+                    {tucked.map((key) => (
+                      <FormItem key={key} model={model} name={key} />
+                    ))}
+                  </div>
+                </Disclosure>
+              )}
+            </div>
             {model.preview === null ? null : (
               <div id="preview" data-preview="" className="flex flex-col gap-6">
-                <Playbook book={model.preview} />
+                {flow === null ? null : <FlowPicture flow={flow} />}
+                <div className={part}>
+                  <Playbook book={model.preview} />
+                </div>
               </div>
             )}
-            {model.impact === null ? null : (
-              <>
-                <input type="hidden" name="impact" value={model.impact.seen} />
-                <Impact impact={model.impact} projects={model.projects} />
-              </>
-            )}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button variant="primary">保存</Button>
-              {playbook ? (
-                <Button name="_preview" value="1" formAction={`${action}#preview`}>
-                  先看一眼
-                </Button>
-              ) : null}
-              <p className="min-w-0 flex-1 text-note text-muted-foreground">
-                {type === 'decision'
-                  ? '保存后立刻更新；成效目标等算日报时才检查。'
-                  : SAVE_NOTE[model.tier]}
-              </p>
+            <div className={cn(part, 'gap-4')}>
+              {model.impact === null ? null : (
+                <>
+                  <input type="hidden" name="impact" value={model.impact.seen} />
+                  <Impact impact={model.impact} projects={model.projects} />
+                </>
+              )}
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <Button variant="primary">保存</Button>
+                {playbook ? (
+                  <Button name="_preview" value="1" formAction={`${action}#preview`}>
+                    先看一眼
+                  </Button>
+                ) : null}
+                <p className="min-w-0 flex-1 text-note text-muted-foreground">
+                  {type === 'decision'
+                    ? '保存后立刻更新；成效目标等算日报时才检查。'
+                    : playbook
+                      ? '保存后立刻生效，正在跑的仍按原来的版本。'
+                      : SAVE_NOTE[model.tier]}
+                </p>
+              </div>
             </div>
           </form>
         )}

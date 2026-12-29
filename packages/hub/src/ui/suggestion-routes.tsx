@@ -220,12 +220,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       registeredSecrets: deps.registeredSecrets,
     })
     const title = titles.get(deliverable) ?? deliverable
-    if (!pinned.ok) out.push(`交付约定 ${title} 现在不能用了`)
-    else if (pinned.data.version !== seen.deliverable.version) out.push(`交付约定 ${title} 已更新`)
+    if (!pinned.ok) out.push(`做法“${title}”现在不能用了`)
+    else if (pinned.data.version !== seen.deliverable.version) out.push(`做法“${title}”已更新`)
     return out
   }
 
-  /** 角色名字表与交付约定的显示名（只写标题，同名时带名字）。 */
+  /** 角色名字表与做法的显示名（只写标题，同名时带名字）。 */
   const lookups = async () => {
     const all = await roles()
     const listed = listDeliverables(deps.home, {
@@ -544,7 +544,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           cand.fingerprint ||
         hide(cand.goal) !== cand.goal
       ) {
-        problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和交付约定。'
+        problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和做法。'
         cand = undefined
       } else {
         const conflict =
@@ -587,7 +587,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         assignee: choiceOfAssignee(content.task.assignee),
       })
       problem = again.ok
-        ? '按现在的建法没法建任务，请在下方换一个角色或交付约定再看。'
+        ? '按现在的建法没法建任务，请在下方换一个角色或做法再看。'
         : (CANDIDATE_TEXT[again.error.code] ?? pageError(again.error).message)
     }
     // 批准时发现变了：顶部横幅已逐条写明，批准区不再重复原因。
@@ -787,7 +787,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         note,
         error: {
           code: 'suggestion_changed',
-          message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或交付约定。',
+          message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或做法。',
           problems: [],
         },
       })
@@ -836,11 +836,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       return render(c, id, query, 409, {
         note,
         changed: {
-          reasons: (reasons.length > 0 ? reasons : ['所选角色或交付约定与打开页面时不一致']).map(
-            hide,
-          ),
+          reasons: (reasons.length > 0 ? reasons : ['所选角色或做法与打开页面时不一致']).map(hide),
           next: Object.hasOwn(CANDIDATE_TEXT, code)
-            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或交付约定，点“更新预览”后再批准。'
+            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或做法，点“更新预览”后再批准。'
             : '下面已经换成最新的设置，核对后再批准。',
         },
       })

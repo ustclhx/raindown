@@ -4,6 +4,7 @@ import {
   Button,
   ButtonLink,
   Disclosure,
+  DraftScope,
   EmptyState,
   Field,
   ItemRow,
@@ -16,26 +17,25 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC } from 'react'
-import type { RunSummary } from '../flows/types.ts'
-import { runHref } from './flow-words.ts'
+import { runBadge, runHref } from './flow-words.ts'
 import { newTaskHref } from './knowledge-pages.ts'
 import { AbsoluteTime, kbEntryHref } from './page.tsx'
 import { sampleHref } from './playbook-samples.ts'
-import type { PlaybookUse } from './playbook-use.ts'
-import { playbookAnchor, switchWords } from './playbook-views.tsx'
+import { lacksForEntry, type PlaybookUse } from './playbook-use.ts'
+import { Lacks, playbookAnchor, postAnchor, statusOfUse, switchWords } from './playbook-views.tsx'
 import { projectHref } from './project-names.ts'
-import type {
-  PostDraft,
-  ProjectPlaybook,
-  ProjectPlaybooksModel,
-  ProjectPost,
+import {
+  type PostDraft,
+  type ProjectPlaybook,
+  type ProjectPlaybooksModel,
+  type ProjectPost,
+  placeField,
+  postForm,
 } from './project-playbooks.ts'
 import { RunRows } from './run-views.tsx'
 import { roleOptionLabel } from './task-parts.tsx'
 
 /** 项目页的“做法”一节（add-playbook-flows F3、F5、F6）：每页能不能开始、上次怎样，岗位和开关在这里改。 */
-
-const postAnchor = (post: string) => `post-${post}`
 
 const SwitchForm: FC<{
   at: { ref: string; version: string }
@@ -46,13 +46,14 @@ const SwitchForm: FC<{
 }> = ({ at, use, what, to, label }) => (
   <form
     method="post"
-    action={`${projectHref(at.ref)}/playbooks`}
+    action={`${projectHref(at.ref)}/playbooks/switch`}
     data-switch={`${use.page}/${what}/${to}`}
   >
     <input type="hidden" name="version" value={at.version} />
     <input type="hidden" name="page" value={use.page} />
     <input type="hidden" name="what" value={what} />
     <input type="hidden" name="to" value={to} />
+    {to === 'on' ? <input type="hidden" name="plan" value={use.plan ?? ''} /> : null}
     <Button size="sm">{label}</Button>
   </form>
 )
@@ -70,12 +71,11 @@ const When: FC<{ page: ProjectPlaybook }> = ({ page: { use, last } }) => {
       ) : null}
       {planned?.state === 'missed' ? (
         <p data-missed="">
-          最近一次 <AbsoluteTime iso={planned.planned} /> 没开成：{planned.why}
+          上次 <AbsoluteTime iso={planned.planned} /> 没开成：{planned.why}
         </p>
       ) : planned?.state === 'unknown' ? (
         <p data-unconfirmed="">
-          最近一次 <AbsoluteTime iso={planned.planned} />{' '}
-          开没开，现在无法确认。看看下面最近几次运行，需要就现在开一次。
+          上次 <AbsoluteTime iso={planned.planned} /> 开没开，现在无法确认。看看下面最近几次运行。
         </p>
       ) : null}
       {last === null ? null : (
@@ -96,22 +96,17 @@ const When: FC<{ page: ProjectPlaybook }> = ({ page: { use, last } }) => {
   )
 }
 
-/** 走完的只写和预期比的结果；没写预期的不写，免得当成正常。 */
-const verdictStatus = (run: Pick<RunSummary, 'verdict'>): Status | null =>
-  run.verdict === 'as_expected' ? 'as_expected' : run.verdict === 'differs' ? 'differs' : null
-
 const statusOf = ({ use, last }: ProjectPlaybook): Status[] => {
   const planned = use.state?.last?.state
-  const verdict = last === null ? null : verdictStatus(last)
   return [
-    use.missing.length === 0 ? 'ready' : 'not_ready',
+    statusOfUse(use),
     ...(planned === 'missed'
       ? (['not_opened'] as const)
       : planned === 'unknown'
         ? (['unconfirmed'] as const)
-        : verdict === null
+        : last === null || last.verdict === null
           ? []
-          : [verdict]),
+          : [runBadge(last)]),
   ]
 }
 
@@ -121,7 +116,7 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
 }) => {
   const { use, title } = page
   const ready = use.missing.length === 0
-  const empty = use.posts.filter((p) => p.who.length < p.needs)
+  const entryLacks = lacksForEntry(use)
   return (
     <ItemRow
       id={playbookAnchor(use.page)}
@@ -134,37 +129,26 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
         <MetaLine
           more={[use.every === null ? null : scheduleText(use.every), ...switchWords(use)]}
         />
-        {use.missing.map((m) => (
-          <p key={m}>{m}</p>
-        ))}
-        {empty.length === 0 ? null : (
-          <p>
-            {empty.map((p, i) => (
-              <span key={p.post}>
-                {i > 0 ? '、' : ''}
-                <TextLink href={`#${postAnchor(p.post)}`}>填 {p.post} 岗位</TextLink>
-              </span>
-            ))}
-          </p>
-        )}
+        <Lacks list={use.entry === null ? use.missing : entryLacks} project={null} />
         {use.notes.map((n) => (
           <p key={n}>{n}</p>
         ))}
         <When page={page} />
         {ready && use.every !== null && use.auto !== 'on' ? (
           <p data-before-auto="">
-            打开以后{scheduleText(use.every)} 自己开始，每次 {use.copies} 份活。
+            打开后{scheduleText(use.every)} 自己开始
+            {use.copies > 1 ? `，每次开 ${use.copies} 份任务` : ''}。
           </p>
         ) : null}
         <div className="flex flex-wrap gap-x-2 gap-y-3 pt-2 empty:hidden">
-          {use.broken ? null : (
+          {use.missing.length > 0 ? null : (
             <ButtonLink size="sm" href={newTaskHref(use.page, at.ref)}>
               {use.opens === 'run' ? '现在开一次' : '按这页新建任务'}
             </ButtonLink>
           )}
           {use.auto === 'on' ? (
             <SwitchForm at={at} use={use} what="auto" to="off" label="关掉自己开始" />
-          ) : use.auto !== null && ready ? (
+          ) : use.auto !== null && ready && use.plan !== null ? (
             <SwitchForm
               at={at}
               use={use}
@@ -175,7 +159,7 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
           ) : null}
           {use.entry === 'on' ? (
             <SwitchForm at={at} use={use} what="entry" to="off" label="不让总入口用" />
-          ) : use.entry !== null && ready ? (
+          ) : use.entry !== null && entryLacks.length === 0 && use.plan !== null ? (
             <SwitchForm at={at} use={use} what="entry" to="on" label="让总入口能用" />
           ) : null}
         </div>
@@ -190,19 +174,21 @@ const PostForm: FC<{
   people: ProjectPlaybooksModel['people']
   draft: PostDraft | null
 }> = ({ at, post, people, draft }) => {
-  const picked = draft?.who ?? post.who.map((w) => w.id)
-  const places = Math.min(FLOW_SEATS_MAX, Math.max(post.needs, picked.length) + 1)
+  const saved = post.who.map((w) => w.id)
+  const picked = draft?.who ?? saved
+  const places = Math.min(FLOW_SEATS_MAX, Math.max(post.needs, saved.length, picked.length) + 1)
   const need = Math.max(1, post.needs)
   return (
     <form
       method="post"
-      action={`${projectHref(at.ref)}/posts`}
+      action={`${projectHref(at.ref)}/playbooks/post`}
       className="flex max-w-form flex-col gap-3"
-      data-form={`post-${post.post}`}
+      data-form={postForm(post.post)}
+      data-keep={postForm(post.post)}
     >
       <input type="hidden" name="version" value={at.version} />
       <input type="hidden" name="post" value={post.post} />
-      {draft === null ? null : <Alert variant="danger" title={draft.message} />}
+      {draft?.message ? <Alert variant="danger" title={draft.message} /> : null}
       {Array.from({ length: places }, (_, i) => {
         const now = picked[i] ?? ''
         const gone = now !== '' && !people.some((p) => p.id === now)
@@ -214,7 +200,7 @@ const PostForm: FC<{
             error={gone ? `原来的 ${now} 进不了这个项目了，请换一个` : undefined}
           >
             <Select
-              name="who"
+              name={placeField(i)}
               defaultValue={gone ? '' : now}
               options={[
                 { value: '', label: '不选' },
@@ -236,7 +222,8 @@ const PostRow: FC<{
   post: ProjectPost
   model: ProjectPlaybooksModel
 }> = ({ at, post, model }) => {
-  const draft = model.draft?.post === post.post ? model.draft : null
+  const draft = model.drafts.find((d) => d.post === post.post) ?? null
+  const short = post.who.length < post.needs
   return (
     <ItemRow
       id={postAnchor(post.post)}
@@ -255,7 +242,10 @@ const PostRow: FC<{
           ? `（前 ${post.needs} 个做，后面的候补）`
           : ''}
       </p>
-      <Disclosure summary={post.who.length === 0 ? '填上由谁担任' : '修改'} open={draft !== null}>
+      <Disclosure
+        summary={post.who.length === 0 ? '填上由谁担任' : '修改'}
+        open={draft !== null || short}
+      >
         <PostForm at={at} post={post} people={model.people} draft={draft} />
       </Disclosure>
     </ItemRow>
@@ -268,6 +258,8 @@ export const PlaybooksSection: FC<{
   now: number
 }> = ({ project, model, now }) => {
   const { pages, posts, runs, problem } = model
+  // 岗位刚被去掉的，选好的和没保存的原因还写着。
+  const lost = model.drafts.filter((d) => !posts.some((p) => p.post === d.post))
   const at = { ref: project, version: model.version }
   const fresh = (
     <ButtonLink size="sm" href={sampleHref('one', project)} data-action="new-playbook">
@@ -305,8 +297,20 @@ export const PlaybooksSection: FC<{
           ))}
         </ItemRows>
       )}
-      {posts.length === 0 ? null : (
+      {posts.length + lost.length === 0 ? null : (
         <Section level={3} title="岗位" id="posts" data-section="posts">
+          <DraftScope within={`${projectHref(project)}/playbooks`} />
+          {lost.map((d) => (
+            <div key={d.post} data-lost={d.post}>
+              <Alert variant="danger" title={d.message ?? `${d.post} 岗位没有保存`}>
+                {d.post} 岗位刚才选的是：
+                {d.who
+                  .filter((id) => id !== '')
+                  .map((id) => model.people.find((p) => p.id === id)?.name ?? id)
+                  .join('、') || '不选'}
+              </Alert>
+            </div>
+          ))}
           <ItemRows>
             {posts.map((p) => (
               <PostRow key={p.post} at={at} post={p} model={model} />

@@ -13,27 +13,28 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
 
 export const TERMS = 'internal/report-terms'
 /** 接得了步骤的四个人，模型各不相同。 */
-const PEOPLE = Object.fromEntries(
-  ['aa', 'bb', 'cc', 'dd'].map((id, i) => [
-    id,
-    {
-      file: {
-        name: `写手${id}`,
-        kind: 'automated' as const,
-        workspaces: [WS, 'ws/global'],
-        can: [],
-        claim_minutes: 60,
-        model: `model-${i + 1}`,
+export const PEOPLE = (workspaces = [WS, 'ws/global']) =>
+  Object.fromEntries(
+    ['aa', 'bb', 'cc', 'dd'].map((id, i) => [
+      id,
+      {
+        file: {
+          name: `写手${id}`,
+          kind: 'automated' as const,
+          workspaces,
+          can: [],
+          claim_minutes: 60,
+          model: `model-${i + 1}`,
+        },
+        creds: [40 + i],
       },
-      creds: [40 + i],
-    },
-  ]),
-)
+    ]),
+  )
 export async function playbookEnv(everyState: EveryStateOf = () => null, roles: object = {}) {
   const late = lateFlows()
   const e = await uiEnv({
     roles: true,
-    extraRoles: { ...KB_ROLES, ...PEOPLE, ...roles },
+    extraRoles: { ...KB_ROLES, ...PEOPLE(), ...roles },
     service: { runs: late.runs },
     ui: (x) => ({
       flows: { flows: late.open(x), everyState },

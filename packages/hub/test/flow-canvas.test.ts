@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { type Status, StatusBadge } from '@raindown/ui'
+import type { ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { canvasOfRun } from '../src/ui/canvas-model.ts'
+import { runBadge } from '../src/ui/flow-words.ts'
 import { loadProjectNames } from '../src/ui/project-names.ts'
 import { runFacts } from '../src/ui/run-facts.ts'
 import { approveEdit, noteOf, suggestEdit } from './flow-edits.ts'
@@ -85,7 +89,7 @@ test('每种样子：图上的步骤、人、状态和列表用的是同一份',
       .entries()) {
       const drawn = model.steps.flat().flatMap((s) => s.seats)[i]
       expect(drawn?.who.startsWith(seat.who.name)).toBe(true)
-      if (seat.task_id !== null) expect(drawn?.href).toContain(seat.task_id)
+      expect(drawn?.href ?? '').toMatch(/^(#|$)/)
       if (seat.why !== null) expect(drawn?.notes).toContain(seat.why)
     }
   }
@@ -108,7 +112,7 @@ test('读过没有按此刻这次领取：换了人、自己重领都从没读�
   const id = ready.runs.round2
   const merge = async () => (await draw('round2')).step('merge').reads.map((r) => r.state)
   expect(await merge()).toEqual(['读过', '读过'])
-  // 读过又放下，换一个人来：从还没领、还没读算起。
+  // 读过又放下，换一个人来：从还没开始、还没读算起。
   const { offers } = h.seatOf(id, 'merge')
   const stopped = offers.find((o) => o.op === 'swap')?.confirm_stopped?.claim_id
   await h.decide(id, {
@@ -116,7 +120,7 @@ test('读过没有按此刻这次领取：换了人、自己重领都从没读�
     ...(stopped === undefined ? {} : { stopped_claim: stopped }),
   } as Parameters<FlowHub['decide']>[1])
   const task = h.taskOf(id, 'merge')
-  expect(await merge()).toEqual(['还没领', '还没领'])
+  expect(await merge()).toEqual(['还没开始', '还没开始'])
   const claim = () => h.good(h.as('cc', 'POST', `/v1/tasks/${task}/claim`, {}))
   await claim()
   expect(await merge()).toEqual(['还没读', '还没读'])
@@ -152,7 +156,7 @@ test('提议改哪一页：待批、没采纳、被取代、已批准，成了�
   expect(await edits('back_exhausted')).toEqual([[POINTS, { status: 'approved', ...became }]])
   // 同一条要是没经过他、自动生效的，写自动生效。
   const byHub = factsOf(h, {
-    getTask: h.store.getTask,
+    ...{ getTask: h.store.getTask, flowTasks: h.store.flowTasks },
     listSuggestions: () =>
       h.store.listSuggestions().map((s) => ({ ...s, decided_by: s.decided_by && 'hub' })),
   })
@@ -166,7 +170,7 @@ test('提议改哪一页：待批、没采纳、被取代、已批准，成了�
 test('知识库历史读不到：写版本未知，流程照画', async () => {
   const { h, draw } = await hub()
   const gone = {
-    getTask: h.store.getTask,
+    ...{ getTask: h.store.getTask, flowTasks: h.store.flowTasks },
     listSuggestions: () =>
       h.store.listSuggestions().map((s) => ({
         ...s,
@@ -196,23 +200,79 @@ test('运行途中做法页改了：图还是原来那几步，写着按第几�
   expect((await factsOf(h).pages()).now(run.pinned.playbook)).toBe('newer')
 })
 
-test('页面上：没有按钮、行内样式和脚本；点步骤到任务，没开始的到做法页那一步，点资料到那一页', async () => {
-  const { canvas, wide, phone } = await page('running')
+test('页面上：没有按钮、行内样式和脚本；点步骤到本页下面那一步、几份的到那一份，任务页从那里去，点资料到那一页', async () => {
+  const { html, canvas, wide, phone } = await page('running')
   expect(canvas).not.toMatch(/<(button|form|script|input)|\sstyle=/)
   for (const part of [wide, phone]) {
-    expect(part).toContain('href="/ui/tasks/')
-    expect(part).toContain('href="/ui/knowledge/entry/skills/three-drafts#step-merge"')
+    expect(part).not.toContain('href="/ui/tasks/')
+    for (const at of ['seat-draft-2', 'step-merge']) {
+      expect(part).toContain(`href="#${at}"`)
+      expect(html).toContain(`id="${at}"`)
+    }
     expect(part).toContain(`href="/ui/knowledge/entry/${POINTS}"`)
   }
-  expect(visibleText(wide)).toContain('还没领')
+  const second = html.slice(html.indexOf('id="seat-draft-2"'))
+  expect(second.slice(0, second.indexOf('id="seat-draft-3"'))).toContain('href="/ui/tasks/')
+  expect(visibleText(wide)).toContain('还没开始')
   expect(canvas).not.toContain('照着做了')
+})
+
+test('走完以后：终点写和预期比得怎样，没写预期的只写走完；最后的结果标在哪一步、第几轮', async () => {
+  const { h, draw } = await hub()
+  const { model, step } = await draw('done')
+  expect(model.end.status).toEqual({ status: 'finished' })
+  expect(step('merge').lines).toContain('最后的结果')
+  expect(step('review').lines).not.toContain('最后的结果')
+  const view = h.view(ready.runs.done)
+  const drawn = (over: Partial<typeof view>) =>
+    canvasOfRun({ ...view, ...over }, { titleOf: () => null, edits: [] })
+  const again = drawn({ final: { ...(view.final as NonNullable<typeof view.final>), round: 2 } })
+  expect(again.steps.flat().find((s) => s.id === 'merge')?.lines).toContain('最后的结果，第 2 轮')
+  for (const [verdict, status] of [
+    ['as_expected', 'as_expected'],
+    ['differs', 'differs'],
+    ['no_result', 'no_result'],
+  ] as const) {
+    expect(runBadge({ status: 'done', verdict })).toBe(status)
+    expect(drawn({ verdict }).end.status).toEqual({ status })
+  }
+  // 只有符合预期用成功的颜色。
+  const look = (status: Status) => renderToStaticMarkup(StatusBadge({ status }) as ReactElement)
+  expect(look('as_expected')).toContain('text-done')
+  for (const status of ['differs', 'finished', 'no_result'] as const)
+    expect(look(status)).not.toContain('text-done')
+  expect(visibleText(look(runBadge({ status: 'done', verdict: 'no_expectation' })))).toContain(
+    '走完',
+  )
+  expect(visibleText(look('no_result'))).toContain('没有结果')
+})
+
+test('不看线也读得到：每一步接在哪几步后面、读哪几页第几版、读没读、谁提议改', async () => {
+  const { html } = await page('done')
+  const said = (step: string) => {
+    const at = html.indexOf(`data-canvas-spoken="${step}"`)
+    return visibleText(html.slice(at, html.indexOf('</ul>', at)))
+  }
+  const review = said('review')
+  for (const part of [
+    '接在第 2 步后面',
+    '没过退回，最多 2 次，退回第 2 步',
+    '资料：方案怎么写 第 1 版，读过',
+    '资料：复核看什么 第 1 版，读过',
+    '示例乙提议改“复核看什么”：已批准，成了第 2 版',
+  ])
+    expect(review).toContain(part)
+  expect(said('merge')).not.toContain('复核看什么')
 })
 
 test('手机上资料默认收着，点开和桌面一样；桌面能收起', async () => {
   const { phone, wide } = await page('done')
   expect(phone).not.toMatch(/<details[^>]* open/)
   for (const part of [phone, wide])
-    for (const text of ['第 1 版', '读过', '提议改', '注明来自这张任务', '成了第 2 版'])
+    for (const text of [
+      ...['第 1 版', '读过', '提议改', '成了第 2 版', '最后的结果'],
+      '只显示注明出自这次运行的修改',
+    ])
       expect(visibleText(part)).toContain(text)
   const off = await page('done', '?pages=off')
   expect(off.wide).not.toContain('data-canvas-page')

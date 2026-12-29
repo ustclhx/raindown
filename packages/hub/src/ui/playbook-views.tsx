@@ -9,6 +9,7 @@ import {
   KeyValue,
   MetaLine,
   Section,
+  type Status,
   StatusBadge,
   TextLink,
 } from '@raindown/ui'
@@ -17,7 +18,7 @@ import { stepAnchor } from './canvas-model.ts'
 import type { PlaybookNorm, PlaybookView } from './knowledge-pages.ts'
 import { kbEntryHref } from './page.tsx'
 import type { PlaybookFlow, PlaybookStep } from './playbook-steps.ts'
-import type { PlaybookUse } from './playbook-use.ts'
+import type { Lack, PlaybookUse } from './playbook-use.ts'
 import { type ProjectNames, projectHref } from './project-names.ts'
 import { mutedNote } from './task-parts.tsx'
 
@@ -79,8 +80,8 @@ const StepCard: FC<{ step: PlaybookStep; n: number }> = ({ step, n }) => (
               {normMore(n).length === 0 ? null : `（${normMore(n).join('，')}）`}
               {n.reviewer === null ? null : (
                 <span className="block text-destructive">
-                  这条要由 {n.reviewer}{' '}
-                  核，几步的做法里核不了。先改它管哪几类活，或者换一种核法，才能开始。
+                  这条规范设为由 {n.reviewer}{' '}
+                  核，分几步的做法不支持。点进去改它的“适用哪几类活”或“怎么核”，才能开始。
                 </span>
               )}
             </span>
@@ -91,43 +92,49 @@ const StepCard: FC<{ step: PlaybookStep; n: number }> = ({ step, n }) => (
   </Card>
 )
 
-const Flow: FC<{ flow: PlaybookFlow; words: number | null }> = ({ flow, words }) => (
-  <>
-    <Section title="怎么走" id="canvas" data-section="canvas">
-      <FlowCanvas model={flow.canvas} pages />
-      {flow.lines.map((line) => (
-        <p key={line}>{line}</p>
-      ))}
-    </Section>
-    <Section title="每一步" data-section="steps">
-      <Words words={words} />
-      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        {flow.steps.map((s, i) => (
-          <StepCard key={s.id} step={s} n={i + 1} />
-        ))}
-        {flow.confirm === null ? null : (
-          <Card id={stepAnchor('confirm')}>
-            <CardHeader level={3} title={`第 ${flow.steps.length + 1} 步 · 你来看`} />
-            <CardContent>看“{flow.confirm}”，可以就走完，不行就写一句退回去改。</CardContent>
-          </Card>
-        )}
-      </div>
-    </Section>
-  </>
+/** 流程图和怎么开始、怎么走完；比正文宽，由页面放在正文外面。 */
+export const FlowPicture: FC<{ flow: PlaybookFlow; showPages?: boolean; toggle?: boolean }> = ({
+  flow,
+  showPages = true,
+  toggle = false,
+}) => (
+  <Section title="怎么走" id="canvas" data-section="canvas">
+    <FlowCanvas model={flow.canvas} pages={showPages} toggle={toggle} />
+    {flow.lines.map((line) => (
+      <p key={line}>{line}</p>
+    ))}
+  </Section>
 )
-const Words: FC<{ words: number | null }> = ({ words }) =>
+
+const FlowSteps: FC<{ flow: PlaybookFlow; words: number | null }> = ({ flow, words }) => (
+  <Section title="每一步" data-section="steps">
+    <Words words={words} reads={flow.steps.some((s) => s.reads.length > 0)} />
+    <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+      {flow.steps.map((s, i) => (
+        <StepCard key={s.id} step={s} n={i + 1} />
+      ))}
+      {flow.confirm === null ? null : (
+        <Card id={stepAnchor('confirm')}>
+          <CardHeader level={3} title={`第 ${flow.steps.length + 1} 步 · 你来看`} />
+          <CardContent>看“{flow.confirm}”，可以就走完，不行就写一句退回去改。</CardContent>
+        </Card>
+      )}
+    </div>
+  </Section>
+)
+const Words: FC<{ words: number | null; reads: boolean }> = ({ words, reads }) =>
   words === null ? null : (
     <p data-words={words}>
-      这一页连同必读页一共 {words.toLocaleString('en-US')} 字，开工前要读完。
+      这一页{reads ? '连同必读页' : ''}共 {words.toLocaleString('en-US')} 字，bot 开工前要读完。
     </p>
   )
 
 // ---------- 一页做法 ----------
 
-/** 用平常的话写怎么走、交什么、必读哪几页、怎么核、适用哪几条规范。 */
+/** 用平常的话写交什么、必读哪几页、怎么核、适用哪几条规范；会开成运行的，图在 `FlowPicture`。 */
 export const Playbook: FC<{ book: PlaybookView }> = ({ book }) =>
   book.flow !== null ? (
-    <Flow flow={book.flow} words={book.words} />
+    <FlowSteps flow={book.flow} words={book.words} />
   ) : (
     <>
       {book.gives.length > 0 ? (
@@ -142,7 +149,7 @@ export const Playbook: FC<{ book: PlaybookView }> = ({ book }) =>
       ) : null}
       {book.reads.length > 0 ? (
         <Section title="必读" count={book.reads.length} data-section="reads">
-          <Words words={book.words} />
+          <Words words={book.words} reads />
           <ItemRows>
             {book.reads.map((r) => (
               <ItemRow
@@ -188,11 +195,37 @@ export const switchWords = (use: Pick<PlaybookUse, 'auto' | 'entry'>): string[] 
     : [{ on: '会自己开始', off: '没有打开自己开始', again: `不会自己开始：${AGAIN}` }[use.auto]]),
   ...(use.entry === null
     ? []
-    : [
-        { on: '总入口能用它开工', off: '总入口不能用', again: `总入口不能用：${AGAIN}` }[use.entry],
-      ]),
+    : [{ on: '总入口能用', off: '总入口不能用', again: `总入口不能用：${AGAIN}` }[use.entry]]),
 ]
 export const playbookAnchor = (page: string) => `playbook-${page}`
+export const postAnchor = (post: string) => `post-${post}`
+export const statusOfUse = (use: Pick<PlaybookUse, 'broken' | 'missing'>): Status =>
+  use.broken ? 'unusable' : use.missing.length > 0 ? 'not_ready' : 'ready'
+
+/**
+ * 还缺什么，一样一句，后面是去补的地方；`project` 为 null 时就在本页。`external` 另开一页，写了一半的表单还在。
+ */
+export const Lacks: FC<{ list: readonly Lack[]; project: string | null; external?: boolean }> = ({
+  list,
+  project,
+  external = false,
+}) =>
+  list.map(({ text, post, empty }) => (
+    <p key={text}>
+      {text}
+      {post === null ? null : (
+        <>
+          {' '}
+          <TextLink
+            href={`${project === null ? '' : projectHref(project)}#${postAnchor(post)}`}
+            external={external}
+          >
+            {empty ? '去填' : '去改'}
+          </TextLink>
+        </>
+      )}
+    </p>
+  ))
 
 export const PlaybookUses: FC<{ uses: PlaybookUse[]; projects: ProjectNames }> = ({
   uses,
@@ -207,12 +240,10 @@ export const PlaybookUses: FC<{ uses: PlaybookUse[]; projects: ProjectNames }> =
             data-use={u.workspace}
             href={`${projectHref(u.workspace)}#${playbookAnchor(u.page)}`}
             title={projects.of(u.workspace)}
-            status={<StatusBadge status={u.missing.length === 0 ? 'ready' : 'not_ready'} />}
+            status={<StatusBadge status={statusOfUse(u)} />}
             meta={<MetaLine more={switchWords(u)} />}
           >
-            {u.missing.map((m) => (
-              <p key={m}>{m}</p>
-            ))}
+            <Lacks list={u.missing} project={u.workspace} />
           </ItemRow>
         ))}
       </ItemRows>

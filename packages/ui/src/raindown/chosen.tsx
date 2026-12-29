@@ -10,12 +10,14 @@ export type ChosenProps = {
   children: ReactNode
 } & (
   | {
-      /** 选中这个值时显示。 */
-      value: string
+      /** 选中这个值、或这几个里的一个时显示。 */
+      value: string | readonly string[]
     }
   | {
       /** 选中这几个值时收起，别的都显示。 */
       except: readonly string[]
+      /** 里面有哪一项填过就不收：填的带不进去，要让人看得到、去得掉。 */
+      unlessFilled?: { names: readonly string[]; filled: boolean }
     }
 )
 
@@ -24,14 +26,20 @@ export type ChosenProps = {
  * 所以里面要写明说的是哪一项。收起的照样提交。
  */
 export function Chosen({ of, now, className, children, ...when }: ChosenProps) {
-  const on = 'value' in when ? when.value === now : !when.except.includes(now)
+  const on =
+    'value' in when
+      ? [when.value].flat().includes(now)
+      : !when.except.includes(now) || when.unlessFilled?.filled === true
   return (
     <div
       data-slot="chosen"
       data-chosen-of={of}
       {...('value' in when
-        ? { 'data-chosen-value': when.value }
-        : { 'data-chosen-except': when.except.join(' ') })}
+        ? { 'data-chosen-value': [when.value].flat().join(' ') }
+        : {
+            'data-chosen-except': when.except.join(' '),
+            'data-chosen-filled': when.unlessFilled?.names.join(' '),
+          })}
       data-on={on ? '' : undefined}
       className={cn('not-data-on:hidden noscript:block', className)}
     >

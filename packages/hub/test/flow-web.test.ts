@@ -178,6 +178,28 @@ test('换人：原来那位还在做的，要先勾已经停手', async () => {
   expect(run(id).rows[0]?.[0]?.seats[1]?.who.id).toBe('demo-bot')
 })
 
+test('手机上收起来的退回框没有脚本也交得上，没写的退回来时开着；并列要处理的几件，不替他选人、按钮一样重', async () => {
+  const { u, run } = await setup()
+  const id = RUNS.your_turn
+  const { html } = await u.get(`/ui/runs/${id}`)
+  const fold = html.slice(html.indexOf('data-fold-return'))
+  expect(html).toMatch(/<details[^>]*data-fold-return=""(?![^>]* open)/)
+  const form = fold.slice(0, fold.indexOf('</details>'))
+  expect(form).toContain(
+    `action="${decide(id, 'rework', { step: 'merge', seat: 1 }).replaceAll('&', '&amp;')}"`,
+  )
+  expect(form).toContain('name="_note"')
+  expect(form).toContain(`name="seen" value="${run(id).seq}"`)
+  const empty = await u.post(decide(id, 'rework', { step: 'merge', seat: 1 }), { _note: '' })
+  expect(empty.html).toMatch(/<details[^>]*data-fold-return=""[^>]* open/)
+
+  const two = (await u.get(`/ui/runs/${RUNS.two_pauses}`)).html
+  const pauses = two.slice(two.indexOf('data-pause='), two.indexOf('data-section="canvas"'))
+  expect(pauses.match(/name="to"/g)?.length).toBeGreaterThan(1)
+  expect(pauses).not.toMatch(/<option value="[^"]+" selected/)
+  expect(pauses).not.toMatch(/<button[^>]*bg-primary/)
+})
+
 test('点了一个决定、问题还没解除：停下的原因照样在最前面', async () => {
   const { u, run } = await setup()
   const id = RUNS.two_pauses
@@ -294,6 +316,16 @@ test('没接上工作流的中枢：地址不存在，看板、项目页、任�
   for (const url of ['/ui/board', '/ui/projects/demo', `/ui/tasks/${id}`])
     expect([url, /\/flows|\/ui\/runs\//.test((await u.get(url)).html)]).toEqual([url, false])
   expect((await u.get('/ui/roles/bot')).html).not.toContain('name="model"')
+})
+
+test('工作流单独存的时候的地址：写明不用了，带到项目页的做法那一节', async () => {
+  const { u } = await setup({ projects: true })
+  for (const url of ['/ui/projects/product-app/new-flow', '/ui/projects/product-app/flows/plan']) {
+    const { status, html } = await u.get(url)
+    expect([url, status]).toEqual([url, 404])
+    expect(visibleText(html)).toContain('这个地址不用了')
+    expect(html).toContain('href="/ui/projects/product-app#playbooks"')
+  }
 })
 
 test('没登录、别的网站来的：看不到，也改不了', async () => {

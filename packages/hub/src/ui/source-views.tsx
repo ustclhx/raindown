@@ -399,6 +399,7 @@ export interface Notice {
   lines: string[]
   /** 要请他自己删掉的文件。 */
   files?: string[]
+  links?: { text: string; href: string }[]
 }
 
 /** 等你的一张任务。 */
@@ -457,12 +458,17 @@ const KIND_TEXT = { probe: '探测', push: '推送' } as const
 
 const NoticeBox: FC<{ notice: Notice | null }> = ({ notice }) => {
   if (!notice) return null
-  const files = notice.files ?? []
+  const { files = [], links = [] } = notice
   return (
     <div role="status" data-notice="">
       <Alert variant={files.length > 0 ? 'waiting' : 'done'} title={notice.title}>
-        {notice.lines.length + files.length > 0 ? (
+        {notice.lines.length + files.length + links.length > 0 ? (
           <>
+            {links.map((l) => (
+              <p key={l.href}>
+                <TextLink href={l.href}>{l.text}</TextLink>
+              </p>
+            ))}
             {notice.lines.map((l) => (
               <p key={l}>{l}</p>
             ))}

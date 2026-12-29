@@ -6,6 +6,7 @@ import {
   type DataSource,
   dataSourceOf,
   externalExit,
+  fail,
   hideSecrets,
   knowledgeSnapshots,
   localDate,
@@ -29,10 +30,10 @@ import {
   snapshotOf,
   sourceKeyIssueRequest,
   subjectKey,
-  type WorkspaceItemEdit,
   type WorkspaceItemsRead,
   wakeSecretPath,
 } from '@raindown/core'
+import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
@@ -49,6 +50,7 @@ import type { BoardRead } from './board-routes.tsx'
 import type { EntryModel } from './entry-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
+  carriedDrafts,
   DATA_PUT_FORM_MAX_BYTES,
   type FormValues,
   formValue,
@@ -57,10 +59,16 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
-import { type EveryStateOf, playbookUse } from './playbook-use.ts'
+import { type EveryStateOf, lacksForEntry, playbookUse } from './playbook-use.ts'
 import { playbookAnchor } from './playbook-views.tsx'
 import { loadProjectNames } from './project-names.ts'
-import { nextSwitch, type PostDraft, projectPlaybooks } from './project-playbooks.ts'
+import {
+  carriedPosts,
+  nextSwitch,
+  PLACE_FIELDS,
+  projectPlaybooks,
+  trimPlaces,
+} from './project-playbooks.ts'
 import { NoReportPage, ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptyProjectForm,
@@ -649,7 +657,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     c: Context,
     ref: string,
     name: string,
-    more: Parameters<typeof projectPlaybooks>[2] & { status?: number } = {},
+    more: Parameters<typeof projectPlaybooks>[2] & { status?: number; notice?: Notice } = {},
   ) => {
     const sources = await allSources()
     const roles = roleNames(await readRoles(deps.home), hide)
@@ -698,7 +706,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
           reports: recentReports(),
           reportTime: reportTime(),
-          notice: recall(c, ref),
+          notice: more.notice ?? recall(c, ref),
           now: deps.now(),
         }}
       />,
@@ -726,71 +734,118 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         return messagePage(c, 400, '没有保存', badForm('保存'))
       return handler(c, form, { ref, name: names.of(ref), now })
     })
-  /** 写进项目文件，回到改的那一处；没写成的带着最新的和原来写好的回来。 */
-  const saveItem = async (
-    c: Context,
-    form: FormValues,
-    at: { ref: string; name: string },
-    edit: WorkspaceItemEdit,
-    anchor: string,
-    draftOf: ((message: string) => PostDraft) | null,
-    check: () => Result<unknown> = () => ok(null),
-  ) => {
-    const seen = formValue(form, 'version') ?? ''
-    const r = await saveWorkspaceItem(deps.home, at.ref, edit, seen, check)
-    if (r.ok) {
-      const ticket = r.data.recorded
-        ? undefined
-        : keep(at.ref, { title: '已经生效，只是没能记进历史', lines: [] })
-      return c.redirect(`${projectHref(at.ref, ticket)}#${anchor}`, 303)
-    }
-    const message =
-      r.error.code === 'chat_changed'
-        ? '这里刚才变了，这次没有保存。下面是最新的，请看过再改'
-        : hide(webWording(r.error.message))
-    return projectPage(c, at.ref, at.name, {
-      status: statusOf(r.error.code, r.error.kind),
-      ...(draftOf === null ? { problem: message } : { draft: draftOf(message) }),
-    })
-  }
-
   if (deps.flows) {
     const { flows } = deps
-    items('/projects/:id/posts', new Set(['version', 'post', 'who']), async (c, form, at) => {
-      const post = formValue(form, 'post') ?? ''
-      const who = (form.get('who') ?? []).filter((id) => id !== '')
-      const draftOf = (message: string): PostDraft => ({ post, who, message })
-      const model = await projectPlaybooks({ ...deps, flows, knowledge }, at.ref)
-      const people = new Set(model?.people.map((p) => p.id))
-      const why = !model?.posts.some((p) => p.post === post)
-        ? '这个岗位已经没有做法用到了，这次没有保存'
-        : new Set(who).size < who.length
-          ? '同一个 bot 选了两次，这次没有保存。每个只选一次'
-          : who.some((id) => !people.has(id))
-            ? '有选的 bot 进不了这个项目，这次没有保存。请换一个'
-            : null
-      if (why !== null) return projectPage(c, at.ref, at.name, { status: 400, draft: draftOf(why) })
-      const edit = { section: 'posts', item: post, next: who.length === 0 ? null : who } as const
-      return saveItem(c, form, at, edit, `post-${post}`, draftOf)
-    })
+    const NOT_RECORDED: Notice = { title: '已经生效，只是没能记进历史', lines: [] }
+    const playbooksOf = (ref: string) => projectPlaybooks({ ...deps, flows, knowledge }, ref)
     items(
-      '/projects/:id/playbooks',
-      new Set(['version', 'page', 'what', 'to']),
+      '/projects/:id/playbooks/post',
+      new Set(['version', 'post', ...PLACE_FIELDS, DRAFTS_FIELD]),
+      async (c, form, at) => {
+        const post = formValue(form, 'post') ?? ''
+        const who = trimPlaces(PLACE_FIELDS.map((name) => formValue(form, name) ?? ''))
+        const others = (posts: WorkspaceItemsRead['posts']) =>
+          carriedPosts(carriedDrafts(form), posts).filter((d) => d.post !== post)
+        const refused = (status: number, message: string) =>
+          projectPage(c, at.ref, at.name, {
+            status,
+            drafts: [{ post, who, message }, ...others(at.now.posts)],
+          })
+        const before = await playbooksOf(at.ref)
+        const people = new Set(before?.people.map((p) => p.id))
+        const picked = who.filter((id) => id !== '')
+        const gap = who.indexOf('')
+        const why = !before?.posts.some((p) => p.post === post)
+          ? `${post} 岗位已经没有做法用到了，这次没有保存`
+          : gap >= 0
+            ? `第 ${gap + 1} 个还空着，这次没有保存。先选上它，或者把后面的往前挪`
+            : new Set(picked).size < picked.length
+              ? '同一个 bot 选了两次，这次没有保存。每个只选一次'
+              : picked.some((id) => !people.has(id))
+                ? '有选的 bot 进不了这个项目，这次没有保存。请换一个'
+                : null
+        if (why !== null) return refused(400, why)
+        const r = await saveWorkspaceItem(
+          deps.home,
+          at.ref,
+          { section: 'posts', item: post, next: who.length === 0 ? null : who },
+          formValue(form, 'version') ?? '',
+          () => ok(null),
+        )
+        if (!r.ok)
+          return refused(
+            statusOf(r.error.code, r.error.kind),
+            r.error.code === 'chat_changed'
+              ? '岗位刚才变了，这次没有保存。下面是最新的，请看过再改'
+              : hide(webWording(r.error.message)),
+          )
+        const stuck = new Set(
+          before?.pages?.flatMap(({ use }) => (use.missing.length > 0 ? [use.page] : [])),
+        )
+        const now = await playbooksOf(at.ref)
+        const notice: Notice = {
+          title: r.data.recorded ? '岗位已保存' : NOT_RECORDED.title,
+          lines: [],
+          links: (now?.pages ?? []).flatMap(({ use, title }) =>
+            stuck.has(use.page) && use.missing.length === 0
+              ? [{ text: `“${title}”能开始了`, href: `#${playbookAnchor(use.page)}` }]
+              : [],
+          ),
+        }
+        const drafts = others(r.data.posts)
+        // 别的岗位还有选了没保存的：直接出这一页，把它们带回来。
+        return drafts.length > 0
+          ? projectPage(c, at.ref, at.name, { drafts, notice })
+          : c.redirect(projectHref(at.ref, keep(at.ref, notice)), 303)
+      },
+    )
+    items(
+      '/projects/:id/playbooks/switch',
+      new Set(['version', 'page', 'what', 'to', 'plan', DRAFTS_FIELD]),
       async (c, form, at) => {
         const page = formValue(form, 'page') ?? ''
         const [what, to] = [formValue(form, 'what'), formValue(form, 'to')]
         if ((what !== 'auto' && what !== 'entry') || (to !== 'on' && to !== 'off'))
           return messagePage(c, 400, '没有保存', badForm('保存'))
-        const use = await playbookUse({ ...deps, flows }, await knowledge.take(), at.ref, page)
-        if (to === 'on' && (use === null || use[what] === null || use.missing.length > 0))
-          return projectPage(c, at.ref, at.name, {
-            status: 409,
-            problem: '这一页现在还不能开始，所以没有打开。先照那一页旁边写的补上',
-          })
         const own = Object.hasOwn(at.now.playbooks, page) ? at.now.playbooks[page] : undefined
         const next = nextSwitch(own, what, to === 'on' ? localIsoTime(new Date(deps.now())) : null)
+        // 占着写锁再看一遍：他看到的那一页改过、删了重建过，就不算打开的是它。
+        const check = async (): Promise<Result<unknown>> => {
+          if (to === 'off') return ok(null)
+          const use = await playbookUse({ ...deps, flows }, await knowledge.take(), at.ref, page)
+          if (use === null || use.plan === null || use.plan !== formValue(form, 'plan'))
+            return fail(
+              'failure',
+              'flow_changed',
+              '这一页做法刚才变了，这次没有打开。下面已是最新状态，请看过再点',
+            )
+          const lacks = what === 'entry' ? lacksForEntry(use) : use.missing
+          return use[what] !== null && lacks.length === 0
+            ? ok(null)
+            : fail(
+                'failure',
+                'flow_changed',
+                '这一页现在还不能开始，所以没有打开。先照那一页旁边写的补上',
+              )
+        }
         const edit = { section: 'playbooks', item: page, next } as const
-        return saveItem(c, form, at, edit, playbookAnchor(page), null)
+        const seen = formValue(form, 'version') ?? ''
+        const r = await saveWorkspaceItem(deps.home, at.ref, edit, seen, check)
+        const drafts = carriedPosts(carriedDrafts(form), at.now.posts)
+        if (!r.ok)
+          return projectPage(c, at.ref, at.name, {
+            status: statusOf(r.error.code, r.error.kind),
+            drafts,
+            problem:
+              r.error.code === 'chat_changed'
+                ? '项目设置刚才变了，这次没有生效。下面已是最新状态，请看过再点'
+                : hide(webWording(r.error.message)),
+          })
+        const notice = r.data.recorded ? null : NOT_RECORDED
+        if (drafts.length > 0)
+          return projectPage(c, at.ref, at.name, { drafts, ...(notice ? { notice } : {}) })
+        const ticket = notice === null ? undefined : keep(at.ref, notice)
+        return c.redirect(`${projectHref(at.ref, ticket)}#${playbookAnchor(page)}`, 303)
       },
     )
   }

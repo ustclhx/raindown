@@ -9,18 +9,18 @@ import {
 } from '@raindown/core'
 import type { CanvasEdit, CanvasModel, CanvasPage, CanvasSeat, CanvasStep } from '@raindown/ui'
 import type { RunSeatView, RunStepView, RunView } from '../flows/types.ts'
-import { seatBadge } from './flow-words.ts'
+import { ownerBadge, runBadge, seatBadge } from './flow-words.ts'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import type { RunEditView } from './run-facts.ts'
-import { taskHref } from './task-shared.tsx'
 
 /**
  * 流程图的内容（add-playbook-flows F11）：由做法页的步骤图，或一次运行固定的那一份加上它此刻的样子算出来。只算，
  * 不读账本；页面取什么、画什么用的是同一次读取。
  */
 
-/** 每一步在页面上的位置：运行页的列表、做法页的“要交什么”都用它。 */
+/** 每一步、每一份在页面上的位置：点图上的，跳到下面那一处。 */
 export const stepAnchor = (step: string) => `step-${step}`
+export const seatAnchor = (step: string, seat: number) => `seat-${step}-${seat}`
 export const versionText = (version: number | null): string =>
   version === null ? '版本未知' : `第 ${version} 版`
 
@@ -100,7 +100,7 @@ export function canvasOfPage(
       title: '开始',
       note: graph.every === null ? '你或总入口' : scheduleText(graph.every),
     },
-    end: { title: '走完', note: '' },
+    end: { title: '结束', note: '' },
     steps,
     pages: ids.map((id) => pageOf(id, o.versionOf(id), o.titleOf)),
   }
@@ -128,7 +128,7 @@ export const isActive = (seat: Pick<RunSeatView, 'state'>): boolean => ACTIVE.ha
 /** 一步的几份里，这一页读过没有。没有这一份的不算。 */
 export function readText(seats: readonly Pick<RunSeatView, 'state' | 'read'>[], page: string) {
   const all = seats.filter((s) => s.state !== 'absent')
-  if (all.every((s) => s.read === null)) return '还没领'
+  if (all.every((s) => s.read === null)) return '还没开始'
   const read = all.filter((s) => s.read?.includes(page)).length
   if (read === all.length) return '读过'
   return read === 0 ? '还没读' : `${all.length} 份里 ${read} 份读过`
@@ -170,9 +170,9 @@ export function canvasOfRun(
 }
 
 function endOf(run: RunView): CanvasModel['end'] {
-  if (run.ended_at === null) return { title: '走完', note: '还没到' }
-  if (run.status === 'stopped') return { title: '走完', note: '', status: { status: 'halted' } }
-  return { title: '走完', note: '', status: { status: 'done' } }
+  return run.ended_at === null
+    ? { title: '结束', note: '还没到' }
+    : { title: '结束', note: '', status: { status: runBadge(run) } }
 }
 
 function runStep(
@@ -185,13 +185,12 @@ function runStep(
   const spec = pinnedStep(run.definition, step.id)
   const work = spec === undefined || isOwnerStep(spec) ? null : spec
   const known: RunPinned['steps'][string] | undefined = run.pinned.steps[step.id]
-  const idle = `${kbEntryHref(run.pinned.playbook.id)}#${stepAnchor(step.id)}`
   const [only] = step.seats.length === 1 ? step.seats : []
   const seats = step.seats.map((s): CanvasSeat => {
     const model = s.model?.registered ?? s.model?.reported ?? null
     return {
       who: model === null ? s.who.name : `${s.who.name} · ${model}`,
-      href: s.task_id === null ? idle : taskHref(s.task_id),
+      href: `#${only === undefined ? seatAnchor(step.id, s.seat) : stepAnchor(step.id)}`,
       status: seatBadge(run, s),
       notes: [
         only === undefined && s.round > 1 ? `第 ${s.round} 轮` : null,
@@ -201,15 +200,6 @@ function runStep(
     }
   })
   const turn = step.state === 'owner_turn'
-  const owner: CanvasStep['status'] = {
-    status: turn
-      ? 'waiting'
-      : step.state === 'done'
-        ? 'done'
-        : run.status === 'stopped'
-          ? 'cancelled'
-          : 'not_yet',
-  }
   const read = work === null ? [] : [run.pinned.playbook.id, ...(known?.reads ?? [])]
   return {
     id: step.id,
@@ -221,12 +211,15 @@ function runStep(
         : work?.separate
           ? '互相看不到'
           : undefined,
-    href: step.owner ? `#${stepAnchor(step.id)}` : idle,
+    href: `#${stepAnchor(step.id)}`,
     seats,
-    status: paused ? { status: 'paused' } : step.owner ? owner : undefined,
+    status: paused ? { status: 'paused' } : step.owner ? ownerBadge(run, step) : undefined,
     lines: [
       ...step.missing.map((m) => `少了 ${m.who.name} 这一份：${m.why}`),
       ...(step.as_is ? ['你决定就用这一版'] : []),
+      ...(run.final?.step === step.id
+        ? [`最后的结果${run.final.round > 1 ? `，第 ${run.final.round} 轮` : ''}`]
+        : []),
     ],
     now: turn || step.seats.some(isActive),
     after: spec?.after ?? [],
@@ -234,7 +227,14 @@ function runStep(
     reads: read.map((page) => ({ page, state: readText(step.seats, page) })),
     edits: edits
       .filter((e) => e.step === step.id)
-      .map((e): CanvasEdit => ({ page: e.page, status: e.status, href: e.href })),
+      .map(
+        (e): CanvasEdit => ({
+          who: e.who,
+          page: e.page,
+          status: e.status,
+          href: e.href,
+        }),
+      ),
     norms: known?.norms.length ?? 0,
   }
 }

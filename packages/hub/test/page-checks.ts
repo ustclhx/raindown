@@ -56,7 +56,12 @@ function read(html: string): Found {
           if (to !== null) pointed.add(to)
           else if (own && open.some((n) => n.tag === 'form')) own.long = true
         }
-        const node = { tag: el.tagName, status: el.hasAttribute('data-status'), text: '' }
+        const node = {
+          tag: el.tagName,
+          // 流程图上资料读到哪了，和状态有一个说法相同，说的是另一回事。
+          status: el.hasAttribute('data-status') || el.hasAttribute('data-read-state'),
+          text: '',
+        }
         if (!el.canHaveContent || el.selfClosing) return
         open.push(node)
         el.onEndTag(() => {

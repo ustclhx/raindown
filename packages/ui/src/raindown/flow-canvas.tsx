@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from 'react'
 import { cn } from '../cn.ts'
+import { ButtonLink } from '../components/button.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import {
   type Box,
@@ -12,11 +13,12 @@ import {
   EDIT_LABEL,
   editsOf,
   layoutFlow,
+  normsText,
   pageFitsRow,
-  SHARED_TITLE,
   sharedText,
+  sharedTitle,
 } from './flow-layout.ts'
-import { StatusText } from './status.tsx'
+import { StatusText, statusLabel } from './status.tsx'
 
 export type {
   CanvasEdit,
@@ -63,19 +65,47 @@ const SeatText = ({ seat }: { seat: CanvasSeat }) => (
   </>
 )
 
-/** 读屏念的先后：看得见的人看线。 */
-function relation(step: CanvasStep, nOf: (id: string) => number): string {
-  const after = step.after.map((id) => `第 ${nOf(id)} 步`).join('、')
-  return [
-    after === '' ? '' : `接在${after}后面。`,
-    step.back ? `${step.back.text}，退回第 ${nOf(step.back.to)} 步。` : '',
-  ].join('')
+const nIn = (model: CanvasModel, id: string) => model.steps.flat().find((s) => s.id === id)?.n ?? 0
+/** 接在哪几步后面、退回哪一步：手机上写出来，宽屏上给读屏念，看得见的人看线。 */
+const relations = (model: CanvasModel, step: CanvasStep): string[] => [
+  ...(step.after.length === 0
+    ? []
+    : [`接在${step.after.map((id) => `第 ${nIn(model, id)} 步`).join('、')}后面`]),
+  ...(step.back ? [`${step.back.text}，退回第 ${nIn(model, step.back.to)} 步`] : []),
+]
+
+/** 读屏在每张卡片后面念的：接在谁后面、读哪几页第几版读没读、提议改哪几页。 */
+const Spoken = ({ model, step }: { model: CanvasModel; step: CanvasStep }) => {
+  const pageOf = (id: string) => model.pages.find((p) => p.id === id)
+  return (
+    <ul className="sr-only" data-canvas-spoken={step.id}>
+      {relations(model, step).map((x) => (
+        <li key={x}>{x}</li>
+      ))}
+      {step.reads.map((r) => {
+        const p = pageOf(r.page)
+        return p === undefined ? null : (
+          <li key={r.page}>
+            资料：{sharedText(p)}，{r.state}
+          </li>
+        )
+      })}
+      {step.norms > 0 ? <li>另带 {step.norms} 条规范</li> : null}
+      {step.edits.map((e) => (
+        <li key={e.href}>
+          {e.who}
+          {EDIT_LABEL}“{pageOf(e.page)?.title}”：{statusLabel(e.status.status)}
+          {e.status.detail ? `，${e.status.detail}` : ''}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 const divided = cn('mt-2 block border-t border-border pt-2')
 
 /** 几份各去各的地方时各点各的；都去同一处的整张卡片能点。 */
-const StepCard = ({ step, says }: { step: CanvasStep; says: string }) => {
+const StepCard = ({ step }: { step: CanvasStep }) => {
   const many = new Set(step.seats.map((s) => s.href)).size > 1
   const inside = (
     <>
@@ -84,7 +114,6 @@ const StepCard = ({ step, says }: { step: CanvasStep; says: string }) => {
         {step.note ? <span>{step.note}</span> : null}
       </span>
       <span className="line-clamp-2 font-medium wrap-anywhere text-foreground">{step.title}</span>
-      <span className="sr-only">{says}</span>
       {step.seats.map((s, i) =>
         many ? (
           <a key={i} href={s.href} className={cn(divided, 'focus-ring')}>
@@ -141,7 +170,7 @@ const EditLine = ({
   <span className="flex min-w-0 items-center gap-1 text-note text-muted-foreground">
     {title ? (
       <span className="min-w-0 truncate text-foreground">
-        {EDIT_LABEL[0]}
+        {EDIT_LABEL}
         {title}
       </span>
     ) : null}
@@ -177,13 +206,7 @@ const Edits = ({
 }
 
 const Block = ({ model, block }: { model: CanvasModel; block: CanvasBlock }) => {
-  const norms = new Set(
-    model.steps
-      .flat()
-      .filter((s) => s.reads.length > 0)
-      .map((s) => s.norms),
-  )
-  const [same] = norms.size === 1 ? norms : []
+  const norms = normsText(model)
   return (
     <div
       className={cn(
@@ -194,8 +217,8 @@ const Block = ({ model, block }: { model: CanvasModel; block: CanvasBlock }) => 
     >
       {block.shared ? (
         <>
-          {same ? <span className={cn(note, 'float-right pl-3')}>另带 {same} 条规范</span> : null}
-          <span className="font-medium">{SHARED_TITLE}</span>{' '}
+          {norms ? <span className={cn(note, 'float-right pl-3')}>{norms}</span> : null}
+          <span className="font-medium">{sharedTitle(model)}</span>{' '}
           {block.pages.map((p, i) => (
             <span key={p.id}>
               {i > 0 ? '、' : ' '}
@@ -242,7 +265,6 @@ const End = ({ title, note: more, status }: CanvasModel['end']) => (
 const Drawing = ({ model, pages }: { model: CanvasModel; pages: boolean }) => {
   const arrow = `arrow${useId().replaceAll(/\W/g, '')}`
   const at = layoutFlow(model, pages)
-  const nOf = (id: string) => model.steps.flat().find((s) => s.id === id)?.n ?? 0
   return (
     // biome-ignore lint/a11y/noSvgWithoutTitle: 里面是能念的文字和链接，不是一张图片
     <svg width={at.width} height={at.height} className="mx-auto block shrink-0 overflow-visible">
@@ -282,10 +304,12 @@ const Drawing = ({ model, pages }: { model: CanvasModel; pages: boolean }) => {
       ))}
       {at.cards.map(({ step, box }) => (
         <Place key={step.id} box={box}>
-          <StepCard step={step} says={relation(step, nOf)} />
+          <StepCard step={step} />
+          <Spoken model={model} step={step} />
         </Place>
       ))}
       <g
+        data-read-state=""
         className="pointer-events-none fill-muted-foreground stroke-card text-note"
         strokeWidth="4"
         strokeLinejoin="round"
@@ -304,12 +328,23 @@ const Drawing = ({ model, pages }: { model: CanvasModel; pages: boolean }) => {
   )
 }
 
-/** 图下面写明两种线各是什么。 */
-const Key = ({ pages, edits }: { pages: boolean; edits: boolean }) => (
-  <div className={cn(note, 'flex flex-wrap gap-x-6 gap-y-2 border-t border-border px-4 py-3')}>
+const SOURCED = '只显示注明出自这次运行的修改'
+/** 图上面写明两种线各是什么，资料也在这里收起。 */
+const Key = ({ pages, edits, toggle }: { pages: boolean; edits: boolean; toggle: boolean }) => (
+  <div
+    className={cn(
+      note,
+      'flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-4 py-3',
+    )}
+  >
+    {toggle ? (
+      <ButtonLink size="sm" href={pages ? '?pages=off#canvas' : '?#canvas'}>
+        {pages ? '收起资料' : '显示资料'}
+      </ButtonLink>
+    ) : null}
     <KeyLine>先后</KeyLine>
     {pages ? <KeyLine dashed>{edits ? '读哪几页、改哪几页' : '读哪几页'}</KeyLine> : null}
-    {pages && edits ? <span data-canvas-sourced="">只画写明了出处的修改</span> : null}
+    {pages && edits ? <span data-canvas-sourced="">{SOURCED}</span> : null}
   </div>
 )
 const KeyLine = ({ dashed, children }: { dashed?: boolean; children: ReactNode }) => (
@@ -336,7 +371,9 @@ const StepPages = ({ model, step }: { model: CanvasModel; step: CanvasStep }) =>
             <li key={r.page}>
               <a href={p.href} className={link} data-canvas-page={p.id}>
                 <span className="wrap-anywhere">{sharedText(p)}</span>
-                <span className={note}>{r.state}</span>
+                <span className={note} data-read-state="">
+                  {r.state}
+                </span>
               </a>
             </li>
           )
@@ -345,10 +382,9 @@ const StepPages = ({ model, step }: { model: CanvasModel; step: CanvasStep }) =>
           <li key={e.href}>
             <a href={e.href} className={cn(link, 'py-1')} data-canvas-edit={e.page}>
               <span className="wrap-anywhere">
-                {EDIT_LABEL[0]}
+                {EDIT_LABEL}
                 {pageOf(e.page)?.title}
               </span>
-              <span className={note}>{EDIT_LABEL[1]}</span>
               <StatusText {...e.status} />
             </a>
           </li>
@@ -360,7 +396,6 @@ const StepPages = ({ model, step }: { model: CanvasModel; step: CanvasStep }) =>
 }
 
 const Listed = ({ model }: { model: CanvasModel }) => {
-  const nOf = (id: string) => model.steps.flat().find((s) => s.id === id)?.n ?? 0
   const card = cn('rounded-card bg-card px-4 py-3 shadow-card')
   const line = <div aria-hidden="true" className="ml-6 h-6 w-0 border-l border-icon" />
   return (
@@ -415,11 +450,11 @@ const Listed = ({ model }: { model: CanvasModel }) => {
                       {l}
                     </p>
                   ))}
-                  {s.back ? (
-                    <p className={note}>
-                      {s.back.text}，退回第 {nOf(s.back.to)} 步
+                  {relations(model, s).map((x) => (
+                    <p key={x} className={note}>
+                      {x}
                     </p>
-                  ) : null}
+                  ))}
                   {s.reads.length + s.edits.length > 0 ? (
                     <StepPages model={model} step={s} />
                   ) : null}
@@ -445,14 +480,17 @@ export interface FlowCanvasProps {
   model: CanvasModel
   /** 宽屏上画不画资料；手机上收在每一步里，不受它影响。 */
   pages: boolean
+  /** 能不能收起资料；地址后面加 `?pages=off` 的页面才给。 */
+  toggle?: boolean
 }
 
 /** 流程图：宽屏横着画，手机竖着列。 */
-export function FlowCanvas({ model, pages }: FlowCanvasProps) {
+export function FlowCanvas({ model, pages, toggle = false }: FlowCanvasProps) {
   const edits = model.steps.flat().some((s) => s.edits.length > 0)
   return (
     <div data-canvas="">
       <div className="hidden rounded-card bg-card text-body text-foreground shadow-card md:block">
+        <Key pages={pages} edits={edits} toggle={toggle} />
         <section
           aria-label="流程图"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: 能滚动的框要能用键盘滚
@@ -461,10 +499,9 @@ export function FlowCanvas({ model, pages }: FlowCanvasProps) {
         >
           <Drawing model={model} pages={pages} />
         </section>
-        <Key pages={pages} edits={edits} />
       </div>
       <Listed model={model} />
-      {edits ? <p className={cn(note, 'pt-2 md:hidden')}>只列写明了出处的修改</p> : null}
+      {edits ? <p className={cn(note, 'pt-2 md:hidden')}>{SOURCED}</p> : null}
     </div>
   )
 }

@@ -168,13 +168,13 @@ export const TEAM_PROJECT_PAGES: Row[] = [
   ['project-posts', 'GET /ui/projects/:id', get(`${URL_OF_TEAM}#posts`)],
   [
     'project-posts-rejected',
-    'POST /ui/projects/:id/posts',
+    'POST /ui/projects/:id/playbooks/post',
     async (w) => {
       const { html } = await w.u.get(URL_OF_TEAM)
       const version = /name="version" value="([^"]*)"/.exec(html)?.[1] ?? ''
       const { status, html: back } = await w.u.post(
-        `${URL_OF_TEAM}/posts`,
-        { version, post: 'writer', who: ['team-lead', 'team-lead'] } as never,
+        `${URL_OF_TEAM}/playbooks/post`,
+        { version, post: 'writer', who_1: 'team-lead', who_2: 'team-lead' },
         { handmade: true },
       )
       return { status, html: back, url: null }
@@ -183,10 +183,10 @@ export const TEAM_PROJECT_PAGES: Row[] = [
   ],
   [
     'project-switch-rejected',
-    'POST /ui/projects/:id/playbooks',
+    'POST /ui/projects/:id/playbooks/switch',
     async (w) => {
       const { status, html } = await w.u.post(
-        `${URL_OF_TEAM}/playbooks`,
+        `${URL_OF_TEAM}/playbooks/switch`,
         { version: 'old', page: 'daily-check', what: 'auto', to: 'off' },
         { handmade: true },
       )

@@ -18,6 +18,7 @@ import type { ProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import { suggestionHref } from './suggestion-views.tsx'
 import { type PinNow, pinNow } from './task-knowledge.ts'
+import { readRoles, roleNames } from './task-reads.ts'
 
 /**
  * 运行页除 `RunView` 外要的（add-playbook-flows F11）：几页现在叫什么、有没有新版，和这次运行的任务提议改了哪几页。
@@ -37,6 +38,8 @@ export interface RunEdit {
 }
 export interface RunEditView {
   step: string
+  /** 谁提的。 */
+  who: string
   page: string
   title: string
   href: string
@@ -55,7 +58,7 @@ const pageId = (path: string): string =>
 
 export function runFacts(o: {
   home: string
-  ledger: Pick<LedgerStore, 'listSuggestions' | 'getTask'>
+  ledger: Pick<LedgerStore, 'listSuggestions' | 'getTask' | 'flowTasks'>
   registeredSecrets: RegisteredSecrets
 }): RunFacts {
   const brain = raindownPaths(o.home).brain
@@ -95,26 +98,33 @@ export function runFacts(o: {
         now: (page) => pinNow(know, page.id, page.content),
       }
     },
-    edits: (run_id) =>
-      o.ledger.listSuggestions().flatMap((s) => {
+    edits(run_id) {
+      const mine = new Set(o.ledger.flowTasks(run_id))
+      return o.ledger.listSuggestions().flatMap((s) => {
         const { payload } = s
-        if (payload.kind !== 'kb_diff' || payload.from_task === undefined) return []
-        const at = flowBasisOf(o.ledger.getTask(payload.from_task) ?? null)
-        return at?.run_id === run_id ? [{ step: at.step, suggestion: { ...s, payload } }] : []
-      }),
-    show: (edits, projects) =>
-      Promise.all(
+        if (payload.kind !== 'kb_diff' || !mine.has(payload.from_task ?? '')) return []
+        const at = flowBasisOf(o.ledger.getTask(payload.from_task ?? ''))
+        return at === null ? [] : [{ step: at.step, suggestion: { ...s, payload } }]
+      })
+    },
+    async show(edits, projects) {
+      if (edits.length === 0) return []
+      const hide = (text: string) => hideSecrets(text, o.registeredSecrets)
+      const names = roleNames(await readRoles(o.home), hide)
+      return Promise.all(
         edits.map(async ({ step, suggestion: s }) => {
           const page = pageId(s.payload.kb_diff.path)
           const { title } = await knowledgeChange(o.home, s, projects)
           return {
             step,
+            who: names.get(s.by) ?? s.by,
             page,
-            title: hideSecrets(sanitizeExternal(title), o.registeredSecrets),
+            title: hide(sanitizeExternal(title)),
             href: suggestionHref(s.id),
             status: await statusOf(s),
           }
         }),
-      ),
+      )
+    },
   }
 }

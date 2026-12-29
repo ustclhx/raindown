@@ -157,7 +157,7 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
       <Field
         id="entry-playbook"
         label="派出去的任务按什么做"
-        help="要几步做完的做法，在项目页的“做法”里点“让总入口能用”。"
+        help="分几步做、或能自己开始的做法，在项目页的“做法”里点“让总入口能用”。"
         error={gone && v.playbook !== '' ? '原来选的做法现在用不了，请重新选。' : undefined}
       >
         <Select

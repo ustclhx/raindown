@@ -35,13 +35,14 @@ import {
   GROUP_TEXT,
   KB_GROUPS,
   type KbGroup,
+  newTaskHref,
   type PlaybookView,
   type UsedBy,
 } from './knowledge-pages.ts'
 import { entryWorkspace } from './knowledge-read.ts'
 import { AbsoluteTime, KB_PATROL, kbEntryHref, Time } from './page.tsx'
 import type { PlaybookUse } from './playbook-use.ts'
-import { Playbook, PlaybookUses } from './playbook-views.tsx'
+import { FlowPicture, Playbook, PlaybookUses } from './playbook-views.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { SitePage, type SitePageProps } from './shell.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
@@ -941,11 +942,23 @@ export const KbEntryPage: FC<{
   model: KbEntryModel
   projects: ProjectNames
   saved?: string | null
-}> = ({ model, projects, saved }) => {
+  /** 流程图上画不画资料。 */
+  showPages?: boolean
+}> = ({ model, projects, saved, showPages = true }) => {
   const { name } = TIER_TEXT[model.slug]
   const { research, state } = model
   // 外部写来的标题不当成这一页的标题：它只出现在"外部内容"的框里。
   const title = research ? '外部调研' : model.title
+  const flow = model.playbook?.flow ?? null
+  // 会开成运行的，要有一个能开始的项目才给按钮；没有的，下面写着各项目缺什么。
+  const ready = model.uses.find((u) => u.opens === 'run' && u.missing.length === 0)
+  const open =
+    flow === null
+      ? (model.playbook?.open ?? null)
+      : ready
+        ? newTaskHref(ready.page, ready.workspace)
+        : null
+  const part = flow === null ? 'contents' : 'flex w-full max-w-detail flex-col gap-6'
   return (
     <KbShell
       title={title}
@@ -963,89 +976,98 @@ export const KbEntryPage: FC<{
         ) : (
           <>
             <ButtonLink
-              {...(model.playbook?.open ? {} : { variant: 'primary' as const })}
+              {...(open ? {} : { variant: 'primary' as const })}
               href={kbEditHref(model.id)}
               data-action="edit-entry"
             >
               修改
             </ButtonLink>
-            {model.playbook?.open ? (
-              <ButtonLink variant="primary" href={model.playbook.open} data-action="open-task">
-                按这页新建任务
+            {open ? (
+              <ButtonLink variant="primary" href={open} data-action="open-task">
+                {flow === null ? '按这页新建任务' : '现在开一次'}
               </ButtonLink>
             ) : null}
           </>
         )
       }
     >
-      <PageBody>
-        {saved ? (
-          <div data-saved="" role="status">
-            <Alert variant="done" title={saved} />
-          </div>
-        ) : null}
-        {model.playbook && model.playbook.problems.length > 0 ? (
-          <Unusable problems={model.playbook.problems} />
-        ) : null}
-        <Pending list={model.pending} />
-        {model.auto ? (
-          <div data-auto-applied={model.auto.suggestion}>
-            <Alert
-              title={
-                model.auto.created
-                  ? '这条是自动生效的，没有经过你确认'
-                  : '最近一次补充是自动生效的，没有经过你确认'
-              }
-              action={
-                <ButtonLink size="sm" href={suggestionHref(model.auto.suggestion)}>
-                  看改了什么
-                </ButtonLink>
-              }
-            />
-          </div>
-        ) : null}
-        {research?.expired ? (
-          <div data-expired="">
-            <Alert title="过了保质期，角色查资料时已经看不到它" />
-          </div>
-        ) : null}
-        {model.superseded_by ? <Replaced by={model.superseded_by} /> : null}
-        <PageHeader
-          title={title}
-          status={research ? <Unverified /> : state ? <KbStatus state={state} /> : null}
-          meta={<MetaLine project={model.project} more={model.facts} />}
-        />
-        {research ? (
-          <ExternalText model={model} />
-        ) : (
-          <>
-            {model.summary ? (
-              <p className="text-section wrap-anywhere text-muted-foreground">{model.summary}</p>
-            ) : null}
-            {model.lead.length > 0 ? <KeyValue items={fieldItems(model.lead)} /> : null}
-            {model.playbook ? <Playbook book={model.playbook} /> : null}
-            {model.uses.length === 0 ? null : (
-              <PlaybookUses uses={model.uses} projects={projects} />
-            )}
-            {model.dataset ? <Alert title="查询由你自己的工具执行，Raindown 没有验证过" /> : null}
-            <Body model={model} />
-          </>
-        )}
-        {model.files.length > 0 ? (
-          <Section title="其他文件" count={model.files.length} data-section="skill-files">
-            <ItemRows>
-              {model.files.map((f) => (
-                <ItemRow
-                  key={f}
-                  href={kbEntryHref(f)}
-                  title={<span className="font-mono">{f.slice(model.id.length + 1)}</span>}
-                />
-              ))}
-            </ItemRows>
-          </Section>
-        ) : null}
-        <Used used={model.used} />
-        <Details model={model} />
+      <PageBody width={flow === null ? 'detail' : 'full'}>
+        <div className={part}>
+          {saved ? (
+            <div data-saved="" role="status">
+              <Alert variant="done" title={saved} />
+            </div>
+          ) : null}
+          {model.playbook && model.playbook.problems.length > 0 ? (
+            <Unusable problems={model.playbook.problems} />
+          ) : null}
+          <Pending list={model.pending} />
+          {model.auto ? (
+            <div data-auto-applied={model.auto.suggestion}>
+              <Alert
+                title={
+                  model.auto.created
+                    ? '这条是自动生效的，没有经过你确认'
+                    : '最近一次补充是自动生效的，没有经过你确认'
+                }
+                action={
+                  <ButtonLink size="sm" href={suggestionHref(model.auto.suggestion)}>
+                    看改了什么
+                  </ButtonLink>
+                }
+              />
+            </div>
+          ) : null}
+          {research?.expired ? (
+            <div data-expired="">
+              <Alert title="过了保质期，角色查资料时已经看不到它" />
+            </div>
+          ) : null}
+          {model.superseded_by ? <Replaced by={model.superseded_by} /> : null}
+          <PageHeader
+            title={title}
+            status={research ? <Unverified /> : state ? <KbStatus state={state} /> : null}
+            meta={<MetaLine project={model.project} more={model.facts} />}
+          />
+          {research ? (
+            <ExternalText model={model} />
+          ) : (
+            <>
+              {model.summary ? (
+                <p className="text-section wrap-anywhere text-muted-foreground">{model.summary}</p>
+              ) : null}
+              {model.lead.length > 0 ? <KeyValue items={fieldItems(model.lead)} /> : null}
+            </>
+          )}
+        </div>
+        {flow === null ? null : <FlowPicture flow={flow} showPages={showPages} toggle />}
+        <div className={part}>
+          {research ? null : (
+            <>
+              {model.playbook ? <Playbook book={model.playbook} /> : null}
+              {model.uses.length === 0 ? null : (
+                <PlaybookUses uses={model.uses} projects={projects} />
+              )}
+              {model.dataset ? <Alert title="查询由你自己的工具执行，Raindown 没有验证过" /> : null}
+              <Body model={model} />
+            </>
+          )}
+          {model.files.length > 0 ? (
+            <Section title="其他文件" count={model.files.length} data-section="skill-files">
+              <ItemRows>
+                {model.files.map((f) => (
+                  <ItemRow
+                    key={f}
+                    href={kbEntryHref(f)}
+                    title={<span className="font-mono">{f.slice(model.id.length + 1)}</span>}
+                  />
+                ))}
+              </ItemRows>
+            </Section>
+          ) : null}
+          <Used used={model.used} />
+          <Details model={model} />
+        </div>
       </PageBody>
     </KbShell>
   )

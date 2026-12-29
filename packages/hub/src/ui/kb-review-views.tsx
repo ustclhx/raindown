@@ -159,7 +159,7 @@ export interface KbReviewModel {
 
 /** 各种审阅状态的一句话（与命令行 `raindown suggestion show` 同一件事）。`ready` 是规范与技能的说法，内部知识另见下。 */
 export const KB_REVIEW_TEXT: Record<KbReviewState, string> = {
-  ready: '批准后立刻生效，之后新建的任务按这份内容做；已经建好的任务仍按原来的版本。',
+  ready: '批准后立刻生效，之后新开的按新版做，正在跑的仍按原来的版本。',
   base_changed: '请先驳回。如果还需要改，让角色按现在的内容重新提一份。',
   approval_pending: '点“补记批准”只补上记录，不会再改内容。现在不能驳回。',
   auto_pending: 'Raindown 下次处理知识修改或重启时会补上记录，你不用做什么。现在不能批准或驳回。',

@@ -441,6 +441,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       graph,
       playbook,
       reads,
+      posts: posts.map((post) => ({ post, who: items.posts[post] ?? [] })),
       seen,
       ...staffed,
       switches: items.playbooks[page] ?? {},

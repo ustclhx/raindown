@@ -121,6 +121,16 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
   ...Object.entries(LEGACY_RUNS).map(([name, id]) => runPage(`legacy_${name}`, () => id)),
   ['run-unknown-missing', GET_RUN, at(runUrl('r-0000000000000000'))],
   [
+    'flow-old-new-missing',
+    'GET /ui/projects/:id/new-flow',
+    at('/ui/projects/product-app/new-flow'),
+  ],
+  [
+    'flow-old-missing',
+    'GET /ui/projects/:id/flows/:flow',
+    at('/ui/projects/product-app/flows/plan'),
+  ],
+  [
     'run-decide-rejected',
     DECIDE,
     rework(() => ({ seen: '1', _note: '第三节的花费少算了一项，补上再给我。' })),

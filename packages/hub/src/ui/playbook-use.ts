@@ -1,14 +1,16 @@
 import {
+  type FlowProblem,
   type KnowledgeSnapshot,
   type PlaybookEvery,
   playbookOf,
   raindownPaths,
   readAddedAt,
+  readWorkspaceEntrySync,
   readWorkspaceItemsSync,
   switchedOn,
   type WorkspaceItemsRead,
 } from '@raindown/core'
-import type { FlowService } from '../flows/types.ts'
+import type { FlowService, StartPreview } from '../flows/types.ts'
 import { stepOrder } from './playbook-steps.ts'
 
 /** 一页做法在一个项目里能不能用、打开了什么（add-playbook-flows F3、F5）：做法页和项目页写的是同一份。 */
@@ -31,6 +33,15 @@ export type EveryStateOf = (workspace: string, page: string) => EveryState | nul
 /** `again`：打开以后这一页删了又重建，要本人重新打开。 */
 export type SwitchState = 'on' | 'off' | 'again'
 
+/** 开始前缺的一样。 */
+export interface Lack {
+  text: string
+  /** 去哪个岗位补；和岗位无关的为 null。 */
+  post: string | null
+  /** 是还没选人，还是选的人不合适。 */
+  empty: boolean
+}
+
 export interface PlaybookUse {
   /** 做法的名字，不带 `skills/`。 */
   page: string
@@ -39,7 +50,7 @@ export interface PlaybookUse {
   /** 写坏了，要先改那一页：现在开不了，也选不到它。 */
   broken: boolean
   /** 还不能开始的原因；能开始是空的。写坏了的也在这里。 */
-  missing: string[]
+  missing: Lack[]
   /** 候补不合适：不挡开始。 */
   notes: string[]
   /** 用到的岗位和现在是谁，前面的先做；没人是空的。 */
@@ -49,11 +60,11 @@ export interface PlaybookUse {
   copies: number
   /** 不能自己开始的页为 null。 */
   auto: SwitchState | null
-  /** 总入口用不了的页为 null，例如单步的没写由哪个岗位做。 */
+  /** 项目没设总入口，或总入口用不了这页（单步的没写由哪个岗位做）为 null。 */
   entry: SwitchState | null
   state: EveryState | null
-  /** 会开成运行的此刻是哪一版，开始时带回去；写坏了、只开普通任务的为 null。 */
-  seen: string | null
+  /** 打开开关时带回去：看的是哪一份内容、哪一次建的。写坏了、历史读不到为 null，不能打开。 */
+  plan: string | null
 }
 
 export interface PlaybookUseDeps {
@@ -85,8 +96,12 @@ export async function playbookUse(
   const own = <T>(all: Readonly<Record<string, T>> | undefined, key: string) =>
     all !== undefined && Object.hasOwn(all, key) ? all[key] : undefined
   const set = own(items?.playbooks, page)
+  const every = run.graph?.every ?? null
+  const canEntry =
+    readWorkspaceEntrySync(deps.home, workspace)?.entry != null &&
+    (run.opens === 'run' || run.post !== null)
   let added: number | null = null
-  if (set !== undefined && know.commit !== null) {
+  if ((every !== null || canEntry) && know.commit !== null) {
     const read = await readAddedAt(
       raindownPaths(deps.home).brain,
       know.commit,
@@ -103,20 +118,15 @@ export async function playbookUse(
   const book = playbookOf(know, page, workspace)
   const broken = (items?.problems ?? [])
     .filter((p) => p.section === 'playbooks' && (p.item === null || p.item === page))
-    .map((p) => `项目文件里这一页的开关写坏了：${p.message}`)
+    .map((p) => other(`项目文件里这一页的开关写坏了：${p.message}`))
   const preview =
     book.ok && book.data.opens === 'run' ? await deps.flows?.preview(workspace, page) : undefined
   const missing = !book.ok
-    ? ['这一页写坏了，点进去看哪里要改']
+    ? [other('这一页写坏了，点进去看哪里要改')]
     : preview === undefined
       ? []
-      : preview.ok
-        ? [
-            ...preview.data.problems.map((p) => p.message),
-            ...(preview.data.blocked === null ? [] : [preview.data.blocked]),
-          ]
-        : [preview.error.message]
-  const every = run.graph?.every ?? null
+      : previewLacks(preview)
+  const tree = know.skills.get(page)?.pin?.tree
   return {
     page,
     workspace,
@@ -128,8 +138,42 @@ export async function playbookUse(
     every,
     copies: steps.reduce((n, s) => n + s.copies, 0) || 1,
     auto: every === null ? null : stateOf(set?.auto),
-    entry: run.opens === 'task' && run.post === null ? null : stateOf(set?.entry),
+    entry: canEntry ? stateOf(set?.entry) : null,
     state: every === null ? null : (deps.everyState?.(workspace, page) ?? null),
-    seen: preview?.ok ? preview.data.seen : null,
+    plan:
+      !book.ok || tree === undefined || added === Number.POSITIVE_INFINITY
+        ? null
+        : `${tree} ${added}`,
   }
 }
+
+const other = (text: string): Lack => ({ text, post: null, empty: false })
+/** 此刻开始还缺什么；能开始是空的。 */
+export const previewLacks = (preview: Awaited<ReturnType<FlowService['preview']>>): Lack[] =>
+  preview.ok
+    ? [
+        ...preview.data.problems.map((p) => lackOf(p, preview.data)),
+        ...(preview.data.blocked === null ? [] : [other(preview.data.blocked)]),
+      ]
+    : [other(preview.error.message)]
+/** 缺人的说成一句，去哪填由旁边的链接说；别的照服务给的写。 */
+function lackOf(p: FlowProblem, { graph, posts }: Pick<StartPreview, 'graph' | 'posts'>): Lack {
+  const { post } = p
+  if (post === null) return other(p.message)
+  if (p.code === 'post_missing') return { text: `${post} 岗位还没有人`, post, empty: true }
+  if (p.code !== 'post_short') return { text: p.message, post, empty: false }
+  const needs = Math.max(...graph.steps.filter((s) => s.post === post).map((s) => s.copies))
+  const now = posts.find((x) => x.post === post)?.who.length ?? 0
+  return { text: `${post} 岗位要 ${needs} 个 bot，现在只有 ${now} 个`, post, empty: true }
+}
+
+/** 让总入口用以前还缺什么：单步的那个岗位没人时，本人还能自己建任务，总入口派不出去。 */
+export const lacksForEntry = (use: Pick<PlaybookUse, 'opens' | 'missing' | 'posts'>): Lack[] =>
+  use.opens === 'run'
+    ? use.missing
+    : [
+        ...use.missing,
+        ...use.posts
+          .filter((p) => p.who.length === 0)
+          .map((p): Lack => ({ text: `${p.post} 岗位还没有人`, post: p.post, empty: true })),
+      ]

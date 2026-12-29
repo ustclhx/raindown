@@ -117,6 +117,8 @@ export interface RunMissed {
 
 export interface StartPreview {
   graph: StepGraph
+  /** 用到的岗位此刻由谁担任；没人的是空的。和 `seen` 是同一次读到的。 */
+  posts: { post: string; who: string[] }[]
   playbook: PinnedPage
   reads: PinnedPage[]
   /** 每步是谁；岗位没人时为 null。 */

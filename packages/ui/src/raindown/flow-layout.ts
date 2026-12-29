@@ -26,6 +26,7 @@ export interface CanvasRead {
 }
 /** 一步提议改一页。 */
 export interface CanvasEdit {
+  who: string
   page: string
   status: CanvasStatus
   /** 那条修改的页面。 */
@@ -75,6 +76,8 @@ const CARD = 192
 const NARROW = 112
 const START = 96
 const END = 88
+/** 并排的竖线隔多远。 */
+const LANE = 8
 /** 标注一行多高。 */
 const LINE = 16
 /** 图标和字号以外，卡片左右一共让出多少。 */
@@ -133,8 +136,19 @@ export interface CanvasLayout {
   labels: CanvasLabel[]
 }
 
-export const EDIT_LABEL = ['提议改', '注明来自这张任务'] as const
-export const SHARED_TITLE = '每一步都读'
+export const EDIT_LABEL = '提议改'
+/** 要读的只有一步时，不说成每一步。 */
+export const sharedTitle = (model: CanvasModel): string =>
+  model.steps.flat().filter((s) => s.reads.length > 0).length > 1 ? '每一步都读' : '要读'
+/** 各步另带几条规范：都一样写一句，不一样按步写；都没有的为 null。 */
+export function normsText(model: CanvasModel): string | null {
+  const readers = model.steps.flat().filter((s) => s.reads.length > 0)
+  const some = readers.filter((s) => s.norms > 0)
+  if (some.length === 0) return null
+  return new Set(readers.map((s) => s.norms)).size === 1
+    ? `另带 ${readers[0]?.norms} 条规范`
+    : `另带规范：${some.map((s) => `第 ${s.n} 步 ${s.norms} 条`).join('、')}`
+}
 
 /** 每一页有哪几步提议改。 */
 export const editsOf = (model: CanvasModel, page: string) =>
@@ -225,12 +239,27 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
   const edits = (s: CanvasStep, pages: CanvasPage[]) =>
     s.edits.some((e) => pages.some((p) => p.id === e.page))
 
-  const gap = columns.some((c) => c.length > 1) ? 96 : 52
+  /** 这一列里线要跨过下一列的几张，每张往下走的竖线各占一条。 */
+  const far = columns.map((column, i) =>
+    column.filter((s) =>
+      columns.some((c, k) => k > i + 1 && c.some((x) => x.after.includes(s.id))),
+    ),
+  )
+  /** 两列之间留多宽：前一列往下走的竖线靠左，进后一列每张卡片的竖线靠右，都不叠。 */
+  const widest = columns.some((c) => c.length > 1) ? 96 : 52
+  const gapTo = (i: number) =>
+    Math.max(
+      i === 0 ? 40 : widest,
+      (i === 0 ? 0 : 12 + (far[i - 1]?.length ?? 0) * LANE) +
+        24 +
+        ((columns[i] as CanvasStep[]).length - 1) * LANE +
+        8,
+    )
   const xs: number[] = []
-  let right = START + 40 - gap
-  for (const column of columns) {
-    xs.push(right + gap)
-    right += gap + widthOf(column)
+  let right = START
+  for (const [i, column] of columns.entries()) {
+    xs.push(right + gapTo(i))
+    right += gapTo(i) + widthOf(column)
   }
   const span = right - (xs[0] as number)
   const lines: CanvasLine[] = []
@@ -242,7 +271,7 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
   /** 一条线旁的标注：读的写在左边，提议改的写在右边，各占各的行。 */
   const said = (s: CanvasStep, pages: CanvasPage[]) => {
     const edit = edits(s, pages)
-    return { read: readLines(s, pages, edit ? 132 : CARD - 44), edit: edit ? [...EDIT_LABEL] : [] }
+    return { read: readLines(s, pages, edit ? 132 : CARD - 44), edit: edit ? [EDIT_LABEL] : [] }
   }
   const cells = new Map(
     all.map((s) => {
@@ -273,7 +302,7 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
 
   let topBlock: Box | null = null
   if (top.length > 0) {
-    const text = `${SHARED_TITLE}  ${top.map(sharedText).join('、')}`
+    const text = `${sharedTitle(model)}  ${top.map(sharedText).join('、')}  ${normsText(model) ?? ''}`
     const rows = linesOf(text, 14, span - INSET, 20)
     const changed = top.reduce((n, p) => n + editHeight(model, p.id), 0)
     topBlock = { x: xs[0] as number, y: 0, w: span, h: 18 + rows * 20 + changed }
@@ -336,7 +365,7 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
       const to = boxOf(s.id)
       const y = midY(to)
       // 每一张卡片的竖线各走各的，不和旁边的叠在一起。
-      const turn = to.x - 24 - Math.min(k * 8, gap - 40)
+      const turn = to.x - 24 - k * LANE
       if (s.after.length === 0)
         flow(
           y === middle
@@ -351,7 +380,9 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
           flow(y0 === y ? `M${x0} ${y}H${to.x - 2}` : `M${x0} ${y0}H${turn}V${y}H${to.x - 2}`)
         else {
           const at = nextTrack()
-          flow(`M${x0} ${y0}H${x0 + 20}V${at}H${turn}V${y}H${to.x - 2}`)
+          const lane = columns.flatMap((c, n) => (c.some((x) => x.id === id) ? (far[n] ?? []) : []))
+          const down = x0 + 20 + lane.findIndex((x) => x.id === id) * LANE
+          flow(`M${x0} ${y0}H${down}V${at}H${turn}V${y}H${to.x - 2}`)
         }
       }
       if (s.back === undefined) continue
@@ -433,7 +464,7 @@ export function layoutFlow(model: CanvasModel, showPages: boolean): CanvasLayout
           know(
             `M${b.x + b.w} ${b.y + b.h - 14}H${b.x + b.w + 16}V${at}H${page.x - 8}V${midY(page)}H${page.x - 2}`,
           )
-          words(page.x, at - 6, 'start', [`${EDIT_LABEL[0]}${p.title}，${EDIT_LABEL[1]}`])
+          words(page.x, at - 6, 'start', [`${EDIT_LABEL}${p.title}`])
         }
       }
     }
