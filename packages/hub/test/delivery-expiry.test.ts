@@ -383,7 +383,6 @@ describe('定时检查', () => {
     const stop = startClaimExpiry({
       flows: null,
       ledger: t.e.store,
-      home: t.e.home,
       clock: fake,
       chat: null,
     })

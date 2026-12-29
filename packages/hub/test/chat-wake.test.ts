@@ -1,6 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
-import { dirname } from 'node:path'
 import {
   CHAT_CLAIM_MINUTES,
   type EntryPack,
@@ -464,7 +463,6 @@ describe('一时不能通知，后来又能了', () => {
       startClaimExpiry({
         flows: null,
         ledger: s.rig.store,
-        home: s.rig.home,
         clock: s.rig.clock,
         slots: s.rig.svc,
         chat: null,
@@ -783,7 +781,6 @@ describe('15 分钟没人来取', () => {
     const stop = startClaimExpiry({
       flows: null,
       ledger: s.rig.store,
-      home: s.rig.home,
       clock: s.rig.clock,
       chat: { ledger: s.rig.store, nameOf: shownName },
     })
@@ -822,7 +819,6 @@ describe('15 分钟没人来取', () => {
       startClaimExpiry({
         flows: null,
         ledger: l.store,
-        home: dirname(l.path),
         clock,
         chat: { ledger: l.store, nameOf: shownName },
       }),

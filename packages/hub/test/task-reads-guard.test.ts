@@ -198,6 +198,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       getTask: 2,
       pendingSubmission: 1,
       taskEvents: 1,
+      taskObservation: 1,
     },
   ],
   'hub/src/delivery/evidence.ts': [
@@ -371,7 +372,13 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/task-stage.ts': [
     '只算阶段，任务由调用方判过',
-    { latestDecision: 1, taskEvents: 1, taskObservation: 1 },
+    {
+      latestDecision: 1,
+      pendingSubmission: 1,
+      submissionSettlement: 1,
+      taskEvents: 1,
+      taskObservation: 1,
+    },
   ],
   'hub/src/ledger/tasks.ts': [
     '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；`chats` 是请求里的同名一项，几轮由对话那边数；其余只给使用者',

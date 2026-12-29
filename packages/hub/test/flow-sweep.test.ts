@@ -26,7 +26,6 @@ test('上一轮没做完不开新的一轮；停下来等在途的，之后不�
     const open: ReturnType<typeof Promise.withResolvers<void>>[] = []
     const stop = startClaimExpiry({
       ledger: h.store,
-      home: at.home,
       clock: h.clock,
       chat: null,
       flows: () => {

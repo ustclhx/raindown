@@ -9,8 +9,8 @@ export const normText = (over: Record<string, unknown> = {}, body = '交之前�
   `---\n${stringify(normHeaderOf({ effective_on: '2026-10-01', ...over }))}---\n${body}\n`
 export const reviewedBy = (reviewer: string) => ({ check: { reviewer } })
 
-/** 做的人、另一个同项目的角色、两个复核角色、一个能读外部内容的复核角色。 */
-export const [DOER, OTHER, EDITOR, LEGAL, SCOUT] = [2, 3, 21, 22, 23] as const
+/** 做的人、另一个同项目的角色、两个复核角色、两个能读外部内容的角色。 */
+export const [DOER, OTHER, EDITOR, LEGAL, SCOUT, RANGER] = [2, 3, 21, 22, 23, 24] as const
 const reviewer = (n: number, over: Record<string, unknown> = {}) => ({
   file: { name: `复核 ${n}`, kind: 'automated' as const, workspaces: [WS], ...over },
   creds: [n],
@@ -36,6 +36,7 @@ export async function normBench(
       editor: reviewer(EDITOR, { claim_minutes: 60 }),
       legal: reviewer(LEGAL, { claim_minutes: 120 }),
       scout: reviewer(SCOUT, { reads_external: true }),
+      ranger: reviewer(RANGER, { reads_external: true }),
     },
     ...opts,
   })

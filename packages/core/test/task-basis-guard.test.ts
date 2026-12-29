@@ -47,7 +47,7 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     '总入口转告的要求给别人看之前先遮蔽',
   ],
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
-  "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
+  "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || isSelfClosing(created.payload, [created])) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
   "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' || task.basis?.kind === 'norm_review'":
     [1, '工作流的任务和规范复核最多等一天'],

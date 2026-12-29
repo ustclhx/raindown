@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { openDatabase } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
 import { type Env, WS } from './delivery-fixtures.ts'
 import { claimIdOf, must } from './ledger-helpers.ts'
@@ -163,6 +164,59 @@ describe('复核任务自己', () => {
       '当前待验收的那份结果单',
     )
     refused(b, [again({})], '', 'user')
+  })
+
+  test('不能指给交这份结果的角色自己：整批不写；已经写进去的，重建也不认', async () => {
+    const { b, review: model, payload } = await made()
+    b.must(await b.judge(EDITOR, model, [MET]))
+    // 规范指给 editor，这一份也是 editor 交的：服务没有开复核。
+    const id = (await b.e.create({ owner_sign_off: false })).id
+    const submission_id = b.must(await b.submit(EDITOR, id, await b.claim(EDITOR, id))).submission
+      .submission_id as string
+    expect(b.open(id)).toEqual({})
+    const self = 't-20261024-000000-abcdef'
+    const bad = draft('task.created', self, {
+      ...payload,
+      basis: { kind: 'norm_review', task: id, submission_id },
+    })
+    const claimed = b.e.events(model).find((e) => e.type === 'task.claimed')
+    const claim_id = claimIdOf(9)
+    const drafts = [
+      bad,
+      draft('task.claimed', self, { ...(claimed?.payload as object), claim_id }),
+      ...ending(b, model, self, claim_id),
+      completed(id, submission_id),
+    ]
+    const before = b.e.store.snapshot()
+    const r = b.e.store.appendMany(drafts, {
+      actor: 'hub',
+      actors: drafts.map((d) =>
+        d.type === 'task.claimed' || d.type === 'task.submitted' ? 'role:editor' : 'hub',
+      ),
+    })
+    expect(r).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('不能指给交这份结果的角色自己') },
+    })
+    expect(b.e.store.snapshot()).toEqual(before)
+
+    const db = await openDatabase(b.e.ledgerPath)
+    db.prepare(
+      'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(
+      new Date(b.e.clock.peek()).toISOString(),
+      bad.type,
+      WS,
+      self,
+      'hub',
+      JSON.stringify(bad.payload),
+    )
+    db.close()
+    expect(b.e.store.rebuild()).toMatchObject({
+      ok: false,
+      error: { code: 'ledger_inconsistent' },
+    })
+    expect(b.e.store.snapshot()).toEqual(before)
   })
 
   test('领取：只有指定的角色；不能换手，不能重新排队', async () => {

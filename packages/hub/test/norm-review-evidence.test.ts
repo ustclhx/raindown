@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { EventInput } from '../src/index.ts'
 import { type Env, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { DOER, EDITOR, normBench } from './norm-review-fixtures.ts'
@@ -117,6 +118,57 @@ describe('重启', () => {
     await b.probed()
     b.must(await b.e.post(`/v1/tasks/${b.task}/evidence`))
     expect([b.status(b.task), b.done()]).toEqual(['done', 1])
+  })
+})
+
+describe('取证还挂着，结论已经是等使用者：不再算工作中', () => {
+  test('最后一张复核说核不了', async () => {
+    const b = await sent()
+    expect([b.receipt.waiting, await b.stage(b.task)]).toEqual(['review', 'working'])
+    b.must(await b.judge(EDITOR, b.review, [['核不了', '看不到原始数据']]))
+    expect([b.settle(b.task)?.outcome, await b.stage(b.task)]).toEqual([
+      'owner',
+      'waiting-human-review',
+    ])
+  })
+
+  test('退回用完了', async () => {
+    const b = await sent()
+    for (const version of ['第二版', '第三版']) {
+      b.must(await b.judge(EDITOR, b.open(b.task).editor as string, [UNMET]))
+      b.must(await b.submit(DOER, b.task, await b.claim(DOER, b.task), version))
+    }
+    b.must(await b.judge(EDITOR, b.open(b.task).editor as string, [UNMET]))
+    expect([b.status(b.task), await b.stage(b.task)]).toEqual(['verifying', 'waiting-human-review'])
+  })
+
+  test('开单时有规范说不清', async () => {
+    const b = await sent()
+    const [created] = b.e.events(b.task)
+    const { knowledge, ...payload } = (created as { payload: object }).payload as {
+      knowledge: object
+    }
+    const id = 't-20261024-000000-abcdef'
+    must(
+      b.e.store.append(
+        {
+          type: 'task.created',
+          task_id: id,
+          workspace: WS,
+          payload: {
+            ...payload,
+            knowledge: {
+              ...knowledge,
+              norms: [],
+              norms_broken: [{ id: 'norms/tidy', problem: '怎么核读不出来' }],
+            },
+          },
+        } as unknown as EventInput,
+        { actor: 'user' },
+      ),
+    )
+    const r = b.must(await b.submit(DOER, id, await b.claim(DOER, id)))
+    expect([r.submission.waiting, await b.stage(id)]).toEqual(['owner', 'waiting-human-review'])
   })
 })
 

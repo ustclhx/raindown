@@ -129,3 +129,42 @@ test('途中规范写坏：那一步照常做，交了停下来，写明哪一�
   expect(paused(h, run)[0]?.message).toContain('规范 norms/tidy 没带上：')
   expect(createdSteps(h, run)).toEqual({ draft: 3, merge: 1 })
 })
+
+test('停下来以后选停止：整次运行停了，没有再开下一步，也没有还开着的提醒', async () => {
+  const h = await fresh()
+  const run = await toMerge(h, () => save(h, reviewedBy('cc')))
+  await h.submit(run, 'merge')
+  expect(paused(h, run)).toHaveLength(1)
+  expect(await waiting(h)).toHaveLength(1)
+  await h.decide(run, { op: 'stop' })
+  expect([h.view(run).status, paused(h, run)]).toEqual(['stopped', []])
+  expect(createdSteps(h, run)).toEqual({ draft: 3, merge: 1 })
+  expect(await waiting(h)).toEqual([])
+})
+
+test('几份同时做的：前两份交了不停，最后一份交了才停一次，每一份没核过的都写出来', async () => {
+  const h = await fresh()
+  const def = threeDrafts()
+  const [draft, merge] = def.steps
+  const steps = [
+    { ...draft, id: 'open', by: 'lead', separate: undefined },
+    { ...draft, after: ['open'] },
+    merge,
+  ]
+  const run = await h.start(APP, {
+    ...def,
+    places: { writer: def.places.writer, lead: def.places.lead },
+    steps: JSON.parse(JSON.stringify(steps)),
+  } as typeof def)
+  await save(h, reviewedBy('cc'))
+  await h.submit(run, 'open')
+  for (const n of [1, 2]) {
+    await h.submit(run, 'draft', n)
+    expect([n, paused(h, run)]).toEqual([n, []])
+  }
+  await h.submit(run, 'draft', 3)
+  expect(paused(h, run).map((p) => p.pause)).toEqual([{ reason: 'back_exhausted', step: 'draft' }])
+  expect(paused(h, run)[0]?.message).toContain('规范 norms/tidy 要由 cc 核')
+  expect(createdSteps(h, run)).toEqual({ open: 1, draft: 3 })
+  expect(await waiting(h)).toHaveLength(1)
+})
