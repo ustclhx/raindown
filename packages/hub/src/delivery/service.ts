@@ -132,6 +132,7 @@ import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
 import { playbookRoom, talkRoom, talkTask } from '../ledger/brief-room.ts'
+import { blockedByUnclear, unclearNorms } from '../ledger/norm-reviews.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knowledgeIn, pagesOf, unreadPages } from '../ledger/page-reads.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
@@ -158,9 +159,10 @@ import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
+import { afterReview, dropReviews, openReviews } from './norm-review.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
-import { rulesOf, runPageOnly } from './run-page.ts'
+import { fixedRoleOnly, rulesOf, runPageOnly } from './run-page.ts'
 
 /**
  * 交付服务（add-delivery-tasks D4–D8、D13；add-role-claims D5、D9–D12）：建交付任务、领取、交结果单、
@@ -215,6 +217,8 @@ export type DeliveryLedger = Pick<
   | 'taskObservation'
   | 'reviewOf'
   | 'openReviewTaskIds'
+  | 'normReviewTarget'
+  | 'openNormReviews'
   | 'listInboxItems'
 >
 
@@ -444,6 +448,8 @@ export function claimPolicy(
   task: TaskView,
   active: ClaimView | null,
 ): Result<{ existing: ClaimView } | { existing: null }> {
+  const fixed = fixedRoleOnly(task)
+  if (fixed !== null) return fail('failure', 'not_claimable', fixed, { status: task.status })
   if (active) {
     // 使用者转给角色的领取凭据为空（D9）：那不是本人的领取。
     return active.claimant === USER_ACTOR && active.credential?.kind === 'user'
@@ -759,7 +765,11 @@ function receiptOf(
   // 平台签收的依据不进回执（add-platform-signoff D6）：回执是给交单的人看的。
   const { platform_answer: _answer, ...decision } = sub.decision ?? {}
   const waiting =
-    sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner'
+    sub.state !== 'pending'
+      ? null
+      : settlement?.outcome === 'evidence' || settlement?.outcome === 'review'
+        ? settlement.outcome
+        : 'owner'
   return {
     task_id: sub.task_id,
     claim_id: sub.claim_id,
@@ -946,6 +956,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       details,
     )
 
+  const roleNow = (id: string) => loadPrincipalSync(o.home, id)
   const writeExpiry = (task: TaskView, claim: ClaimView, at: number) =>
     writeClaimExpiry(ledger, task, claim, at)
 
@@ -1260,6 +1271,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const settlementOf = (sub: { task_id: string; submission_id: string }) =>
     ledger.submissionSettlement(sub.task_id, sub.submission_id)
 
+  /** 必须核的规范里没核过的有几条；开单时读不到知识库的说不出几条，为 null。 */
+  function uncheckedNorms(taskId: string, settle: Settlement): number | null {
+    const created = ledger.latestTaskEvent(taskId, 'task.created')
+    const unclear = created?.type === 'task.created' ? unclearNorms(created.payload.knowledge) : []
+    if (unclear.some((n) => n.id === null)) return null
+    return unclear.length + (settle.norms ?? []).filter((n) => n.verdict === 'unknown').length
+  }
+
   /**
    * 这张任务此刻该在平台上问的题（add-platform-signoff D3、D4）：当前这一版在等本人、任务不含外部内容、
    * 由角色交、题面里没有要遮的；否则是原因。试读、发题面、列题和写账本前的复核都用它。
@@ -1279,7 +1298,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const version =
       ledger.taskSubmissions(task.id).findIndex((s) => s.submission_id === pending.submission_id) +
       1
-    const prompt = signOffPrompt({ task_id: task.id, goal: task.contract.goal, version })
+    const prompt = signOffPrompt({
+      task_id: task.id,
+      goal: task.contract.goal,
+      version,
+      unchecked: uncheckedNorms(task.id, settle),
+    })
     if (prompt === null || hideSecrets(prompt, registeredSecrets) !== prompt) return 'no_prompt'
     return {
       task_id: task.id,
@@ -1310,6 +1334,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   /** 本人确认由中枢按身份推导，调用方不能指定（D12）：提交人或代交对象是签收人。 */
   const selfConfirmed = (sub: SubmissionView, signer: string) =>
     sub.submitted_by === signer || sub.on_behalf_of === signer
+
+  /** 使用者的决定，和没结束的规范复核同批收掉。 */
+  const decide = (
+    task: TaskView,
+    actor: string,
+    decision: Pick<EventInput, 'type' | 'payload'>,
+  ) => {
+    const drops = dropReviews(ledger, task)
+    return ledger.appendMany(
+      [{ ...decision, task_id: task.id, workspace: task.workspace } as EventInput, ...drops],
+      { actor, actors: [actor, ...drops.map(() => 'hub')] },
+    )
+  }
 
   /** 签收与退回共用：认身份、解析请求、核任务归属。 */
   function decisionRequest<T extends { submission_id: string }>(
@@ -2595,11 +2632,35 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...(provenance === undefined ? {} : { provenance }),
         },
       }
+      const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
+      if (created === undefined) return fail('failure', 'internal_error', '任务没有建单事件')
+      // 要由角色核的规范，同批给每个角色开一张复核（add-playbook-pages P7）。
+      const reviews = openReviews({
+        task,
+        created: created.payload,
+        sheet: {
+          submission_id: submissionId,
+          submitted_by: actor,
+          summary: normalized.sheet.summary,
+          fields: normalized.sheet.fields,
+          external: target.external || provenance !== undefined,
+        },
+        roleNow,
+        newTaskId: () => newTaskId(at),
+        policyVersion: () => policiesAtCreate(o.home).version,
+        registeredSecrets,
+      })
       const outcome = submissionOutcome({
         sign_off: signOffReason(task.contract, task.deliverable, actsOf(verdict)),
         checks: results,
         // 刚交上来时中枢取证总是"正在查"。
         evidence: { outcome: 'pending' },
+        norms: {
+          verdicts: reviews.verdicts,
+          unclear: blockedByUnclear(created.payload),
+          // 刚交上来还没有结论，用不上退回过几次。
+          returns: 0,
+        },
       })
       // 普通的活查过就完成（add-auto-accept D1）：不用亲自看、检查全过的同批写自动完成；
       // 有中枢取证的先返回回执，查到通过再写（见 delivery/evidence.ts）。
@@ -2636,6 +2697,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           : []),
         ...trialFinishDrafts(task, submitted, at),
         ...reviewCloseDrafts(task, submissionId, target.review_submitter != null),
+        ...reviews.drafts,
+        ...afterReview({
+          ledger,
+          roleNow,
+          registeredSecrets,
+          review: id,
+          fields: normalized.sheet.fields,
+          external: provenance !== undefined,
+        }),
         ...next.data,
       ]
       const written = ledger.appendMany(drafts, {
@@ -2675,20 +2745,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 取证没通过时签收要另外确认（D22）：网页、接口、命令行都经这里，与账本校验用同一个判断函数。
       const gate = evidenceGate(task, pending.submission_id, input.evidence_ack)
       if (!gate.ok) return gate
-      const written = ledger.append(
-        {
-          type: 'task.accepted',
-          task_id: id,
-          workspace: task.workspace,
-          payload: {
-            submission_id: pending.submission_id,
-            self_confirmed: selfConfirmed(pending, signer),
-            ...(note === undefined ? {} : { note }),
-            ...(input.evidence_ack === undefined ? {} : { evidence_ack: input.evidence_ack }),
-          },
+      const written = decide(task, signer, {
+        type: 'task.accepted',
+        payload: {
+          submission_id: pending.submission_id,
+          self_confirmed: selfConfirmed(pending, signer),
+          ...(note === undefined ? {} : { note }),
+          ...(input.evidence_ack === undefined ? {} : { evidence_ack: input.evidence_ack }),
         },
-        { actor: signer },
-      )
+      })
       if (!written.ok) return written
       return decided(id, pending.submission_id)
     },
@@ -2712,19 +2777,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const { task, pending, input } = checked.data
       const holder = reread(early)
       const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data, task) : null
-      const written = ledger.append(
-        {
-          type: 'task.returned',
-          task_id: id,
-          workspace: task.workspace,
-          payload: {
-            submission_id: pending.submission_id,
-            reason: input.reason,
-            ...(awaiting === null ? {} : { await_pickup: awaiting }),
-          },
+      const written = decide(task, callerActor(opts.caller), {
+        type: 'task.returned',
+        payload: {
+          submission_id: pending.submission_id,
+          reason: input.reason,
+          ...(awaiting === null ? {} : { await_pickup: awaiting }),
         },
-        { actor: callerActor(opts.caller) },
-      )
+      })
       if (!written.ok) return written
       return decided(id, pending.submission_id)
     },
@@ -2838,6 +2898,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const notHandoffable = (why: string) =>
           fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
         if (isTrial(task)) return notHandoffable('是练习任务（要再试请重跑一次）')
+        const fixed = fixedRoleOnly(task)
+        if (fixed !== null)
+          return fail('failure', 'not_handoffable', fixed, { status: task.status })
         // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
         // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
         const claims = ledger.taskClaims(id)
@@ -2927,6 +2990,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 loadedOriginal?.ok ? loadedOriginal.data : null,
               )
             : null
+        const drops = dropReviews(ledger, task)
         tx.append(
           [
             {
@@ -2946,8 +3010,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 ...(input.note === undefined ? {} : { note: input.note }),
               },
             },
+            ...drops,
           ],
-          { actor: USER_ACTOR, at },
+          { actor: USER_ACTOR, actors: [USER_ACTOR, ...drops.map(() => 'hub')], at },
         )
         const after = ledger.getTask(id)
         if (!after) return fail('failure', 'internal_error', '换手写入后不可见')

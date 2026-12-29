@@ -59,6 +59,8 @@ interface Submission {
   choices: Record<string, string>
   model: SubmissionModel | null
   external: boolean
+  /** 有规范没核过：步骤之间不能复核，由使用者决定用不用（add-playbook-pages P8）。 */
+  unchecked: boolean
 }
 
 interface Seat {
@@ -97,7 +99,7 @@ interface Step {
   /** 这一轮的任务建过；它的上游重做就作废。 */
   begun: boolean
   seen: boolean
-  /** 退回用完以后，使用者说就用这一版。 */
+  /** 退回用完，或者有规范没核过，使用者说就用这一版。 */
   accepted: boolean
   backs: number
 }
@@ -180,6 +182,9 @@ const wantsFix = (s: Step): boolean => {
 }
 /** 说要改，次数却用完了，使用者也还没说怎么办。 */
 const exhausted = (s: Step): boolean => wantsFix(s) && !s.accepted
+/** 有交了的一份规范没核过，使用者还没说怎么办。 */
+const unchecked = (s: Step): boolean =>
+  !s.accepted && s.seats.some((x) => x.submission?.unchecked === true)
 
 /** 一条界线：它后面的全部步骤，之前的都不算了。 */
 function voidBelow(step: Step): void {
@@ -333,7 +338,7 @@ function applyTask(w: Walk, f: Extract<FlowFact, { task_id: string }>): void {
       seat.state = 'submitted'
       seat.done = true
       seat.claim_id = null
-      seat.submission = { input, choices, model, external }
+      seat.submission = { input, choices, model, external, unchecked: f.unchecked !== undefined }
       step.accepted = false
       if (wantsFix(step) && step.backs < (step.work?.back?.max ?? 0)) sendBack(step)
     }
@@ -449,9 +454,10 @@ function survey(walk: Walk, now: number): Survey {
     missed(seat) && !backup.has(seat) && !undecided(step, seat)
   const settled = (step: Step) =>
     skipped.has(step) ||
-    (step.work === null
+    ((step.work === null
       ? step.seen
-      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x)))
+      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x))) &&
+      !unchecked(step))
   const pauses: FlowPause[] = []
   for (const step of walk.steps) {
     const ups = step.ups.filter((up) => !skipped.has(up))
@@ -463,7 +469,12 @@ function survey(walk: Walk, now: number): Survey {
       if (out.has(step)) skipped.add(step)
       else turn.add(step)
     }
-    if (exhausted(step)) pauses.push({ reason: 'back_exhausted', step: step.id })
+    // 同时做的几份都有了结论才停：`use_as_is` 是对整步说的。
+    if (
+      exhausted(step) ||
+      (unchecked(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x)))
+    )
+      pauses.push({ reason: 'back_exhausted', step: step.id })
     // 最后一步没有谁接着，自己查一次到齐。
     if (step.downs.length === 0 && step.seats.some(lostAt(step)))
       pauses.push({ reason: 'not_enough', step: step.id })
@@ -687,7 +698,7 @@ function stepState(s: Survey, step: Step): FlowStepState {
   if (step.work === null) return step.seen ? 'done' : s.turn.has(step) ? 'owner_turn' : 'waiting'
   if (step.seats.every((x) => x.state === 'waiting')) return 'waiting'
   const over = step.seats.every((x) => x.state === 'submitted' || absent(step, x))
-  return over && !exhausted(step) ? 'done' : 'running'
+  return over && !exhausted(step) && !unchecked(step) ? 'done' : 'running'
 }
 
 /**
@@ -854,10 +865,11 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
   const step = w.byId.get(d.step)
   if (step === undefined) return '这次运行里没有这一步'
   if (d.op === 'seen') return stepState(s, step) === 'owner_turn' ? null : '现在还没轮到你看这一步'
-  if (d.op === 'once_more' || d.op === 'use_as_is')
-    return s.pauses.some((p) => p.reason === 'back_exhausted' && p.step === step.id)
-      ? null
-      : '这一步没有停在退回用完的地方'
+  if (d.op === 'once_more' || d.op === 'use_as_is') {
+    if (!s.pauses.some((p) => p.reason === 'back_exhausted' && p.step === step.id))
+      return '这一步没有停在退回用完的地方'
+    return d.op === 'use_as_is' || exhausted(step) ? null : '这一步没有说要改，要重做请退回这一份'
+  }
   const seat = step.seats[d.seat - 1]
   if (seat === undefined) return '这次运行里没有这一份'
   if (d.op === 'rework')

@@ -29,6 +29,10 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'chat/route-actions.ts: createRoute': '总入口停它自己从对话里派的，工作流的它选不到',
   'delivery/evidence.ts: ensure': '中枢查完了自动完成',
   'delivery/expiry.ts: writeClaimExpiry': '中枢写的到期',
+  'delivery/norm-review.ts: afterReview':
+    '规范复核都核完了，中枢完成或退回原任务；工作流的步骤不开复核',
+  'delivery/norm-review.ts: lapseReview': '中枢收掉到时间的规范复核',
+  'delivery/norm-review.ts: dropReviews': '原任务处理了，中枢收掉它没结束的规范复核',
   'delivery/service.ts: report': '做这张的人上报',
   'delivery/service.ts: askApproval': '做这张的人申请点头；工作流的任务只读，不收',
   'delivery/service.ts: takeTask': '角色来领；本人直接领在 claimTask 里问',

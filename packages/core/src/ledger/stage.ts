@@ -1,7 +1,6 @@
 import { z } from 'zod'
-import { type SubmissionActs, signOffReason } from './auto-accept.ts'
-import type { LedgerEvent } from './events.ts'
-import type { EvidenceStatus } from './observation-events.ts'
+import type { EventPayload, LedgerEvent } from './events.ts'
+import { HUB_PROBE_CHECKER } from './observation-events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
@@ -103,6 +102,17 @@ export const PICKUP_OVERDUE_STAGE_NOTE = '通知后没人来领'
 /** 等它来取、还没提醒使用者时"工作中"的说明（add-bot-connect D16）。 */
 export const AWAITING_PICKUP_STAGE_NOTE = '等它来取'
 
+/** 手上没有还没核完的名单时：建单时固定了由角色核的规范，又没有中枢取证，那等的就是复核。 */
+function onlyReviews(events: readonly StageEvent[]): boolean {
+  const created = events.find((e) => e.type === 'task.created')?.payload as
+    | Partial<EventPayload<'task.created'>>
+    | undefined
+  return (
+    created?.deliverable?.spec.checks.some((c) => c.checker === HUB_PROBE_CHECKER) !== true &&
+    created?.knowledge?.norms.some((n) => n.check.kind === 'reviewer') === true
+  )
+}
+
 /** 没来取的说法，按这一轮是怎么来的（add-bot-connect D16）：阶段说明、任务页和收件箱标题共用。 */
 export function awaitOverdueText(roundType: string | undefined): string {
   switch (roundType) {
@@ -117,8 +127,13 @@ export function awaitOverdueText(roundType: string | undefined): string {
   }
 }
 
+/** 等规范复核时"工作中"的说明（add-playbook-pages P7）：写在等哪几个角色。 */
+export const reviewingStageNote = (reviewers: readonly string[]): string =>
+  `在等 ${reviewers.join('、')} 核规范`
+
 /**
  * 阶段的补充说明，没有为 null（领取到期、其余阶段都没有）：
+ * - 等规范复核：在等哪几个角色。`reviewers` 是还没核完的；没给的说不出是谁，只写在等复核；
  * - 待领且"等你安排"只可能是没人来领，按状态和阶段即可判断；
  * - 等它来取（进行中而计时暂停着）：还没提醒时是"等它来取"，提醒之后按这一轮是回答、退回还是转给它来写。
  *   这一项要 `events`（这张任务的事件，按序号升序）；列表里没有事件，写"没见它来取"。
@@ -127,7 +142,13 @@ export function taskStageNote(
   task: Pick<TaskView, 'status' | 'claim'>,
   stage: TaskStage | null | undefined,
   events: readonly StageEvent[] = [],
+  reviewers?: readonly string[],
 ): string | null {
+  if (task.status === 'verifying') {
+    if (stage !== 'working') return null
+    if (reviewers === undefined) return onlyReviews(events) ? '在等规范复核' : null
+    return reviewers.length > 0 ? reviewingStageNote(reviewers) : null
+  }
   if (awaitingPickup(task)) {
     if (stage === 'working') return AWAITING_PICKUP_STAGE_NOTE
     return stage === 'waiting-human-reassign'
@@ -145,13 +166,12 @@ export function taskStageNote(
  * 2. 提问与其他卡住都由使用者解开，一律算等人回答；
  * 3. 待领且这一轮记下了没人来领，也是"等你安排"（说明写"通知后没人来领"）；其余待领是"待领"；
  * 4. 等它来取、已经提醒过使用者的，也是"等你安排"（说明按这一轮怎么来的写）；还没提醒的是"工作中"；
- * 5. 等验收一律等使用者，除非这张任务没要求亲自看、只在等中枢查完（`evidence` 是当前取证状态）。
+ * 5. 等验收一律等使用者，除非这一份还在等规范复核或中枢查完（`settling`）：这两种是"工作中"。
  */
 function deliveryStage(
   task: TaskView,
   events: readonly LedgerEvent[],
-  evidence: Pick<EvidenceStatus, 'outcome'> | null,
-  acts: SubmissionActs | undefined,
+  settling: boolean,
 ): TaskStage {
   if (task.status === 'blocked' && task.blocked?.reason === 'claim_expired') {
     return 'waiting-human-reassign'
@@ -160,13 +180,7 @@ function deliveryStage(
   if (task.status === 'queued') {
     return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'unclaimed'
   }
-  if (task.status === 'verifying') {
-    // 等验收的结果单已过当场检查；没要求亲自看、只差中枢查完的不找使用者（add-auto-accept D1）。
-    const onlyEvidence =
-      signOffReason(task.contract, task.deliverable, acts) === null &&
-      evidence?.outcome === 'pending'
-    return onlyEvidence ? 'working' : 'waiting-human-review'
-  }
+  if (task.status === 'verifying') return settling ? 'working' : 'waiting-human-review'
   return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'working'
 }
 
@@ -177,15 +191,13 @@ export function taskStage(
   task: TaskView,
   options: {
     events?: readonly LedgerEvent[]
-    /** 任务当前的取证状态（投影里的那一份）；没有中枢取证为 null。 */
-    evidence?: Pick<EvidenceStatus, 'outcome'> | null
-    /** 等验收的那一份里写的重要的事对下来怎样；没有不写。 */
-    acts?: SubmissionActs | undefined
+    /** 等验收的那一份还在等规范复核或中枢查完，不用找使用者（`submissionOutcome` 是 review 或 evidence）。 */
+    settling?: boolean
   } = {},
 ): TaskStage | null {
   if (isTerminalStatus(task.status)) return null
   const events = (options.events ?? [])
     .filter((event) => event.task_id === task.id)
     .sort((a, b) => a.seq - b.seq)
-  return deliveryStage(task, events, options.evidence ?? null, options.acts)
+  return deliveryStage(task, events, options.settling === true)
 }

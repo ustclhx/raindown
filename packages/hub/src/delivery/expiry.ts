@@ -3,6 +3,7 @@ import { expireTurns, remindUnclaimed } from '../chat/expiry.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
+import { lapseReview, type ReviewLapse } from './norm-review.ts'
 import { sweepAwaitPickup, sweepPickupOverdue, type WaitedMs } from './pickup-overdue.ts'
 
 /**
@@ -26,22 +27,25 @@ export const isClaimDue = (claim: ClaimView, nowMs: number): boolean =>
   Date.parse(claim.due_at) <= nowMs
 
 /**
- * 写一条 `task.claim_expired`：写入者 `hub`，事件时间就是这次裁决的 `at`。
+ * 写一条 `task.claim_expired`：写入者 `hub`，事件时间就是这次裁决的 `at`；是规范复核的，同批取消它。
  * 调用方已在同一次同步裁决里判定这条有效领取到期。
  */
 export function writeClaimExpiry(
-  ledger: Pick<LedgerStore, 'append'>,
+  ledger: Pick<LedgerStore, 'appendMany'> & ReviewLapse,
   task: Pick<TaskView, 'id' | 'workspace'>,
   claim: ClaimView,
   at: number,
 ): Result<null> {
-  const written = ledger.append(
-    {
-      type: 'task.claim_expired',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: { claim_id: claim.claim_id, due_at: claim.due_at as string },
-    },
+  const written = ledger.appendMany(
+    [
+      {
+        type: 'task.claim_expired',
+        task_id: task.id,
+        workspace: task.workspace,
+        payload: { claim_id: claim.claim_id, due_at: claim.due_at as string },
+      },
+      ...lapseReview(ledger, task, 'expired'),
+    ],
     { actor: 'hub', at },
   )
   return written.ok ? ok(null) : written
@@ -52,7 +56,7 @@ export function writeClaimExpiry(
  * 某一张写失败时记下任务编号与错误码，继续下一张；它仍是有效领取，下一轮照常重试。
  */
 export function sweepExpiredClaims(
-  ledger: Pick<LedgerStore, 'append' | 'listTasks'>,
+  ledger: Pick<LedgerStore, 'appendMany' | 'listTasks'> & ReviewLapse,
   now: () => number,
   logger?: { warn(message: string, detail?: unknown): void },
 ): number {
@@ -102,13 +106,14 @@ function chatSteps(
 export function startClaimExpiry(o: {
   ledger: Pick<
     LedgerStore,
-    | 'append'
+    | 'appendMany'
     | 'listTasks'
     | 'pickupOverdueCandidates'
     | 'awaitPickupCandidates'
     | 'taskRound'
     | 'withTaskSnapshot'
-  >
+  > &
+    ReviewLapse
   clock: Pick<HubClock, 'now' | 'setTimeout'>
   logger?: { warn(message: string, detail?: unknown): void }
   /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */

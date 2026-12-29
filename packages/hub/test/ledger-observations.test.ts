@@ -10,7 +10,6 @@ import {
   scheduleGroup,
   subjectKey,
   triageGroup,
-  UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '@raindown/core'
 import { VALID_PAYLOADS } from '../../core/test/fixtures/observation-events.ts'
@@ -22,6 +21,7 @@ import {
   deliveryContractOf,
   deliveryDrafts,
   must,
+  NO_NORMS,
   pinnedGeneral,
   platformAnswerOf,
   stepClock,
@@ -84,7 +84,7 @@ function triageCreated(id: string, cond = COND, over: Record<string, unknown> = 
     payload: {
       contract: deliveryContractOf({ assignee: TRIAGE_ROLE }),
       deliverable: pinnedGeneral,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       readonly: true,
       automation: {
         role: TRIAGE_ROLE,
@@ -155,7 +155,7 @@ function reviewCreated(id: string, of: string, sub: string, rule = 'audit') {
     payload: {
       contract: deliveryContractOf({ assignee: REVIEWER, context: [`task:${of}`] }),
       deliverable: pinnedGeneral,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       readonly: true,
       automation: {
         role: REVIEWER,
@@ -262,7 +262,7 @@ function approvedTask(id: string, sg: string): EventInput[] {
       payload: {
         contract: deliveryContractOf(),
         deliverable: pinnedGeneral,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
         suggestion: { id: sg, fingerprint: HEX64 },
       },
     } as EventInput,
@@ -330,7 +330,7 @@ function probeTask(
         payload: {
           contract: deliveryContractOf({ deliverable: 'site-fix', ...contract }),
           deliverable: pinnedProbe,
-          knowledge: UNAVAILABLE_KNOWLEDGE,
+          knowledge: NO_NORMS,
           probe_snapshot: SNAPSHOT,
         },
       } as EventInput,
@@ -778,7 +778,7 @@ describe('中枢取证', () => {
       payload: {
         contract: deliveryContractOf({ deliverable: 'site-fix' }),
         deliverable: pinnedProbe,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
       },
     } as EventInput
     expect(rejected(store, () => store.append(base, user))).toBe('invalid_event')
@@ -851,7 +851,7 @@ describe('建单的新字段与叫醒计划', () => {
       payload: {
         contract: deliveryContractOf({ assignee: TRIAGE_ROLE }),
         deliverable: pinnedGeneral,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
         wake_plan: plan,
       },
     } as EventInput

@@ -6,7 +6,7 @@ import {
   deliverableVersion,
   deliveryContract,
   type PlatformAnswer,
-  UNAVAILABLE_KNOWLEDGE,
+  type TaskKnowledge,
   withDeliverableDefaults,
 } from '@raindown/core'
 import {
@@ -53,6 +53,15 @@ export async function tempLedger(opts: OpenLedgerOptions = {}) {
 }
 
 export const sys = { actor: 'hub' }
+
+/** 读得到知识库、没有适用的规范：读不到的交齐了也不自动完成。 */
+export const NO_NORMS: TaskKnowledge = {
+  state: 'ok',
+  commit: 'a'.repeat(40),
+  norms: [],
+  norms_omitted: 0,
+  skills: [],
+}
 
 /** 断言成功并返回数据。 */
 export function must<T>(r: { ok: true; data: T } | { ok: false; error: { message: string } }): T {
@@ -135,7 +144,7 @@ export function deliveryDrafts(
       payload: {
         contract: deliveryContractOf({ workspace: ws }),
         deliverable: pinnedGeneral,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
       },
     },
     'task.claimed': {

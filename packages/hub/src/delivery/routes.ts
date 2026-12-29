@@ -60,6 +60,8 @@ export function createDeliveryRoutes(
     | 'taskObservations'
     | 'taskObservation'
     | 'taskObservationCount'
+    | 'pendingSubmission'
+    | 'submissionSettlement'
     | 'getTask'
     | 'roleExperienceRows'
   >,

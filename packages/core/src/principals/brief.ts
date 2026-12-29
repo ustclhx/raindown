@@ -14,7 +14,7 @@ import { redactSecrets } from '../ledger/redact.ts'
 import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
-import type { FenceRandom } from '../provenance/fence.ts'
+import { closeFence, type FenceRandom } from '../provenance/fence.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
@@ -125,7 +125,7 @@ export const graphemes = (text: string): string[] =>
 /**
  * 取 `text` 最长的、满足 `fits` 的完整字形前缀（`fits` 对前缀长度单调）。
  * 原文本身满足就原样返回；否则二分出能放下的最长前缀，`truncated: true`。
- * 给人看的截短都走这里，不会切开字形；历史分页另按码点切（单个字形超过一页时也要能前进）。
+ * 给人看的截短都走这里，不会切开字形，包着外部原文的标记切断了会补上；历史分页另按码点切（单个字形超过一页时也要能前进）。
  */
 export function fitPrefix(
   text: string,
@@ -137,10 +137,10 @@ export function fitPrefix(
   let high = units.length - 1
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (fits(units.slice(0, mid).join(''))) low = mid
+    if (fits(closeFence(units.slice(0, mid).join('')))) low = mid
     else high = mid - 1
   }
-  return { text: units.slice(0, low).join(''), truncated: true }
+  return { text: closeFence(units.slice(0, low).join('')), truncated: true }
 }
 
 export const fitString = (text: string, maxBytes: number) =>

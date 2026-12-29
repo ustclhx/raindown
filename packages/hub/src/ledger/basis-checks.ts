@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   type EventPayload,
   fail,
   type LedgerEventDraft,
@@ -9,6 +10,7 @@ import {
   type TaskBasis,
   USER_ACTOR,
 } from '@raindown/core'
+import { type NormReviews, reviewedNorms } from './norm-reviews.ts'
 
 /**
  * 任务来源与工作流重做、换人的账本核对（add-task-sharing-rules D1、D6）。写入与重放共用：只看投影和
@@ -21,8 +23,10 @@ export interface BasisChecks {
   isFlowTask(taskId: string): boolean
   /** 工作流任务的重新排队：只有重做和换人两种原因，别的任务用不了这两种。状态机已经核过出发状态。 */
   requeued(taskId: string, p: EventPayload<'task.requeued'>, actor: string, bound: number): Failure
-  /** 工作流任务的领取人必须是角色（领取、接管共用）。 */
+  /** 工作流任务的领取人必须是角色，规范复核的必须是指定的那个（领取、接管共用）。 */
   claimant(taskId: string, claimant: string): Failure
+  /** 规范复核换不了人；别的任务为 null。 */
+  handedOff(taskId: string): Failure
 }
 type Failure = Result<never> | null
 type FlowBasis = Extract<TaskBasis, { kind: 'flow' }>
@@ -63,6 +67,7 @@ function writerProblem(basis: TaskBasis, assignee: string | undefined, actor: st
 export function createBasisChecks(q: {
   get: <T>(sql: string, ...params: SqlValue[]) => T | undefined
   all: <T>(sql: string, ...params: SqlValue[]) => T[]
+  reviews: NormReviews
 }): BasisChecks {
   /** 这个位置建过的任务，新的在前；以及用过的最大轮次（没有为 0），查历史事件，不看投影里此刻的。 */
   const placeOf = (at: Place, bound: number) => {
@@ -102,6 +107,50 @@ export function createBasisChecks(q: {
       ? null
       : invalid(`这个位置用过的最大轮次是 ${used}，新的一轮必须是 ${used + 1}`)
 
+  /** 规范复核（add-playbook-pages P7）：核的是当前待验收的那份结果，指给规范里写的角色，带的正是要它核的几条。 */
+  function reviewProblem(
+    p: EventPayload<'task.created'>,
+    basis: Extract<TaskBasis, { kind: 'norm_review' }>,
+  ): Failure {
+    const row = q.get<{
+      workspace: string
+      external: string | null
+      payload_json: string
+      submitted_by: string
+    }>(
+      `SELECT t.workspace, t.external, e.payload_json, s.submitted_by
+         FROM tasks t JOIN events e ON e.seq = t.created_seq
+         JOIN task_submissions s ON s.task_id = t.id AND s.state = 'pending'
+        WHERE t.id = ? AND t.status = 'verifying' AND s.submission_id = ?`,
+      basis.task,
+      basis.submission_id,
+    )
+    if (row === undefined) return invalid('规范复核要针对当前待验收的那份结果单')
+    if (row.workspace !== p.contract.workspace) return invalid('规范复核要与原任务在同一个项目')
+    if (p.readonly !== true) return invalid('规范复核必须是只读的')
+    if (row.external !== null && p.provenance === undefined)
+      return invalid('原任务带外部标记，规范复核也要带')
+    const { assignee } = p.contract
+    const wanted = reviewedNorms(JSON.parse(row.payload_json) as EventPayload<'task.created'>)
+      .filter((n) => n.role === assignee)
+      .map((n) => n.pin)
+    if (assignee === undefined || wanted.length === 0)
+      return invalid('规范复核要指给原任务的规范里写的角色')
+    if (parseRoleActor(row.submitted_by) === assignee)
+      return invalid('规范复核不能指给交这份结果的角色自己')
+    if (canonicalJson(p.knowledge?.norms) !== canonicalJson(wanted))
+      return invalid('规范复核要带、也只带要这个角色核的那几条规范')
+    return q.reviews.opened(basis.task, basis.submission_id, assignee)
+      ? invalid('同一份结果单、同一个角色只开一张规范复核')
+      : null
+  }
+  /** 规范复核指给谁；别的任务为 null。 */
+  const reviewerOf = (taskId: string): string | null =>
+    q.reviews.targetOf(taskId) === null
+      ? null
+      : (q.get<{ assignee: string }>('SELECT assignee FROM tasks WHERE id = ?', taskId)?.assignee ??
+        null)
+
   return {
     created(draft, bound) {
       const p = draft.payload
@@ -113,6 +162,7 @@ export function createBasisChecks(q: {
       }
       const writer = writerProblem(basis, c.assignee, draft.actor)
       if (writer !== null) return writer
+      if (basis.kind === 'norm_review') return reviewProblem(p, basis)
       if (!('run_id' in basis)) return null
       const place = placeOf(basis, bound)
       const status = place.latest?.status
@@ -123,6 +173,7 @@ export function createBasisChecks(q: {
     },
     isFlowTask,
     requeued(taskId, p, actor, bound) {
+      if (reviewerOf(taskId) !== null) return invalid('规范复核结束了就是结束了，不能重新排队')
       const flow = flowOf(taskId)
       if (isFlowRequeue(p.reason)) {
         if (actor !== 'hub') return wrongWriter(`原因为 ${p.reason} 的重新排队`, 'hub', actor)
@@ -157,9 +208,15 @@ export function createBasisChecks(q: {
         ? invalid('换人必须换成另一个角色')
         : null
     },
-    claimant: (taskId, claimant) =>
-      parseRoleActor(claimant) === null && isFlowTask(taskId)
-        ? invalid('工作流的任务只能由角色领取')
-        : null,
+    claimant(taskId, claimant) {
+      const role = parseRoleActor(claimant)
+      if (role === null && isFlowTask(taskId)) return invalid('工作流的任务只能由角色领取')
+      const reviewer = reviewerOf(taskId)
+      return reviewer === null || reviewer === role
+        ? null
+        : invalid(`规范复核只能由指定的角色 ${reviewer} 领取`)
+    },
+    handedOff: (taskId) =>
+      reviewerOf(taskId) === null ? null : invalid('规范复核只能由指定的角色做，不能换手'),
   }
 }

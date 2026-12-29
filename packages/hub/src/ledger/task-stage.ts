@@ -1,22 +1,24 @@
 import {
-  type EvidenceStatus,
   isTerminalStatus,
   type LedgerEvent,
+  type SubmissionOutcome,
   type TaskView,
   taskStage,
 } from '@raindown/core'
-import { actsOf, submittedVerdict } from '../delivery/approval.ts'
 import type { LedgerStore } from './store.ts'
 
 /** 从当前账本事实派生阶段；只供读取与渲染使用，不写投影。 */
-export type TaskStageReader = Pick<LedgerStore, 'getTask' | 'taskEvents' | 'taskObservation'>
+export type TaskStageReader = Pick<
+  LedgerStore,
+  'getTask' | 'taskEvents' | 'pendingSubmission' | 'submissionSettlement'
+>
 
 /**
  * 终态任务没有阶段，直接返回 null，不读任何事件；未结束的任务只读一次算阶段要看的事件，不带交稿的正文。
- *任务列表、收件箱列表与 Telegram `/inbox` 共用。
+ * 任务列表、收件箱列表与 Telegram `/inbox` 共用。
  */
 export function readTaskStage(
-  ledger: Pick<LedgerStore, 'taskEvents' | 'taskObservation'>,
+  ledger: Pick<LedgerStore, 'taskEvents' | 'pendingSubmission' | 'submissionSettlement'>,
   task: TaskView,
 ) {
   if (isTerminalStatus(task.status)) return null
@@ -33,22 +35,28 @@ export function autoAcceptedMark(
     : {}
 }
 
-/** 阶段要看的取证状态：只有等验收的任务用得上（add-auto-accept D1），其余不查。 */
+/** 等验收的这一份此刻该怎么走，和账本、交付服务用同一个判断；不在等验收的不查，为 null。 */
 export function stageEvidence(
-  ledger: Pick<LedgerStore, 'taskObservation'>,
+  ledger: Pick<LedgerStore, 'pendingSubmission' | 'submissionSettlement'>,
   task: TaskView,
-): Pick<EvidenceStatus, 'outcome'> | null {
-  if (task.status !== 'verifying') return null
-  return ledger.taskObservation(task.id)?.evidence ?? null
+): SubmissionOutcome | null {
+  const sub = task.status === 'verifying' ? ledger.pendingSubmission(task.id) : null
+  return sub && (ledger.submissionSettlement(task.id, sub.submission_id)?.outcome ?? null)
 }
 
 /** 已持有该任务全部事件（按 seq 升序）时直接派生，不再读账本。 */
-export function stageFromEvents(
+export const stageFromEvents = (
   task: TaskView,
   events: readonly LedgerEvent[],
-  evidence: Pick<EvidenceStatus, 'outcome'> | null,
-) {
-  // 交的时候写的重要的事对下来怎样：都点过头的不再等使用者看，有对不上的要看。
-  const acts = task.status === 'verifying' ? actsOf(submittedVerdict(events)) : undefined
-  return taskStage(task, { events, evidence, acts })
+  outcome: SubmissionOutcome | null,
+) => taskStage(task, { events, settling: outcome === 'review' || outcome === 'evidence' })
+
+/** 还没核完规范的角色；没有在等复核的不写这一项。 */
+export function reviewersMark(
+  ledger: Pick<LedgerStore, 'taskObservation'>,
+  task: TaskView,
+): { reviewers?: string[] } {
+  if (task.status !== 'verifying') return {}
+  const reviewers = ledger.taskObservation(task.id)?.reviewers ?? []
+  return reviewers.length > 0 ? { reviewers } : {}
 }

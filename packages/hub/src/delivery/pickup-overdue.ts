@@ -1,5 +1,6 @@
 import { ok, wakePlanOf } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
+import { lapseReview, type ReviewLapse } from './norm-review.ts'
 
 /**
  * 这一轮到 `now` 为止等了多久（add-bot-connect D16），毫秒：只算角色名额有空的时间，占满时停表。
@@ -16,7 +17,7 @@ const sinceEvent: WaitedMs = (_role, round, now) => now - Date.parse(round.ts)
  * 没人来领的检查（add-bot-access D13）。
  *
  * 一张待领任务，最近一次入队事件带叫醒计划，`waited` 算出的等待满了计划里的分钟数仍没离开待领，
- * 写一条 `task.pickup_overdue`（写入者 `hub`）。判定只看账本：期限取入队事件上记的分钟数，
+ * 写一条 `task.pickup_overdue`（写入者 `hub`）；是规范复核的，同批取消它（add-playbook-pages P7）。判定只看账本：期限取入队事件上记的分钟数，
  * 不看通知发没发成；名额和没做完的通知由 `waited` 现看。
  *
  * 每张候选在写事务快照里重取任务、最近入队与投影记号，用快照里的时间（账本时钟，可注入）判期限，
@@ -26,7 +27,7 @@ const sinceEvent: WaitedMs = (_role, round, now) => now - Date.parse(round.ts)
  * 由 `delivery/expiry.ts` 的定时清扫在领取到期检查之后调用（启动时一次、之后每 30 秒）。返回写了几条。
  */
 export function sweepPickupOverdue(
-  ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'>,
+  ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'> & ReviewLapse,
   logger?: { warn(message: string, detail?: unknown): void },
   waited: WaitedMs = sinceEvent,
 ): number {
@@ -50,6 +51,7 @@ export function sweepPickupOverdue(
             workspace: task.workspace,
             payload: { queued_seq: queued.seq, role: plan.role },
           },
+          ...lapseReview(ledger, task, 'overdue'),
         ],
         { actor: 'hub' },
       )
@@ -70,7 +72,8 @@ export function sweepPickupOverdue(
  * 是候选；角色来拉清单、读任务、做别的任务都不算。返回写了几条。
  */
 export function sweepAwaitPickup(
-  ledger: Pick<LedgerStore, 'awaitPickupCandidates' | 'taskRound' | 'withTaskSnapshot'>,
+  ledger: Pick<LedgerStore, 'awaitPickupCandidates' | 'taskRound' | 'withTaskSnapshot'> &
+    ReviewLapse,
   logger?: { warn(message: string, detail?: unknown): void },
   waited: WaitedMs = sinceEvent,
 ): number {
@@ -93,6 +96,7 @@ export function sweepAwaitPickup(
             workspace: task.workspace,
             payload: { queued_seq: round.seq, role: wait.role, claim_id: task.claim.claim_id },
           },
+          ...lapseReview(ledger, task, 'overdue'),
         ],
         { actor: 'hub' },
       )

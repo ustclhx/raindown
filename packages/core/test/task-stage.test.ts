@@ -298,36 +298,14 @@ describe('任务阶段', () => {
 
     test('等验收：没要求亲自看、只等中枢查完的在进行中；查完没通过、要亲自看、旧任务都等你', () => {
       const events = [claimed(1), submitted(2, sub1), checked(3, sub1, false)]
-      const spec = (checker: string) =>
-        ({
-          name: 'fix',
-          version: '0123456789abcdef',
-          spec: {
-            checks: [
-              { checker: 'hub_probe', params: {} },
-              { checker, params: {} },
-            ],
-          },
-        }) as unknown as NonNullable<TaskView['deliverable']>
-      const waiting = (sign: boolean | undefined, checker = 'required_fields') => {
-        const t = deliveryTask({ status: 'verifying', deliverable: spec(checker) })
-        return {
-          ...t,
-          contract: { ...t.contract, ...(sign === undefined ? {} : { owner_sign_off: sign }) },
-        } as TaskView
+      const t = deliveryTask({ status: 'verifying' })
+      const at = (settling: boolean) => {
+        const stage = taskStage(t, { events, settling })
+        return [stage, boardColumn(t, stage)]
       }
-      const stages = (t: TaskView) =>
-        (['pending', 'pass', 'fail', 'unknown'] as const).map((outcome) => {
-          const stage = taskStage(t, { events, evidence: { outcome } })
-          return [stage, boardColumn(t, stage)]
-        })
-      const you: (TaskStage | BoardColumn | null)[] = ['waiting-human-review', 'waiting_you']
-      expect(stages(waiting(false))).toEqual([['working', 'doing'], you, you, you])
-      expect(stages(waiting(true))).toEqual([you, you, you, you])
-      expect(stages(waiting(false, 'human_confirm'))).toEqual([you, you, you, you])
-      expect(stages(waiting(undefined))).toEqual([you, you, you, you])
-      // 没有中枢取证却停在等验收的，也等你。
-      check(waiting(false), events, 'waiting-human-review', 'waiting_you')
+      expect(at(true)).toEqual(['working', 'doing'])
+      expect(at(false)).toEqual(['waiting-human-review', 'waiting_you'])
+      check(t, events, 'waiting-human-review', 'waiting_you')
     })
 
     test('没人领的交付任务是待领而不是排队', () => {

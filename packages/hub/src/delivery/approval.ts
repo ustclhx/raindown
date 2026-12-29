@@ -8,6 +8,7 @@ import {
   type EventOf,
   fail,
   type ImportantThing,
+  isSelfClosing,
   type LedgerEvent,
   ok,
   type Principal,
@@ -111,9 +112,9 @@ export const actsVerdict: ActsVerdictOf = (events, did) => {
   const invalid = (message: string): ActsVerdict => ({ kind: 'invalid', message })
   const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
   if (created === undefined) return { kind: 'none' }
-  const { contract, basis, review_of, deliverable, readonly } = created.payload
+  const { basis, deliverable, readonly } = created.payload
   // 它们不走普通的完成判断，收下就没法收尾。
-  if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {
+  if (basis?.kind === 'flow' || isSelfClosing(created.payload, [created])) {
     return did === undefined
       ? { kind: 'none' }
       : invalid('这张任务不用写做了哪几件重要的事：去掉 did 再交')

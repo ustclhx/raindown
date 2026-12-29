@@ -56,11 +56,11 @@ export function autoProgressText(task: {
   return task.status === 'verifying' && task.stage === 'working' ? AWAITING_EVIDENCE_TEXT : null
 }
 
-/** 试单、自动化开的审查交了就由中枢结束：交前交后都这样写，不出现要人确认的提示。 */
+/** 试单、自动化开的审查、规范复核交了就由中枢结束：交前交后都这样写，不出现要人确认的提示。 */
 export const SELF_CLOSING_TEXT = '交了就自动结束，无需签收'
 
 /**
- * 是不是交了就自动结束的任务。只认建单时的标记（试单标记、审查任务的 `review_of`），不看约定名字：
+ * 是不是交了就自动结束的任务。只认建单时的标记（试单标记、审查任务的 `review_of`、规范复核的来源），不看约定名字：
  * 手动用同一份约定建的普通任务照样要使用者看。
  */
 export function isSelfClosing(
@@ -69,7 +69,8 @@ export function isSelfClosing(
 ): boolean {
   if (task.contract.trial !== undefined) return true
   const created = events.find((e) => e.type === 'task.created')
-  return (created?.payload as { review_of?: unknown } | undefined)?.review_of !== undefined
+  const p = created?.payload as Partial<EventOf<'task.created'>['payload']> | undefined
+  return p?.review_of !== undefined || p?.basis?.kind === 'norm_review'
 }
 
 /**
@@ -91,22 +92,42 @@ export function signOffReason(
     : null
 }
 
+/** 由角色核的一条规范，此刻核得怎样；`unknown` 是核不了，或者没核成。 */
+export type NormVerdict = 'pending' | 'met' | 'unmet' | 'unknown'
+/** 中枢最多因为规范没做到退回几次；再不过就交给使用者（add-playbook-pages P7）。 */
+export const NORM_RETURNS_MAX = 2
+/** 这份结果单的规范核得怎样。 */
+export interface NormsState {
+  verdicts: readonly NormVerdict[]
+  /** 开单时有规范说不清、没带上。 */
+  unclear: boolean
+  /** 中枢已经退回过这张任务几次。 */
+  returns: number
+}
+
 /**
  * 一份交上来的结果单接下来怎么走：
+ * - `review`：规范还有角色没核完，先不找使用者；
+ * - `return`：规范没做到，由中枢退回给做的人；
  * - `auto`：可以自动完成；
  * - `evidence`：只差中枢查完，先不找使用者；
  * - `owner`：等使用者签收或退回。
- * `checks` 是入账时的检查结果，`evidence` 是**这份结果单**当前的取证状态（没有中枢取证为 null）。
- * 试单与自动化开的审查有自己的结束方式，由调用方先排除。
+ * `checks` 是入账时的检查结果，`evidence` 是**这份结果单**当前的取证状态（没有中枢取证为 null），
+ * `norms` 是规范核得怎样。试单、自动化开的审查和规范复核有自己的结束方式，由调用方先排除。
  */
-export type SubmissionOutcome = 'auto' | 'evidence' | 'owner'
+export type SubmissionOutcome = 'auto' | 'evidence' | 'owner' | 'review' | 'return'
 export function submissionOutcome(input: {
   sign_off: SignOffReason | null
   checks: readonly Pick<CheckResult, 'checker' | 'outcome'>[] | null
   evidence: Pick<EvidenceStatus, 'outcome'> | null
+  norms: NormsState
 }): SubmissionOutcome {
-  const { sign_off, checks, evidence } = input
-  if (sign_off !== null || checks === null || checks.length === 0) return 'owner'
+  const { sign_off, checks, evidence, norms } = input
+  const has = (v: NormVerdict) => norms.verdicts.includes(v)
+  if (has('pending')) return 'review'
+  if (has('unknown')) return 'owner'
+  if (has('unmet')) return norms.returns < NORM_RETURNS_MAX ? 'return' : 'owner'
+  if (norms.unclear || sign_off !== null || checks === null || checks.length === 0) return 'owner'
   let waiting = false
   for (const c of checks) {
     // 中枢取证入账时永远是"待查"，结果以这份结果单最新一次取证为准。

@@ -47,6 +47,8 @@ export function signOffPrompt(t: {
   goal: string
   /** 这是任务的第几份结果单，作废的也占号。 */
   version: number
+  /** 必须核的规范里有几条没核过，缺省没有；说不出几条为 null。 */
+  unchecked?: number | null
 }): string | null {
   const [first = '', ...rest] = t.goal.trim().split(LINE_BREAK)
   // 先统一写法：同一个字的两种编码不算不可见字符。
@@ -56,7 +58,14 @@ export function signOffPrompt(t: {
   const chars = [...line.trimEnd()]
   const cut = chars.length > GOAL_SHOWN || rest.length > 0
   const goal = chars.slice(0, GOAL_SHOWN).join('')
-  const prompt = `签收 Raindown 任务 ${t.task_id} 第 ${t.version} 版结果（${cut ? '目标开头' : '目标'}：「${goal}」），可以通过吗？`
+  const { unchecked = 0 } = t
+  const norms =
+    unchecked === null
+      ? '，开单时读不到知识库，规范没核过'
+      : unchecked === 0
+        ? ''
+        : `，有 ${unchecked} 条规范没核过`
+  const prompt = `签收 Raindown 任务 ${t.task_id} 第 ${t.version} 版结果（${cut ? '目标开头' : '目标'}：「${goal}」）${norms}，可以通过吗？`
   return redactSecrets(prompt) === prompt ? prompt : null
 }
 

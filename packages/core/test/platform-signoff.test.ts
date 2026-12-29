@@ -21,6 +21,18 @@ describe('题面', () => {
     )
   })
 
+  test('有规范没核过：写明几条，说不出几条的写读不到；都核过的一个字不变', () => {
+    const base = { task_id: TASK, goal: '整理一份对比表', version: 2 }
+    const plain = `签收 Raindown 任务 ${TASK} 第 2 版结果（目标：「整理一份对比表」），可以通过吗？`
+    expect(signOffPrompt({ ...base, unchecked: 0 })).toBe(plain)
+    expect(signOffPrompt({ ...base, unchecked: 2 })).toBe(
+      plain.replace('，可以', '，有 2 条规范没核过，可以'),
+    )
+    expect(signOffPrompt({ ...base, unchecked: null })).toBe(
+      plain.replace('，可以', '，开单时读不到知识库，规范没核过，可以'),
+    )
+  })
+
   test('第一行正好 40 个字不算截断，多一个字就截断；表情按一个字算', () => {
     const full = `${'字'.repeat(39)}🙂`
     expect(prompt(full)).toContain(`（目标：「${full}」）`)

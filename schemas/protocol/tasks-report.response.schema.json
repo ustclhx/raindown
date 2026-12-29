@@ -352,14 +352,15 @@
                       "type": "string",
                       "enum": [
                         "owner",
-                        "evidence"
+                        "evidence",
+                        "review"
                       ]
                     },
                     {
                       "type": "null"
                     }
                   ],
-                  "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
+                  "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成），review 等指定的角色核规范；已有结论为 null"
                 },
                 "ask_owner": {
                   "description": "使用者在 bot 自己的平台上签收时：照原文单独问的那道题；没启用时没有这一项",
@@ -756,14 +757,15 @@
                       "type": "string",
                       "enum": [
                         "owner",
-                        "evidence"
+                        "evidence",
+                        "review"
                       ]
                     },
                     {
                       "type": "null"
                     }
                   ],
-                  "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
+                  "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成），review 等指定的角色核规范；已有结论为 null"
                 },
                 "ask_owner": {
                   "description": "使用者在 bot 自己的平台上签收时：照原文单独问的那道题；没启用时没有这一项",

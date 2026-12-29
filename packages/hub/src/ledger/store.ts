@@ -112,7 +112,12 @@ import { createChatChecks } from './chat-checks.ts'
 import { createFlowReads, type FlowPending, type LedgerRunFacts } from './flow.ts'
 import { createFlowChecks } from './flow-checks.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
-import { createObservationChecks, type Settlement } from './observation-checks.ts'
+import { createNormReviews } from './norm-reviews.ts'
+import {
+  createObservationChecks,
+  type Settlement,
+  type SettlementOptions,
+} from './observation-checks.ts'
 import {
   createOutcomeChecks,
   OUTCOME_QUERIES,
@@ -354,6 +359,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     automation_group: string | null
     external: Provenance | null
     evidence: (EvidenceStatus & { submission_id: string }) | null
+    /** 等验收的这一份还在等哪几个角色核规范。 */
+    reviewers: string[]
   } | null
   /** 组装原任务重交批次时，取出要一起结束的审查任务。 */
   openReviewTaskIds(taskId: string): string[]
@@ -432,7 +439,16 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 一份结果单按此刻的账本该怎么走（add-auto-accept D1）：自动完成、等中枢查完，还是等使用者。
    * 写自动完成的两处与账本自己的核验用同一个判定；试单、审查与没有检查记录的为 null。
    */
-  submissionSettlement(taskId: string, submissionId: string): Settlement | null
+  submissionSettlement(
+    taskId: string,
+    submissionId: string,
+    ending?: SettlementOptions['ending'],
+  ): Settlement | null
+
+  /** 规范复核核的是哪份结果；不是规范复核为 null。 */
+  normReviewTarget(taskId: string): { task: string; submission_id: string } | null
+  /** 核这张任务、还没结束的规范复核，和各由谁核。 */
+  openNormReviews(taskId: string): { id: string; role: string }[]
 
   // ---- 角色管理用的查询（add-role-claims D2） ----
   /**
@@ -443,8 +459,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     roleId: string,
   ): { kind: 'human' | 'automated'; reads_external: boolean } | null
   /**
-   * 审查任务审的是哪份结果单、那份是谁交的（add-observations-and-triage D11 的 P9，第 5 节补的读入口）：
-   * 取自建单事件的 `review_of` 与结果单投影的交单人。不是审查任务（或任务不存在）为 null。
+   * 审查任务审的、规范复核核的是哪份结果单，那份是谁交的（add-observations-and-triage D11 的 P9，第 5 节补的读入口）：
+   * 取自建单事件与结果单投影的交单人。两种都不是（或任务不存在）为 null。
    */
   reviewOf(
     taskId: string,
@@ -1506,11 +1522,12 @@ function createStore(
     if (task?.external !== null) {
       return invalidEvent('任务带有外部内容，不能在平台上签收')
     }
-    const settle = observation.settlement(taskId, sub.submission_id, bound)
-    if (settle?.outcome !== 'owner') {
+    const settle = observation.settlement(taskId, sub.submission_id, bound, { replaying })
+    // 重放时不算规范核得怎样，因为没核过才等使用者的，那时算出来是别的。
+    if (settle?.outcome !== 'owner' && !replaying) {
       return invalidEvent('这一版不在等使用者本人，不能在平台上签收或退回')
     }
-    if (settle.web_only) {
+    if (settle?.web_only) {
       return invalidEvent('这一版写的重要的事有对不上的，只能在网页上看着原因签收或退回')
     }
     if ('evidence_ack' in p && p.evidence_ack !== undefined) {
@@ -1882,12 +1899,15 @@ function createStore(
         if (!pendingSubmissionRow(taskId, p.submission_id)) {
           return invalidEvent('自动完成必须针对本任务待验收的结果单')
         }
-        const settle = observation.settlement(taskId, p.submission_id, bound)
+        const settle = observation.settlement(taskId, p.submission_id, bound, { replaying })
         if (settle === null)
-          return invalidEvent('试单与自动化开的审查有自己的结束方式，不能自动完成')
+          return invalidEvent('试单、自动化开的审查和规范复核有自己的结束方式，不能自动完成')
         if (settle.outcome === 'evidence') return invalidEvent('中枢还没查完，不能自动完成')
+        if (settle.outcome === 'review') return invalidEvent('规范还没核完，不能自动完成')
         if (settle.outcome !== 'auto') {
-          return invalidEvent('这张任务要使用者亲自看，或检查没有全部通过，不能自动完成')
+          return invalidEvent(
+            '这张任务要使用者亲自看，或检查没有全部通过、规范没有都核过，不能自动完成',
+          )
         }
         if (p.evidence_attempt !== settle.evidence_attempt) {
           return invalidEvent('自动完成引用的取证次数必须是这份结果单最新通过的那次')
@@ -1898,7 +1918,20 @@ function createStore(
       case 'task.returned': {
         if (trial) return wrongState(status, draft.type, '练习任务自动结束，不接受签收或退回')
         const owner = ownerOf(taskId)
-        if (actorId !== owner) {
+        // 规范没做到的由中枢退回（add-playbook-pages P7），凭的是当前这份结果单的复核结论。
+        const byHub =
+          draft.type === 'task.returned' &&
+          actorId === 'hub' &&
+          draft.payload.platform_answer === undefined
+        if (byHub) {
+          if (
+            !replaying &&
+            observation.settlement(taskId, draft.payload.submission_id, bound)?.outcome !== 'return'
+          )
+            return invalidEvent(
+              '中枢只在规范都核完、有没做到的、没有没核成的时候退回，一张任务最多两次',
+            )
+        } else if (actorId !== owner) {
           return fail(
             'failure',
             'actor_mismatch',
@@ -2028,9 +2061,11 @@ function createStore(
       case 'task.cancelled': {
         // 上游要重做而这一张没做完时由中枢停掉（add-task-sharing-rules D6）；别的任务只有本人能取消。
         const stoppedByFlow = actorId === 'hub' && basisChecks.isFlowTask(taskId)
+        // 规范复核由中枢收掉：到时间了，或原任务不等验收了（add-playbook-pages P7）。
+        const lapsed = actorId === 'hub' && reviews.targetOf(taskId) !== null
         // 总入口停掉自己派出去的：带依据的已由 `chatChecks` 核过（add-conversation D8）。
         const stoppedByEntry = draft.payload.basis !== undefined
-        if (actorId !== DELIVERY_OWNER && !stoppedByFlow && !stoppedByEntry)
+        if (actorId !== DELIVERY_OWNER && !stoppedByFlow && !lapsed && !stoppedByEntry)
           return notUser(draft.type, actorId)
         if (trial)
           return wrongState(status, draft.type, '练习任务不能单独取消，只能重跑或随删除角色结束')
@@ -2057,7 +2092,9 @@ function createStore(
       case 'task.handed_off':
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (trial) return wrongState(status, draft.type, '练习任务不能换手')
-        return validateHandoff(draft.payload, taskId, status, claim)
+        return (
+          basisChecks.handedOff(taskId) ?? validateHandoff(draft.payload, taskId, status, claim)
+        )
       case 'task.claim_expired': {
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
         const p = draft.payload
@@ -2429,6 +2466,7 @@ function createStore(
     )
     return row?.date ?? null
   }
+  const reviews = createNormReviews({ get, all, taskEvents: taskEventsOf })
   const observation = createObservationChecks({
     get,
     all,
@@ -2436,6 +2474,7 @@ function createStore(
     latestBotsReport,
     latestProgressKeys,
     taskEvents: taskEventsOf,
+    reviews,
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })
@@ -2454,7 +2493,7 @@ function createStore(
     events: (sql, ...params) => all<EventRow>(sql, ...params).map(rowToEvent),
     nextSeq: () => nextSeq(),
   })
-  const basisChecks = createBasisChecks({ get, all })
+  const basisChecks = createBasisChecks({ get, all, reviews })
   const autoApply = createAutoApplyReader(get)
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
@@ -3202,13 +3241,15 @@ function createStore(
         automation_group: string | null
         external: string | null
         evidence: string | null
-      }>('SELECT readonly,automation_group,external,evidence FROM tasks WHERE id = ?', id)
+        status: TaskStatus
+      }>('SELECT readonly,automation_group,external,evidence,status FROM tasks WHERE id = ?', id)
       return row
         ? {
             readonly: row.readonly === 1,
             automation_group: row.automation_group,
             external: row.external === null ? null : JSON.parse(row.external),
             evidence: row.evidence === null ? null : JSON.parse(row.evidence),
+            reviewers: row.status === 'verifying' ? reviews.open(id).map((r) => r.role) : [],
           }
         : null
     },
@@ -3338,8 +3379,10 @@ function createStore(
           WHERE t.id = ?`,
         taskId,
       )
-      if (!r?.review_of) return null
-      const of = JSON.parse(r.review_of) as { task: string; submission_id: string }
+      const of = r?.review_of
+        ? (JSON.parse(r.review_of) as { task: string; submission_id: string })
+        : reviews.targetOf(taskId)
+      if (of === null) return null
       const sub = get<{ submitted_by: string }>(
         'SELECT submitted_by FROM task_submissions WHERE submission_id = ?',
         of.submission_id,
@@ -3847,8 +3890,10 @@ function createStore(
       )
       return r ? submissionView(rowToSubmission(r)) : null
     },
-    submissionSettlement: (taskId, submissionId) =>
-      observation.settlement(taskId, submissionId, Number.MAX_SAFE_INTEGER),
+    submissionSettlement: (taskId, submissionId, ending) =>
+      observation.settlement(taskId, submissionId, Number.MAX_SAFE_INTEGER, { ending }),
+    normReviewTarget: reviews.targetOf,
+    openNormReviews: reviews.open,
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },

@@ -58,7 +58,9 @@ const TASK_READS = [
   'listSuggestions',
   'listTasks',
   'monitorState',
+  'normReviewTarget',
   'openAutomationTask',
+  'openNormReviews',
   'openReviewTaskIds',
   'pendingChannelUpdates',
   'pendingSubmission',
@@ -196,6 +198,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       getTask: 2,
       pendingSubmission: 1,
       taskEvents: 1,
+      taskObservation: 1,
     },
   ],
   'hub/src/delivery/evidence.ts': [
@@ -210,6 +213,17 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     },
   ],
   'hub/src/delivery/expiry.ts': [HUB, { chats: 1, listTasks: 1 }],
+  'hub/src/delivery/norm-review.ts': [
+    HUB,
+    {
+      getTask: 1,
+      normReviewTarget: 2,
+      openNormReviews: 1,
+      pendingSubmission: 1,
+      submissionSettlement: 1,
+      taskObservation: 1,
+    },
+  ],
   'hub/src/delivery/notes.ts': [
     '补话只给使用者写；说明里那两段只给领着这张任务的人，领取时已经判过',
     { getTask: 1, taskEvents: 2 },
@@ -232,6 +246,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       findTaskByIdempotencyKey: 1,
       getTask: 13,
       handoffStopClaim: 2,
+      latestTaskEvent: 1,
       listInboxItems: 1,
       listTasks: 1,
       openAutomationTask: 1,
@@ -325,7 +340,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 8 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
-  'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
+  'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 7 }],
+  'hub/src/ledger/norm-reviews.ts': [
+    '账本自己的核对和投影，不对外；结论只给使用者的页面，退回的说明由 norm-review.ts 另写',
+    { SQL: 4, taskEvents: 1 },
+  ],
   'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/chat-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 9 }],
   'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 4 }],
@@ -353,7 +372,13 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/task-stage.ts': [
     '只算阶段，任务由调用方判过',
-    { latestDecision: 1, taskEvents: 1, taskObservation: 1 },
+    {
+      latestDecision: 1,
+      pendingSubmission: 1,
+      submissionSettlement: 1,
+      taskEvents: 1,
+      taskObservation: 1,
+    },
   ],
   'hub/src/ledger/tasks.ts': [
     '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；`chats` 是请求里的同名一项，几轮由对话那边数；其余只给使用者',

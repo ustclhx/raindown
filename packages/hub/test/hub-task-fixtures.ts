@@ -1,8 +1,8 @@
-import { policyVersion, subjectKey, UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
+import { policyVersion, subjectKey } from '@raindown/core'
 import { hubTaskCreated } from '../src/delivery/hub-task.ts'
 import type { EventInput, LedgerStore } from '../src/ledger/store.ts'
 import { generateTaskId } from '../src/ledger/tasks.ts'
-import { must, pinnedGeneral } from './ledger-helpers.ts'
+import { must, NO_NORMS, pinnedGeneral } from './ledger-helpers.ts'
 
 /** 夹具里采样数据文件的库标识。 */
 export const FIXTURE_LIB = '0123456789abcdef'
@@ -36,7 +36,7 @@ export function hubTriage(store: LedgerStore, o: HubTaskFixture) {
     workspace: o.workspace,
     goal: o.goal ?? '数据源越线了：诊断原因并交结果单',
     deliverable: pinnedGeneral,
-    knowledge: UNAVAILABLE_KNOWLEDGE,
+    knowledge: NO_NORMS,
     role: o.role,
     rule,
     open: 'triage',

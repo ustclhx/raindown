@@ -149,6 +149,8 @@ export interface RolePagesDeps {
     | 'roleHeldTasks'
     | 'taskEvents'
     | 'taskObservation'
+    | 'pendingSubmission'
+    | 'submissionSettlement'
   >
   home: string
   registeredSecrets: RegisteredSecrets

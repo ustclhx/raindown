@@ -1,6 +1,5 @@
-import { UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
 import type { EventInput } from '../src/ledger/store.ts'
-import { claimIdOf, deliveryContractOf, pinnedGeneral, WS } from './ledger-helpers.ts'
+import { claimIdOf, deliveryContractOf, NO_NORMS, pinnedGeneral, WS } from './ledger-helpers.ts'
 
 /**
  * 叫醒计划与没人来领的账本夹具（add-bot-access 第 1C 节）。生产路径在 3B-2 之前不写计划、不写超时，
@@ -40,7 +39,7 @@ export function createdDraft(
         ...(o.assignee === undefined ? {} : { assignee: o.assignee }),
       }),
       deliverable: pinnedGeneral,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       ...(o.plan === undefined ? {} : { wake_plan: o.plan }),
     },
   }

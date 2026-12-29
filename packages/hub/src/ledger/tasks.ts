@@ -76,7 +76,8 @@ import {
 } from '@raindown/core'
 import { awaitPickupFallback, awaitPickupOf } from '../delivery/await-pickup.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
-import { rulesOf, runPageOnly } from '../delivery/run-page.ts'
+import { dropReviews } from '../delivery/norm-review.ts'
+import { fixedRoleOnly, rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
@@ -93,7 +94,13 @@ import { observationBriefInput, type SampleAccess } from './observation-brief.ts
 import { knowledgeIn } from './page-reads.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
-import { autoAcceptedMark, readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
+import {
+  autoAcceptedMark,
+  readTaskStage,
+  reviewersMark,
+  stageEvidence,
+  stageFromEvents,
+} from './task-stage.ts'
 import { hiddenFromUnbound, unboundEvent, withoutHiddenParent } from './unbound.ts'
 
 /**
@@ -295,6 +302,8 @@ export async function roleBriefOf(
   ledger: Pick<
     LedgerStore,
     | 'taskEvents'
+    | 'pendingSubmission'
+    | 'submissionSettlement'
     | 'taskObservation'
     | 'taskObservations'
     | 'taskObservationCount'
@@ -471,6 +480,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         task: {
           ...task,
           stage: stageFromEvents(task, all, stageEvidence(ledger, task)),
+          ...reviewersMark(ledger, task),
           ...autoAcceptedMark(ledger, task),
         },
         events,
@@ -547,6 +557,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       )
     const elsewhere = runPageOnly(task)
     if (elsewhere) return elsewhere
+    const fixed = fixedRoleOnly(task)
+    if (fixed !== null)
+      return fail('failure', 'invalid_transition', fixed, {
+        from: task.status,
+        type: 'task.requeued',
+      })
     if (task.status !== 'failed') return notFailed(task)
     // 叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这次失败的事件序号，本人重试时异步读原合同
     // 指派的角色文件，读完在同一个写事务里重取任务、核对仍是同一次失败再写入。读文件期间被别人重试、
@@ -666,9 +682,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const shown = <T extends TaskView>(tasks: T[]) =>
         own ? tasks : tasks.map((task) => withoutHiddenParent(ledger, task))
       // 未结束的候选：每个任务只读一次事件派生阶段；终态任务没有阶段，不读事件。
-      const open = ledger
-        .listTasks({ ...filters, open_only: true, limit: -1 })
-        .map((task) => ({ ...task, stage: readTaskStage(ledger, task) }))
+      const open = ledger.listTasks({ ...filters, open_only: true, limit: -1 }).map((task) => ({
+        ...task,
+        stage: readTaskStage(ledger, task),
+        ...reviewersMark(ledger, task),
+      }))
       if (stage !== undefined) {
         // 按阶段过滤：offset 作用于过滤后的结果，不能交给 SQL。
         const tasks = open
@@ -700,6 +718,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
                   ? (stages.get(task.id) ?? null)
                   : readTaskStage(ledger, task),
                 ...autoAcceptedMark(ledger, task),
+                ...reviewersMark(ledger, task),
               }))
       return ok({ tasks: shown([...head, ...rest]) })
     },
@@ -833,9 +852,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           },
         )
       }
-      const r = ledger.append(
-        { ...base, type: 'task.cancelled', payload: reason },
-        { actor: opts.actor },
+      // 它没结束的规范复核一起收掉（add-playbook-pages P7）。
+      const drops = dropReviews(ledger, task)
+      const r = ledger.appendMany(
+        [{ ...base, type: 'task.cancelled', payload: reason }, ...drops],
+        { actor: opts.actor, actors: [opts.actor, ...drops.map(() => 'hub')] },
       )
       if (!r.ok) return r
       const after = ledger.getTask(id)

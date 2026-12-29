@@ -5,7 +5,6 @@ import {
   type FlowInput,
   type FlowMissing,
   roleActor,
-  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import {
@@ -13,6 +12,7 @@ import {
   deliveryContractOf,
   deliveryDrafts,
   must,
+  NO_NORMS,
   pinnedPlain,
   submissionIdOf,
 } from './ledger-helpers.ts'
@@ -130,7 +130,7 @@ export const stepDraft = (id: string, i: StepInput): EventInput =>
         owner_sign_off: false,
       }),
       deliverable: pinnedPlain,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       readonly: true,
       basis: {
         kind: 'flow',

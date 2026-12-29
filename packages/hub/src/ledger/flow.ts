@@ -15,6 +15,7 @@ import {
 } from '@raindown/core'
 import type { SettleOutcome } from '../delivery/hooks.ts'
 import type { FlowRunRow } from '../flows/types.ts'
+import { uncheckedInStep } from './norm-reviews.ts'
 import { FLOW_EVENTS_WHERE } from './schema.ts'
 
 /**
@@ -132,11 +133,17 @@ export type LedgerRunFacts = Omit<RunFacts, 'roles'>
 const choicesOf = (fields: readonly NormalizedField[]): Record<string, string> =>
   Object.fromEntries(fields.flatMap((f) => (f.type === 'choice' ? [[f.name, f.choice]] : [])))
 
+const uncheckedPart = (e: LedgerEvent | undefined): { unchecked?: string[] } => {
+  const found = e?.type === 'task.created' ? uncheckedInStep(e.payload.knowledge) : []
+  return found.length === 0 ? {} : { unchecked: found }
+}
+
 /** 逐条转成事实。`external` 记着每张任务到这一条为止累计的外部标记，和投影里的规则相同。 */
 function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFact[] {
   const facts: FlowFact[] = []
   /** 每个位置此刻最新的一张。 */
   const latest = new Map<string, string>()
+  const created = new Map<string, LedgerEvent>()
   const inherit = (id: string, inputs: readonly FlowInput[], missing: readonly FlowMissing[]) => {
     const absent = missing.map((m) => latest.get(`${m.step}/${m.seat}`))
     if (
@@ -152,6 +159,7 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
         const basis = e.payload.basis
         if (basis?.kind !== 'flow') break
         if (e.payload.provenance !== undefined) external.add(task.task_id)
+        created.set(task.task_id, e)
         const { step, seat, round, inputs, missing } = basis
         inherit(task.task_id, inputs, missing)
         latest.set(`${step}/${seat}`, task.task_id)
@@ -179,6 +187,7 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
           choices: choicesOf(p.fields),
           model: p.model ?? null,
           external: external.has(task.task_id),
+          ...uncheckedPart(created.get(task.task_id)),
         })
         break
       }
@@ -267,6 +276,7 @@ export function createFlowReads(
     run_id: string,
     p: FlowPending,
     external: ReadonlySet<string>,
+    events: readonly LedgerEvent[],
   ): { facts: FlowFact[]; seq: number } => {
     let seq = q.nextSeq()
     if (p.kind === 'decided')
@@ -289,6 +299,7 @@ export function createFlowReads(
       return { facts, seq }
     }
     const s = outcome.submission
+    const created = events.find((e) => e.type === 'task.created' && e.task_id === task_id)
     facts.push({
       ...own,
       kind: 'submitted',
@@ -296,6 +307,7 @@ export function createFlowReads(
       choices: choicesOf(s.fields),
       model: s.model ?? null,
       external: external.has(task_id) || s.external,
+      ...uncheckedPart(created),
     })
     // 后面紧跟检查结果和自动完成：工作流的任务交了当场就判完（D2）。
     return { facts, seq: seq + 2 }
@@ -346,7 +358,7 @@ export function createFlowReads(
       )
       const external = new Set<string>()
       const facts = toFacts(events, external)
-      const more = pending === undefined ? null : pendingFacts(run_id, pending, external)
+      const more = pending === undefined ? null : pendingFacts(run_id, pending, external, events)
       const marking =
         pending?.kind === 'report' &&
         (pending.outcome.kind === 'failed'

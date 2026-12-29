@@ -4,7 +4,6 @@ import {
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
-  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { createDeliveryQueue } from '../src/delivery/queue.ts'
 import type { EventInput, LedgerStore } from '../src/index.ts'
@@ -25,6 +24,7 @@ import {
   claimIdOf,
   deliveryContractOf,
   must,
+  NO_NORMS,
   pinnedPlain,
   submissionIdOf,
   tempLedger,
@@ -120,7 +120,7 @@ describe('waiting 的次序', () => {
         ...auto.payload,
         contract: deliveryContractOf({ owner_sign_off: false }),
         deliverable: pinnedPlain,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
       },
     } as EventInput)
     write(store, 9, roleClaimDraft('t-auto', 'aa', 3, T0 + 1e9))

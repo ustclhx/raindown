@@ -488,9 +488,9 @@ export const submissionReceipt = z
     status: taskStatus.meta({ description: '任务当前状态' }),
     checks: z.array(checkResult),
     decision: submissionDecision.optional(),
-    waiting: z.enum(['owner', 'evidence']).nullable().meta({
+    waiting: z.enum(['owner', 'evidence', 'review']).nullable().meta({
       description:
-        '这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null',
+        '这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成），review 等指定的角色核规范；已有结论为 null',
     }),
     ask_owner: z
       .strictObject({

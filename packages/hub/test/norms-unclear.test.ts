@@ -109,6 +109,29 @@ async function opened(h: WakeHub, kinds: string[]): Promise<Record<string, Json>
   }
   throw new Error(`没有都开出来：${kinds}`)
 }
+/** watcher 做完交上去：回执里还在等什么，和任务到了哪一步。 */
+async function handIn(h: WakeHub, id: string) {
+  const claim = (await role(h, WATCHER, `/v1/tasks/${id}/claim`)).body.data
+  const fields = Object.fromEntries(
+    claim.brief.deliverable.fields.map((f: Json) => [
+      f.name,
+      f.type === 'choice'
+        ? f.options[0]
+        : f.type === 'evidence'
+          ? ['path:docs/a.md']
+          : '见共享文档第三节',
+    ]),
+  )
+  const sent = await role(h, WATCHER, `/v1/tasks/${id}/report`, {
+    claim_id: claim.claim.claim_id,
+    status: 'ready',
+    summary: '看完了',
+    fields,
+  })
+  if (!sent.body.ok) throw new Error(JSON.stringify(sent.body))
+  const shown = await h.call('GET', `/v1/tasks/${id}`, h.userToken)
+  return [sent.body.data.submission.waiting, shown.body.data.task.stage]
+}
 /** 拒绝时说清是哪一条、哪一处，而且没有建。 */
 const refusedBy = (r: { status: number; body: Json }) => {
   expect([r.status, r.body.error?.code]).toEqual([409, 'norms_unclear'])
@@ -176,6 +199,8 @@ test('手改写坏了一条：本人、角色、批准建议被拒，建议仍�
     expect(norms_broken.map((n: Json) => n.id)).toEqual([NORM])
     expect(norms_broken[0].problem).toContain('check 只有三种写法')
   }
+  // 照常做，交齐了等使用者。
+  expect(await handIn(h, auto.task?.task_id)).toEqual(['owner', 'waiting-human-review'])
   // 只给本人看：能看到这张任务的角色在合同、历史、事件里都读不到。
   const id = auto.task?.task_id
   const whole = await h.call('GET', `/v1/tasks/${id}`, h.userToken)
@@ -289,6 +314,7 @@ test('知识库读不到：本人得到可重试的错误、没建；数据规�
     await threeFails(h)
     const { triage } = await opened(h, ['triage'])
     expect(triage?.payload.knowledge.state).toBe('unavailable')
+    expect(await handIn(h, triage?.task_id)).toEqual(['owner', 'waiting-human-review'])
   } finally {
     renameSync(`${git}-away`, git)
   }

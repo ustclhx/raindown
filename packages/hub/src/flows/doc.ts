@@ -67,6 +67,8 @@ export interface Sheet {
   model: SubmissionModel | null
   external: boolean
   seq: number
+  /** 没核过的规范，一条一句。 */
+  unchecked: readonly string[]
 }
 
 /** 从旧到新。 */
@@ -79,7 +81,8 @@ export function sheetsOf(facts: readonly FlowFact[]): Sheet[] {
     if (f.kind === 'reworked') at.set(f.task_id, { ...place, round: f.round })
     if (f.kind !== 'submitted') return []
     const { submission_id, task_id, role, model, external, seq } = f
-    return [{ submission_id, task_id, ...place, who: role, model, external, seq }]
+    const { unchecked = [] } = f
+    return [{ submission_id, task_id, ...place, who: role, model, external, seq, unchecked }]
   })
 }
 

@@ -34,6 +34,12 @@ import {
   USER_ACTOR,
 } from '@raindown/core'
 import { actsOf, submittedVerdict } from '../delivery/approval.ts'
+import {
+  blockedByUnclear,
+  type CheckedNorm,
+  type NormReviews,
+  type ReviewEnd,
+} from './norm-reviews.ts'
 
 /**
  * 监测与分诊新事件与扩展字段的账本核对（add-observations-and-triage D14、D15、D17、D22；tasks 1B.1）。
@@ -75,6 +81,23 @@ interface Created {
   payload: EventPayload<'task.created'>
 }
 
+type EventOf<T extends LedgerEvent['type']> = Extract<LedgerEvent, { type: T }>
+/** 规范复核结束的几种写法，和到时间了、要接着取消的两种。 */
+const REVIEW_ENDS: ReadonlySet<string> = new Set([
+  'task.auto_closed',
+  'task.failed',
+  'task.cancelled',
+])
+const LAPSED: ReadonlySet<string> = new Set(['task.claim_expired', 'task.pickup_overdue'])
+/** 原任务不再等验收的几种写法。 */
+const LEAVES_VERIFYING: ReadonlySet<string> = new Set([
+  'task.accepted',
+  'task.auto_accepted',
+  'task.returned',
+  'task.handed_off',
+  'task.cancelled',
+])
+
 type TaskCreatedDraft = Extract<LedgerEventDraft, { type: 'task.created' }>
 
 /** 约定副本里中枢取证那一条（每份约定最多一条）。 */
@@ -88,6 +111,14 @@ export interface Settlement {
   evidence_attempt?: number
   /** 交的时候写的重要的事有对不上的：只能在网页上看着原因签收，不给平台（add-conversation D12）。 */
   web_only?: true
+  /** 由角色核的规范各得出什么；没有这样的规范时不写。 */
+  norms?: CheckedNorm[]
+}
+export interface SettlementOptions {
+  /** 核这份结果的一张复核正要这样结束，还没写下。 */
+  ending?: { review: string; end: ReviewEnd } | undefined
+  /** 重放只核结构：规范核得怎样不再算一遍，它们的规矩以后可能变。 */
+  replaying?: boolean
 }
 
 export interface ObservationChecks {
@@ -101,9 +132,14 @@ export interface ObservationChecks {
   finishBatch(written: readonly LedgerEvent[]): Result<never> | null
   /**
    * 一份结果单按账本事实该怎么结束（add-auto-accept D1）：合同、约定副本、检查结果、最新一次取证。
-   * 试单、自动化开的审查与没有检查记录的为 null。
+   * 试单、自动化开的审查、规范复核与没有检查记录的为 null。
    */
-  settlement(taskId: string, submissionId: string, bound: number): Settlement | null
+  settlement(
+    taskId: string,
+    submissionId: string,
+    bound: number,
+    o?: SettlementOptions,
+  ): Settlement | null
   /** 某张任务在序号上界之前的全部取证尝试（D22：按任务历史回查，不只看投影）。 */
   evidenceAttempts(taskId: string, bound: number): EvidenceAttemptFact[]
 }
@@ -116,8 +152,9 @@ export function createObservationChecks(q: {
   latestProgressKeys(before: string): readonly string[]
   /** 这张任务在序号上界之前的事件。 */
   taskEvents(taskId: string, bound: number): LedgerEvent[]
+  reviews: NormReviews
 }): ObservationChecks {
-  const { get, all } = q
+  const { get, all, reviews } = q
 
   /** 任务建单时的事实与当前状态；任务不存在时为 null。 */
   const created = (taskId: string, bound: number): Created | null => {
@@ -212,9 +249,15 @@ export function createObservationChecks(q: {
     return attempts
   }
 
-  function settlement(taskId: string, submissionId: string, bound: number): Settlement | null {
+  function settlement(
+    taskId: string,
+    submissionId: string,
+    bound: number,
+    { ending, replaying = false }: SettlementOptions = {},
+  ): Settlement | null {
     const t = created(taskId, bound)
     if (t === null || t.payload.review_of !== undefined) return null
+    if (reviews.targetOf(taskId) !== null) return null
     const c = t.payload.contract
     if (c.trial !== undefined) return null
     const row = get<{ checks_json: string | null }>(
@@ -227,16 +270,24 @@ export function createObservationChecks(q: {
       hubProbeChecks(t.payload.deliverable).length > 0
         ? evidenceStatusOf(evidenceAttempts(taskId, bound), submissionId)
         : null
-    const acts = actsOf(submittedVerdict(q.taskEvents(taskId, bound), submissionId))
+    const events = q.taskEvents(taskId, bound)
+    const acts = actsOf(submittedVerdict(events, submissionId))
+    const norms = replaying ? [] : reviews.checked(t.payload, taskId, submissionId, ending)
     const outcome = submissionOutcome({
       sign_off: signOffReason(c, t.payload.deliverable, acts),
       checks: JSON.parse(row.checks_json) as CheckResult[],
       evidence: status,
+      norms: {
+        verdicts: norms.map((n) => n.verdict),
+        unclear: !replaying && blockedByUnclear(t.payload),
+        returns: events.filter((e) => e.type === 'task.returned' && e.actor === 'hub').length,
+      },
     })
     return {
       outcome,
       ...(status === null ? {} : { evidence_attempt: status.attempt }),
       ...(acts === 'owner' ? { web_only: true as const } : {}),
+      ...(norms.length === 0 ? {} : { norms }),
     }
   }
 
@@ -741,13 +792,10 @@ export function createObservationChecks(q: {
   ): Result<never> | null {
     const p = draft.payload
     const t = created(p.task, bound)
-    const review = t?.payload.review_of
-    if (t?.payload.automation?.open !== 'review' || review === undefined) {
-      return transition(
-        draft.type,
-        '只有带 automation.open = review 与 review_of 的审查任务能自动结束',
-        t?.status ?? null,
-      )
+    const review = t?.payload.automation?.open === 'review' ? t.payload.review_of : undefined
+    const normReview = reviews.targetOf(p.task) !== null
+    if (t === null || (review === undefined && !normReview)) {
+      return transition(draft.type, '只有自动化开的审查任务和规范复核能自动结束', t?.status ?? null)
     }
     if (p.reason === 'review_submitted') {
       const sub = get<{ submission_id: string }>(
@@ -777,6 +825,7 @@ export function createObservationChecks(q: {
       }
       return null
     }
+    if (review === undefined) return invalid('规范复核没有被取代这回事，要取消')
     if (review.task !== p.by_task) return invalid('被取代的审查要指向它审查的原任务')
     if (p.by_submission === review.submission_id) return invalid('取代用的不能是被审的那份结果单')
     const by = submissionOf(p.by_task, p.by_submission)
@@ -851,6 +900,41 @@ export function createObservationChecks(q: {
       AND t.status NOT IN ('done','failed','cancelled')`,
       taskId,
     ).map((r) => r.id)
+  }
+  /** `e` 是不是一张规范复核的结束，核的正是 `of` 这张任务、这份结果单。 */
+  const endedReviewOf = (
+    e: LedgerEvent | undefined,
+    of: EventOf<'task.auto_accepted' | 'task.returned'>,
+  ): boolean => {
+    if (e?.task_id === undefined || !REVIEW_ENDS.has(e.type)) return false
+    const target = reviews.targetOf(e.task_id)
+    return target?.task === of.task_id && target?.submission_id === of.payload.submission_id
+  }
+  /**
+   * 规范复核的配对（add-playbook-pages P7）：没人来领、到期的同批取消；最后一份结束和处置同批；
+   * 原任务不等验收了，没结束的复核同批收掉。
+   */
+  function normReviewProblem(written: readonly LedgerEvent[], i: number): Result<never> | null {
+    const e = written[i] as LedgerEvent
+    if (e.task_id === undefined) return null
+    if (LEAVES_VERIFYING.has(e.type) && reviews.open(e.task_id).length > 0)
+      return invalid('原任务不再等验收时，要在同一批里取消它没结束的规范复核')
+    if (e.type === 'task.returned' && e.actor === 'hub' && !endedReviewOf(written[i - 1], e))
+      return invalid('中枢的退回要与最后一份规范复核的结束同批写入，并紧跟在它后面')
+    const target =
+      LAPSED.has(e.type) || REVIEW_ENDS.has(e.type) ? reviews.targetOf(e.task_id) : null
+    if (target === null) return null
+    if (LAPSED.has(e.type)) {
+      const next = written[i + 1]
+      return next?.type === 'task.cancelled' && next.task_id === e.task_id
+        ? null
+        : invalid('规范复核没人来领或到期，要在同一批里紧接着取消')
+    }
+    if (submissionOf(target.task, target.submission_id)?.state !== 'pending') return null
+    const { outcome } = settlement(target.task, target.submission_id, Number.MAX_SAFE_INTEGER) ?? {}
+    return outcome === 'auto' || outcome === 'return'
+      ? invalid('规范都核完了，要在同一批里把原任务完成或退回')
+      : null
   }
   function finishBatch(written: readonly LedgerEvent[]): Result<never> | null {
     const after = (i: number) => written.slice(i + 1)
@@ -938,15 +1022,19 @@ export function createObservationChecks(q: {
         // 自动完成只跟在刚写下的检查或取证通过之后，同一批里写（add-auto-accept D1、D2）。
         const prev = written[i - 1]
         const follows =
-          prev?.task_id === e.task_id &&
-          ((prev?.type === 'task.checked' &&
-            prev.payload.submission_id === e.payload.submission_id) ||
-            (prev?.type === 'task.evidence_checked' &&
-              prev.payload.phase === 'finished' &&
-              prev.payload.submission_id === e.payload.submission_id &&
-              prev.payload.attempt === e.payload.evidence_attempt))
-        if (!follows) return invalid('自动完成要与检查或取证的结果同批写入，并紧跟在它后面')
+          endedReviewOf(prev, e) ||
+          (prev?.task_id === e.task_id &&
+            ((prev?.type === 'task.checked' &&
+              prev.payload.submission_id === e.payload.submission_id) ||
+              (prev?.type === 'task.evidence_checked' &&
+                prev.payload.phase === 'finished' &&
+                prev.payload.submission_id === e.payload.submission_id &&
+                prev.payload.attempt === e.payload.evidence_attempt)))
+        if (!follows)
+          return invalid('自动完成要与检查、取证或规范复核的结果同批写入，并紧跟在它后面')
       }
+      const reviewed = normReviewProblem(written, i)
+      if (reviewed !== null) return reviewed
       if (
         e.task_id !== undefined &&
         (e.type === 'task.checked' ||
@@ -967,7 +1055,8 @@ export function createObservationChecks(q: {
            FROM events WHERE type='task.created' AND task_id=? LIMIT 1`,
           e.task_id,
         )
-        if (meta?.review || meta?.probe) {
+        const closes = meta?.review || reviews.targetOf(e.task_id) !== null
+        if (closes || meta?.probe) {
           const check = written[i + 1],
             close = written[i + 2]
           if (
@@ -977,12 +1066,12 @@ export function createObservationChecks(q: {
           )
             return invalid('审查和取证任务的提交必须同批紧跟检查')
           if (
-            meta.review &&
+            closes &&
             (close?.type !== 'task.auto_closed' ||
               close.task_id !== e.task_id ||
               close.payload.reason !== 'review_submitted')
           )
-            return invalid('审查任务提交后必须同批自动结束')
+            return invalid('审查任务和规范复核提交后必须同批自动结束')
         }
       }
     }

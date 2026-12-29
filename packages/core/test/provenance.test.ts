@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import * as core from '../src/index.ts'
 import {
   BRIEF_SLICE_MAX_BYTES,
+  closeFence,
   fenceClose,
   fencedBytes,
   fenceOpen,
@@ -15,6 +16,7 @@ import {
   parseVia,
   provenanceSchema,
   QUERY_SLICE_MAX_BYTES,
+  replaceFenced,
   sanitizeAndSlice,
   sanitizeExternal,
   sliceText,
@@ -203,4 +205,15 @@ describe('来源标记（D12）', () => {
       'function',
     ])
   })
+})
+
+test('包着外部原文的一段话在任何一处截断，收拾以后原文都不会露在标记外面；没有标记的原样', () => {
+  const tag = `RD-${'0123456789abcdef'}`
+  const whole = `第一条：${fenceWrap('外面的话', tag)}\n第二条：${fenceWrap('又一句外面的话', tag)}`
+  for (let n = 0; n <= whole.length; n++) {
+    const outside = replaceFenced(closeFence(whole.slice(0, n)), '')
+    expect([n, /外面|又一句|⟦/.test(outside)]).toEqual([n, false])
+  }
+  expect(closeFence(whole)).toBe(whole)
+  for (const plain of ['', '一句普通的话', '⟦别的括号⟧还在']) expect(closeFence(plain)).toBe(plain)
 })

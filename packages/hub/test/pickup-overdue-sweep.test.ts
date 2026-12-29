@@ -126,7 +126,8 @@ describe('先后次序', () => {
     r.append(createdDraft('t-1', { assignee: 'aa', plan: PLAN }), 'user', T0)
     r.set(T0 + minutes(2))
     let raced = 0
-    const racing: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'> = {
+    const racing: LedgerStore = {
+      ...r.store,
       pickupOverdueCandidates: () => {
         const ids = r.store.pickupOverdueCandidates()
         // 候选是按投影找的；此刻领取抢先提交。
@@ -311,7 +312,8 @@ describe('写入被拒时', () => {
     r.append(createdDraft('t-1', { assignee: 'aa', plan: PLAN }), 'user', T0)
     r.append(createdDraft('t-2', { assignee: 'aa', plan: PLAN }), 'user', T0)
     // 让 t-1 的写入被账本拒绝：事务里抢先写一条同一轮的超时，检查自己的那条就成了"同一轮第二条"。
-    const failing: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'> = {
+    const failing: LedgerStore = {
+      ...r.store,
       pickupOverdueCandidates: () => r.store.pickupOverdueCandidates(),
       withTaskSnapshot: (id, fn) =>
         r.store.withTaskSnapshot(id, (snap, tx) => {

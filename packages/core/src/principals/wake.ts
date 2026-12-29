@@ -583,7 +583,7 @@ const replyPayload = z.union([
  * | 带 `wake_plan` 的入队事件 | `wake_plan.role` |
  * | `task.handed_off` 的 `reassign` | 新领取的角色，若它此刻登记了 `wake` 且看得见任务 |
  * | `task.unblocked`，回答或点头的决定来自本人 | 有效领取的持有角色，若它此刻登记了 `wake` 且看得见任务 |
- * | `task.returned`（本人退回） | 同上 |
+ * | `task.returned`（本人退回，或规范没做到由中枢退回） | 同上 |
  * | 其他 | 无 |
  *
  * 持有角色按有效领取人算，不按原合同指派。
@@ -635,7 +635,8 @@ export function wakeTargets(
   // 从平台读来的退回不叫醒（add-platform-signoff D9）：本人就在平台上答的，bot 看得到。
   const returned =
     event.type === 'task.returned' &&
-    event.actor === USER_ACTOR &&
+    // 规范没做到的由中枢退回（add-playbook-pages P7），一样要叫它来改。
+    (event.actor === USER_ACTOR || event.actor === 'hub') &&
     (event.payload as { platform_answer?: unknown }).platform_answer === undefined
   if ((answered || returned) && task.claim) {
     const role = registered(task.claim.claimant)

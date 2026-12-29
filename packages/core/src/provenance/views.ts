@@ -12,6 +12,7 @@ import {
   exitQualified,
   externalPlaceholder,
 } from './exit.ts'
+import { replaceFenced } from './fence.ts'
 import type { Provenance } from './types.ts'
 
 /**
@@ -214,6 +215,9 @@ export function placeholderMapper(object: string): TextMapper {
 const objectOf = (event: { task_id?: string | undefined; payload: unknown }): string =>
   event.task_id ?? String((event.payload as Obj).item_id ?? (event.payload as Obj).id ?? '')
 
+const hideFenced = (text: string, object: string) =>
+  replaceFenced(text, externalPlaceholder(object))
+
 /**
  * 事件的出口：不是本人的，长文只给字数；带标记、读者无资格时换掉载荷里的外部自由文字（D12）。详情、历史、事件流（实时、补发、
  * 单条）都经 `toEventOut` 调到这里。
@@ -231,6 +235,10 @@ export function exitEvent<
             fields: withoutDocs((raw.payload as { fields: NormalizedField[] }).fields),
           },
         }
+  // 规范没做到由中枢退回的（add-playbook-pages P7）：事件不带标记，里面的外部理由已经用标记包住。
+  const p = event.payload as Obj
+  if (event.type === 'task.returned' && !exitQualified(reader))
+    return { ...event, payload: { ...p, reason: hideFenced(p.reason as string, objectOf(event)) } }
   const provenance = (event.payload as Obj | undefined)?.provenance as Provenance | undefined
   if (provenance === undefined || exitQualified(reader) || !isExternalTextEventType(event.type))
     return event
@@ -282,6 +290,13 @@ export function exitSubmission(
     ...submission,
     summary: f(submission.summary, 'summary'),
     fields: mapFields(submission.fields, f),
+    decision:
+      submission.decision?.text === undefined
+        ? submission.decision
+        : {
+            ...submission.decision,
+            text: hideFenced(submission.decision.text, submission.task_id),
+          },
   }
 }
 

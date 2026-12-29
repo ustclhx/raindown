@@ -75,3 +75,19 @@ export function packFenced(
   }
   return { items, used, next: i < chunks.length ? i : null }
 }
+
+const OPEN_RE = /⟦外部内容 (RD-[0-9a-f]{16})⟧/g
+const HALF_OPEN_RE = /⟦(?:外部?内?容?|外部内容 [RD0-9a-f-]*)?$/
+/** 截短以后收拾标记：切掉了结尾的补上，不然后面的话看着也像在里面；开头只剩半个的去掉。没有标记的原样。 */
+export function closeFence(cut: string): string {
+  const text = cut.replace(HALF_OPEN_RE, '')
+  const last = [...text.matchAll(OPEN_RE)].at(-1)
+  const tag = last?.[1]
+  return tag === undefined || text.includes(fenceClose(tag), last?.index)
+    ? text
+    : `${text}${fenceClose(tag)}`
+}
+
+const FENCED_RE = /⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g
+/** 中枢写的文字里包住的外部原文，各自换成别的话；没有包住的原样。 */
+export const replaceFenced = (text: string, by: string): string => text.replace(FENCED_RE, () => by)

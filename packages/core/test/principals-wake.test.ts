@@ -866,6 +866,10 @@ describe('wakeTargets：D8 的表逐行', () => {
     expect(
       wakeTargets(ev('task.returned', { submission_id: 's-1', reason: '再改' }), task, lookup),
     ).toEqual(expectBb('task.returned'))
+    // 规范没做到由中枢退回的，一样叫它来改。
+    expect(
+      wakeTargets(ev('task.returned', { submission_id: 's-1', reason: 'x' }, 'hub'), task, lookup),
+    ).toEqual(expectBb('task.returned'))
     // 从平台读来的退回不叫醒：本人就在平台上答的（add-platform-signoff D9）。
     const platform_answer = { bot: 'demo-bot', platform: '示例平台' }
     expect(
@@ -896,7 +900,7 @@ describe('wakeTargets：D8 的表逐行', () => {
     expect(wakeTargets(unblocked('user'), task('role:far'), lookup)).toEqual([])
     expect(
       wakeTargets(
-        ev('task.returned', { submission_id: 's-1', reason: 'x' }, 'hub'),
+        ev('task.returned', { submission_id: 's-1', reason: 'x' }, 'codex'),
         task('role:bb'),
         lookup,
       ),

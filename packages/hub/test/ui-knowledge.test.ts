@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeResearch } from '@raindown/core'
+import { UNAVAILABLE_KNOWLEDGE, writeResearch } from '@raindown/core'
 import { stringify } from 'yaml'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import type { EventInput } from '../src/index.ts'
@@ -731,7 +731,16 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     }
     // 中枢自动开的那种，照这一状态建成。
     const id = 't-20261201-abcd'
-    must(e.store.append(deliveryDrafts(id)['task.created'] as EventInput, { actor: 'user' }))
+    const created = deliveryDrafts(id)['task.created']
+    must(
+      e.store.append(
+        {
+          ...created,
+          payload: { ...created.payload, knowledge: UNAVAILABLE_KNOWLEDGE },
+        } as EventInput,
+        { actor: 'user' },
+      ),
+    )
     const page = await open(e, `/ui/tasks/${id}`)
     checks({
       说法: page.text.includes('建任务时读不到知识库，这张任务没带规范'),

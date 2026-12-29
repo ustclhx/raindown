@@ -69,6 +69,7 @@ export const raindownReportOp = defineOperation({
       submission.waiting === 'evidence'
         ? '正在等中枢查，通过就自动完成；没通过会交给使用者处理。'
         : '',
+      submission.waiting === 'review' ? '指定的角色正在核规范，核完再看下一步。' : '',
       submission.waiting === 'owner'
         ? `等你签收或退回：raindown task accept ${submission.task_id} --submission-id ${submission.submission_id}`
         : '',
