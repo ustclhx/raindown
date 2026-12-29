@@ -197,7 +197,7 @@ async function main() {
     if (url === null) kept.set(p.name, html)
     stops.push({
       name: p.name,
-      url: `${isChat(p) ? chatBase : base}${url ?? `/ui/walk/${p.name}`}`,
+      url: `${isChat(p) ? chatBase : base}${url ?? `/ui/walk/${p.name}${isChat(p) ? '' : (p.anchor ?? '')}`}`,
     })
   }
   const servers = [

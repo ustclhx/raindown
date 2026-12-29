@@ -424,6 +424,19 @@ export function playbooksFor(
     ]
   })
 }
+/** 这个项目里开得出普通任务的做法页，按名字认；总入口派活只能选这几页。 */
+export const taskPlaybooks = (
+  know: KnowledgeSnapshot,
+  workspace: string,
+): { name: string; title: string }[] =>
+  know.state !== 'ok'
+    ? []
+    : [...know.skills.values()].flatMap((s) => {
+        const book = s.run === null ? null : playbookOf(know, s.name, workspace)
+        return book?.ok && book.data.opens === 'task'
+          ? [{ name: s.name, title: s.pin?.description ?? s.name }]
+          : []
+      })
 const usable = (s: KnowledgeSkill) =>
   s.run === null || (s.pin !== null && s.run.problems.length === 0)
 /** 这个技能能照常用；只有写坏了的做法不能。 */

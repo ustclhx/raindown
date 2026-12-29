@@ -1,6 +1,7 @@
 import {
   type KbRevertView,
   NO_NEWLINE_MARK,
+  type PlaybookImpact,
   REJECT_VERDICT_TEXT,
   REJECT_VERDICTS,
 } from '@raindown/core'
@@ -27,6 +28,8 @@ import {
 import type { FC, ReactNode } from 'react'
 import { KbShell, kbEditHref, proposedBy, Unverified } from './knowledge-views.tsx'
 import { kbEntryHref, Time } from './page.tsx'
+import { Impact } from './playbook-views.tsx'
+import type { ProjectNames } from './project-names.ts'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
 import { type PageError, taskHref } from './task-shared.tsx'
 
@@ -113,6 +116,8 @@ export interface KbReviewModel {
     fingerprint: string | null
     created: boolean
   } | null
+  /** 待批的是做法页时：批准后影响哪里（add-playbook-flows F3）；没有哪里在用为 null。 */
+  impact: { shown: PlaybookImpact; projects: ProjectNames } | null
   /** 待批时：为什么要你来批（可以自动生效却还没写的，也在这里说）；旧记录没有判过为 null。 */
   held: string | null
   /** 由 Raindown 自动写进知识库的，没有经过本人确认。 */
@@ -236,7 +241,13 @@ function footerOf(model: KbReviewModel): ReactNode {
       <VerdictChoice legend="驳回的话，选一个原因" value={model.verdict} />
     ) : null,
   }
-  const fields = r.fingerprint && !r.masked ? { fingerprint: r.fingerprint } : null
+  const fields =
+    r.fingerprint && !r.masked
+      ? {
+          fingerprint: r.fingerprint,
+          ...(model.impact === null ? {} : { impact: model.impact.shown.seen }),
+        }
+      : null
   if (r.state === 'ready')
     return fields ? (
       <SignOffBar
@@ -597,6 +608,9 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
         </Section>
         {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
         <Change model={model} />
+        {pending && model.impact ? (
+          <Impact impact={model.impact.shown} projects={model.impact.projects} />
+        ) : null}
         {ready && model.held ? <p data-held="">{model.held}</p> : null}
         {ready ? (
           <p className="text-muted-foreground" data-review-text="">

@@ -130,6 +130,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/chats/:id/turns/:turn/again',
   'POST /ui/chats/:id/turns/:turn/move',
   'POST /ui/chats/:id/turns/:turn/stop',
+  'POST /ui/projects/:id/posts',
+  'POST /ui/projects/:id/playbooks',
   'POST /ui/projects/:id/entry',
   'POST /ui/projects/:id/entry/remove',
   // 新建项目（add-workspace-create）

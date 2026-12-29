@@ -220,7 +220,7 @@ const RunNote: FC<{ model: NewTaskModel; run: RunChoice; label: string }> = ({
         </TextLink>
         ，一共 {run.steps.length} 步、{run.copies} 份活：
       </p>
-      <ol className="list-decimal pl-5">
+      <ol className="list-decimal pl-6">
         {run.steps.map((s) => (
           <li key={s.id}>
             {s.title}：{s.who}

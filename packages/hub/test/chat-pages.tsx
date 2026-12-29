@@ -105,10 +105,7 @@ export async function chatWorld(o: { port?: number } = {}) {
   const people = await fake.chat.compose({ workspace: W.entry })
   const roles = people.ok ? people.data.recipients : []
   const names = new Map(roles.map((r) => [r.id, r.name]))
-  const deliverables = [
-    { name: 'general', title: '一般结果' },
-    { name: 'release', title: '发布结果' },
-  ]
+  const playbooks = [{ name: 'release', title: '发布结果' }]
 
   const handoff = (id: string): HandoffBasis | null =>
     cardOf(id) ? fake.owner.handoffBasis(id) : null
@@ -156,7 +153,7 @@ export async function chatWorld(o: { port?: number } = {}) {
           reads_external: r.reads_external,
         }))
     },
-    deliverables: () => deliverables,
+    playbooks: async () => playbooks,
     registeredSecrets: NO_REGISTERED_SECRETS,
     now: fake.now,
   }
@@ -331,7 +328,7 @@ export async function chatWorld(o: { port?: number } = {}) {
     unsent,
     readonly,
     left,
-    deliverables,
+    playbooks,
     setup,
     reject,
     taskModel,

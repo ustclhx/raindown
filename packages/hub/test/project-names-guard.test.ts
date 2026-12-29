@@ -96,9 +96,10 @@ export function refsShown(file: string, text: string): string[] {
     if (ts.isJsxAttribute(n) && n.initializer && ts.isJsxExpression(n.initializer)) {
       const key = n.name.getText()
       const tag = n.parent.parent.tagName.getText()
-      // `Checkbox` 是勾选框：它的 value 只随表单提交，页面上看到的是 label。
+      // `Checkbox` 的 value 只随表单提交，`Chosen` 的只用来比对，都不显示。
       const shown =
-        SHOWN_KEYS.has(key) || (key === 'value' && /^[A-Z]/.test(tag) && tag !== 'Checkbox')
+        SHOWN_KEYS.has(key) ||
+        (key === 'value' && /^[A-Z]/.test(tag) && !['Checkbox', 'Chosen'].includes(tag))
       if (shown && n.initializer.expression && showsRef(n.initializer.expression)) hit(n)
     }
     if (ts.isPropertyAssignment(n)) {

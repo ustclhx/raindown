@@ -74,9 +74,9 @@ function relation(step: CanvasStep, nOf: (id: string) => number): string {
 
 const divided = cn('mt-2 block border-t border-border pt-2')
 
-/** 只有一份的整张卡片能点，几份的各点各的。 */
+/** 几份各去各的地方时各点各的；都去同一处的整张卡片能点。 */
 const StepCard = ({ step, says }: { step: CanvasStep; says: string }) => {
-  const many = step.seats.length > 1
+  const many = new Set(step.seats.map((s) => s.href)).size > 1
   const inside = (
     <>
       <span className={cn(note, 'flex justify-between gap-2')}>

@@ -914,7 +914,7 @@ describe('新建任务时选按什么做', () => {
     ]).toEqual(['weekly-report', 'weekly-report'])
   })
 
-  test('做法和交付约定叫得一样时带上名字', async () => {
+  test('做法叫得和自带的一样也分得开', async () => {
     const e = await setup()
     await withBook(e, { description: '通用交付' })
     const { html } = await open(e, '/ui/tasks/new')

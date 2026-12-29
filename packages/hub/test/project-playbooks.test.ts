@@ -6,6 +6,7 @@ import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-sam
 import type { EveryState } from '../src/ui/playbook-use.ts'
 import { WS } from './delivery-fixtures.ts'
 import { commitBrain, doc, put } from './kb-diff-fixtures.ts'
+import { oldRule, TEAM_ROLES } from './playbook-pages.ts'
 import { block, open, playbookEnv, STAFFED, setItems, swapPerson } from './playbook-web-fixtures.ts'
 import type { UiEnv } from './ui-fixtures.ts'
 
@@ -135,7 +136,7 @@ test('打开自己开始：先写明什么时候、几份活；没配齐打不�
 
   setItems(e, { posts: { checker: ['aa'] } })
   const ready = await open(e, PROJECT)
-  expect(row(ready.html, 'daily-check')).toContain('每天 09:00自己开始，每次 1 份活')
+  expect(row(ready.html, 'daily-check')).toContain('每天 09:00 自己开始，每次 1 份活')
   const on = await flip(e, versionIn(ready.html), 'auto', 'on')
   expect([on.status, on.location]).toEqual([303, `${PROJECT}#playbook-daily-check`])
   const opened = await open(e, PROJECT)
@@ -144,4 +145,17 @@ test('打开自己开始：先写明什么时候、几份活；没配齐打不�
 
   expect((await flip(e, versionIn(opened.html), 'auto', 'off')).status).toBe(303)
   expect(file(e)).not.toContain('daily-check')
+})
+
+test('升级前写的到点就开：角色页写明不会执行、怎么改写成做法，不和配置写坏混在一起', async () => {
+  const { file, creds } = TEAM_ROLES['team-check']
+  const e = await playbookEnv(() => null, {
+    'team-check': { file: { ...file, workspaces: [WS], automation: [oldRule(WS)] }, creds },
+  })
+  envs.push(e)
+  const { html } = await open(e, '/ui/roles/team-check')
+  const said = block(html, 'data-rule-retired', '</div>')
+  expect(said).toContain('这条现在不会执行')
+  expect(html).toContain('sample=daily')
+  expect(html).not.toContain('data-rule-problems')
 })

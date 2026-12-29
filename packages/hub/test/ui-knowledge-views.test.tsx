@@ -48,6 +48,7 @@ const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbRe
   after: '',
   needs_verdict: false,
   held: null,
+  impact: null,
   auto: false,
   change: null,
   revert: null,

@@ -2,10 +2,10 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
-import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
 import type { EveryStateOf } from '../src/ui/playbook-use.ts'
 import { WS } from './delivery-fixtures.ts'
 import { commitBrain, doc, KB_ROLES, put } from './kb-diff-fixtures.ts'
+import { lateFlows } from './playbook-pages.ts'
 import { type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -29,35 +29,22 @@ const PEOPLE = Object.fromEntries(
     },
   ]),
 )
-export async function playbookEnv(everyState: EveryStateOf = () => null) {
-  let runtime: FlowRuntime | null = null
-  const ready = () => {
-    if (runtime === null) throw new Error('工作流服务还没建好')
-    return runtime
-  }
+export async function playbookEnv(everyState: EveryStateOf = () => null, roles: object = {}) {
+  const late = lateFlows()
   const e = await uiEnv({
     roles: true,
-    extraRoles: { ...KB_ROLES, ...PEOPLE },
-    service: {
-      runs: {
-        startRun: (input) => ready().service.startRun(input),
-        startedWith: (ws, key) => ready().startedWith(ws, key),
-      },
-    },
-    // 交付服务先建好，才轮到它。
-    ui: (x) => {
-      runtime = createFlowRuntime({ ledger: x.store, home: x.home })
-      return {
-        flows: { flows: runtime.service, everyState },
-        sources: {
-          createProject: () => Promise.reject(new Error('这里不新建项目')),
-          sources: { readable: () => false },
-          store: { read: () => [], latestReports: () => new Map() },
-          stopping: () => false,
-          prepareWrite: async () => {},
-        } as never,
-      }
-    },
+    extraRoles: { ...KB_ROLES, ...PEOPLE, ...roles },
+    service: { runs: late.runs },
+    ui: (x) => ({
+      flows: { flows: late.open(x), everyState },
+      sources: {
+        createProject: () => Promise.reject(new Error('这里不新建项目')),
+        sources: { readable: () => false },
+        store: { read: () => [], latestReports: () => new Map() },
+        stopping: () => false,
+        prepareWrite: async () => {},
+      } as never,
+    }),
   })
   put(
     e.e,

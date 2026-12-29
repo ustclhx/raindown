@@ -68,7 +68,7 @@ export function flowLines(graph: StepGraph): string[] {
   return [
     every === null
       ? '由你开始；你也可以在项目里让总入口用它开工。'
-      : `在项目里打开以后，${scheduleText(every)}自己开始。你也可以随时开一次。`,
+      : `在项目里打开以后，${scheduleText(every)} 自己开始。你也可以随时开一次。`,
     graph.confirm === null
       ? '最后一步交齐就走完，不用你签收。'
       : `最后一步做完，先给你看“${confirmField(graph)}”，你说可以才算走完。`,

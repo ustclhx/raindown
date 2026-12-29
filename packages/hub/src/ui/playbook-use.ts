@@ -36,7 +36,9 @@ export interface PlaybookUse {
   page: string
   workspace: string
   opens: 'task' | 'run'
-  /** 还不能开始的原因；能开始是空的。只读得到、写坏了的也在这里。 */
+  /** 写坏了，要先改那一页：现在开不了，也选不到它。 */
+  broken: boolean
+  /** 还不能开始的原因；能开始是空的。写坏了的也在这里。 */
   missing: string[]
   /** 候补不合适：不挡开始。 */
   notes: string[]
@@ -119,6 +121,7 @@ export async function playbookUse(
     page,
     workspace,
     opens: run.opens,
+    broken: !book.ok,
     missing: [...missing, ...broken],
     notes: preview?.ok ? preview.data.notes.map((p) => p.message) : [],
     posts: [...needs].map(([post, n]) => ({ post, needs: n, who: own(items?.posts, post) ?? [] })),

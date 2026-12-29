@@ -10,6 +10,7 @@ import {
   trustedEntryOf,
 } from '@raindown/core'
 import type { CanvasStatus } from '@raindown/ui'
+import { flowBasisOf } from '../flows/basis.ts'
 import type { LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 import { entryTitle } from './knowledge-pages.ts'
 import { readKbSnapshot } from './knowledge-read.ts'
@@ -98,10 +99,8 @@ export function runFacts(o: {
       o.ledger.listSuggestions().flatMap((s) => {
         const { payload } = s
         if (payload.kind !== 'kb_diff' || payload.from_task === undefined) return []
-        const basis = o.ledger.getTask(payload.from_task)?.basis
-        return basis?.kind === 'flow' && basis.run_id === run_id
-          ? [{ step: basis.step, suggestion: { ...s, payload } }]
-          : []
+        const at = flowBasisOf(o.ledger.getTask(payload.from_task) ?? null)
+        return at?.run_id === run_id ? [{ step: at.step, suggestion: { ...s, payload } }] : []
       }),
     show: (edits, projects) =>
       Promise.all(

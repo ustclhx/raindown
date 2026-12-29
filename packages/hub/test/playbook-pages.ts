@@ -1,0 +1,240 @@
+import { skillHeaderOf, writeWorkspace } from '../../core/test/helpers.ts'
+import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
+import type { FlowService } from '../src/flows/types.ts'
+import type { LedgerStore } from '../src/index.ts'
+import { PLAYBOOK_SAMPLES } from '../src/ui/playbook-samples.ts'
+import type { EveryStateOf } from '../src/ui/playbook-use.ts'
+import { doc, proposedKb, put } from './kb-diff-fixtures.ts'
+import { at } from './outcomes-fixtures.ts'
+import { formFields } from './ui-fixtures.ts'
+import type { PageWorld, UiPage } from './ui-pages.ts'
+
+/** 会开成运行的做法页、项目页的“做法”、选它建任务的演示内容（add-playbook-flows 5.3–5.5）。 */
+
+export const TEAM = 'ws/demo-team'
+const URL_OF_TEAM = `/ui/projects/${TEAM.slice('ws/'.length)}`
+const bot = (name: string, n: number, more = {}) => ({
+  file: {
+    name,
+    kind: 'automated' as const,
+    workspaces: [TEAM, 'ws/global'],
+    can: [],
+    claim_minutes: 60,
+    model: `model-${n}`,
+    ...more,
+  },
+  creds: [60 + n],
+})
+/** 升级前写的“到点就开”。 */
+export const oldRule = (workspace: string) => ({
+  id: 'daily-look',
+  when: { on: 'schedule', daily_at: '09:00', workspace },
+  if: { check: 'always' },
+  // biome-ignore lint/suspicious/noThenProperty: 角色文件里的字段名就叫 then
+  then: { open: 'task', goal: '看一眼首页能不能打开' },
+  per_day: 1,
+})
+export const TEAM_ROLES = {
+  'team-write-a': bot('写手甲', 1),
+  'team-write-b': bot('写手乙', 2),
+  'team-lead': bot('主笔', 3, { can: ['kb_propose'] }),
+  'team-check': bot('检查员', 4, {
+    automation: [oldRule(TEAM)],
+  }),
+}
+const iso = (day: number, hour: number) => new Date(at(day, hour)).toISOString()
+const ON = '2099-01-01T00:00:00+08:00'
+
+export function writeTeam(home: string) {
+  const id = TEAM.slice('ws/'.length)
+  writeWorkspace(home, id, {
+    id,
+    kind: 'product',
+    name: '示例团队',
+    description: '示例',
+    repos: [],
+    posts: {
+      writer: ['team-write-a', 'team-write-b'],
+      lead: ['team-lead'],
+      checker: ['team-check'],
+    },
+    playbooks: { 'daily-check': { auto: ON }, 'evening-check': { auto: ON, entry: ON } },
+  } as never)
+}
+
+/** 真的工作流服务；交付服务先建好，才轮到它，所以先给出去、后接上。 */
+export function lateFlows() {
+  let real: FlowRuntime | null = null
+  const ready = () => {
+    if (real === null) throw new Error('工作流服务还没建好')
+    return real
+  }
+  return {
+    runs: {
+      startRun: (input) => ready().service.startRun(input),
+      startedWith: (ws, key) => ready().startedWith(ws, key),
+    } satisfies Pick<FlowRuntime, 'startRun' | 'startedWith'>,
+    open(o: { home: string; store: LedgerStore; now?: () => number }): FlowService {
+      real = createFlowRuntime({
+        ledger: o.store,
+        home: o.home,
+        ...(o.now ? { now: o.now } : {}),
+      })
+      return real.service
+    },
+  }
+}
+/** 运行页的演示账本不管这个项目：这里接真的服务，算得出谁做、还缺什么。 */
+export const withTeam = (demo: FlowService, real: FlowService): FlowService => ({
+  ...demo,
+  preview: real.preview,
+  startRun: real.startRun,
+  runs: (ws, limit) => (ws === TEAM ? real.runs(ws, limit) : demo.runs(ws, limit)),
+})
+export const teamState: EveryStateOf = (ws, page) =>
+  ws !== TEAM
+    ? null
+    : page === 'daily-check'
+      ? {
+          next: iso(23, 9),
+          unregistered: null,
+          last: { planned: iso(22, 9), state: 'missed', why: '当时 Raindown 没有在运行' },
+        }
+      : { next: iso(22, 20), unregistered: null, last: null }
+
+const samplePage = (name: string, description: string, body: string) =>
+  doc(skillHeaderOf(name, { description, metadata: { workspace: TEAM } }), body)
+
+type Env = Parameters<typeof put>[0]
+export async function demoTeam(o: Env & { commit: () => Promise<unknown> }) {
+  for (const key of ['one', 'daily', 'several'] as const) {
+    const { name, description, body } = PLAYBOOK_SAMPLES[key]
+    put(o, `skills/${name}/SKILL.md`, samplePage(name, description, body))
+  }
+  const { body } = PLAYBOOK_SAMPLES.daily
+  const evening = body.replace('daily_at: 09:00', 'daily_at: "20:00"')
+  put(o, 'skills/evening-check/SKILL.md', samplePage('evening-check', '晚上再看一遍', evening))
+  await o.commit()
+  const daily = PLAYBOOK_SAMPLES.daily
+  return proposedKb(
+    o,
+    63,
+    `skills/${daily.name}`,
+    samplePage(daily.name, daily.description, body.replace('daily_at: 09:00', 'daily_at: 07:30')),
+  )
+}
+
+type Open = UiPage['open']
+type Row = [name: string, route: string, open: Open, anchor?: string]
+const get =
+  (path: string | ((w: PageWorld) => string)): Open =>
+  async (w) => {
+    const url = typeof path === 'string' ? path : path(w)
+    const { status, html } = await w.u.get(url)
+    return { status, html, url }
+  }
+/** 打开表单，改几项交上去，留在页面上。 */
+const send =
+  (from: string, to: string, change: (fields: Record<string, unknown>) => object): Open =>
+  async (w) => {
+    const fields = formFields((await w.u.get(from)).html) as Record<string, unknown>
+    const { status, html, location } = await w.u.post(to, change(fields) as never, {
+      handmade: true,
+    })
+    if (location) throw new Error(`${to} 应当留在页面上，实际去了 ${location}`)
+    return { status, html, url: null }
+  }
+const entry = (page: string) => `/ui/knowledge/entry/skills/${page}`
+const several = PLAYBOOK_SAMPLES.several.name
+const NEW_RUN = `/ui/tasks/new?workspace=${encodeURIComponent(TEAM)}&playbook=${several}`
+
+export const TEAM_TASK_PAGES: Row[] = [
+  ['task-new-run', 'GET /ui/tasks/new', get(NEW_RUN)],
+  [
+    'task-new-run-rejected',
+    'POST /ui/tasks',
+    send(NEW_RUN, '/ui/tasks', (f) => ({
+      ...f,
+      goal: '给导入功能出个方案',
+      deliverable: `playbook:${several}`,
+      assignee: 'team-lead',
+      context: 'https://example.test/import',
+      sign_off: 'yes',
+    })),
+  ],
+]
+export const TEAM_PROJECT_PAGES: Row[] = [
+  ['project-playbooks', 'GET /ui/projects/:id', get(URL_OF_TEAM)],
+  ['project-posts', 'GET /ui/projects/:id', get(`${URL_OF_TEAM}#posts`)],
+  [
+    'project-posts-rejected',
+    'POST /ui/projects/:id/posts',
+    async (w) => {
+      const { html } = await w.u.get(URL_OF_TEAM)
+      const version = /name="version" value="([^"]*)"/.exec(html)?.[1] ?? ''
+      const { status, html: back } = await w.u.post(
+        `${URL_OF_TEAM}/posts`,
+        { version, post: 'writer', who: ['team-lead', 'team-lead'] } as never,
+        { handmade: true },
+      )
+      return { status, html: back, url: null }
+    },
+    '#posts',
+  ],
+  [
+    'project-switch-rejected',
+    'POST /ui/projects/:id/playbooks',
+    async (w) => {
+      const { status, html } = await w.u.post(
+        `${URL_OF_TEAM}/playbooks`,
+        { version: 'old', page: 'daily-check', what: 'auto', to: 'off' },
+        { handmade: true },
+      )
+      return { status, html, url: null }
+    },
+    '#playbooks',
+  ],
+]
+export const TEAM_ROLE_PAGES: Row[] = [
+  ['role-old-rule', 'GET /ui/roles/:id', get('/ui/roles/team-check#automation')],
+]
+const NEW = '/ui/knowledge/new'
+export const TEAM_KB_PAGES: Row[] = [
+  ['knowledge-playbook-steps', 'GET /ui/knowledge/entry/*', get(entry(several))],
+  ['knowledge-playbook-cards', 'GET /ui/knowledge/entry/*', get(`${entry(several)}#step-draft`)],
+  ['knowledge-playbook-daily', 'GET /ui/knowledge/entry/*', get(entry('daily-check'))],
+  [
+    'knowledge-playbook-edit',
+    'GET /ui/knowledge/entry/*',
+    get(`${entry('daily-check')}/edit#impact`),
+  ],
+  [
+    'knowledge-playbook-sample',
+    'GET /ui/knowledge/new',
+    get(`${NEW}?tier=skills&kind=playbook&sample=several`),
+  ],
+  [
+    'knowledge-playbook-preview',
+    'POST /ui/knowledge/new',
+    send(`${NEW}?tier=skills&kind=playbook&sample=several`, NEW, (f) => ({
+      ...f,
+      name: 'another-plan',
+      _preview: '1',
+    })),
+    '#preview',
+  ],
+  [
+    'knowledge-playbook-rejected',
+    'POST /ui/knowledge/new',
+    send(`${NEW}?tier=skills&kind=playbook&sample=several`, NEW, (f) => ({
+      ...f,
+      name: 'another-plan',
+      body: String(f.body).replace('type: text }', 'type: note }'),
+    })),
+  ],
+  [
+    'knowledge-playbook-suggestion',
+    'GET /ui/suggestions/:id',
+    get((w) => `/ui/suggestions/${w.ids.kbImpact}#impact`),
+  ],
+]

@@ -45,6 +45,7 @@ import {
   readLimitedForm,
   SUBMIT_FORM_MAX_BYTES,
 } from './forms.ts'
+import { GENERAL, playbookIn } from './new-task-views.tsx'
 import { chatHref } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames, projectHref } from './project-names.ts'
 import { fragment } from './render.ts'
@@ -78,7 +79,8 @@ export interface ChatPagesDeps {
   candidates: (workspace: string) => Promise<EntryCandidate[]>
   /** 每日备份留几份，一天一份（中枢设置里的 `backup_keep`）。 */
   backupDays: () => number
-  deliverables: () => { name: string; title: string }[]
+  /** 总入口派得出去的做法页。 */
+  playbooks: (ref: string) => Promise<{ name: string; title: string }[]>
   registeredSecrets: RegisteredSecrets
   now: () => number
 }
@@ -715,12 +717,13 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   ): Promise<EntryModel> => {
     // 先读版本：读下面几样的时候变了，带回来的就是旧的，保存会被拒。
     const version = await entry.version(ref)
-    const [projects, setting, leftover, roles, names] = await Promise.all([
+    const [projects, setting, leftover, roles, names, playbooks] = await Promise.all([
       deps.projects(),
       entry.setting(ref),
       entry.leftover(ref),
       deps.candidates(ref),
       deps.names(),
+      deps.playbooks(ref),
     ])
     const left = (ids: readonly string[]) => ids.filter((id) => !roles.some((r) => r.id === id))
     const gone = left(setting?.can_send_to ?? [])
@@ -736,7 +739,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
         name: nameOf(`role:${id}`, names),
       })),
       version,
-      deliverables: deps.deliverables(),
+      playbooks,
       draft: more.draft ?? null,
       problem: more.problem ?? null,
       note: more.note ?? null,
@@ -790,7 +793,8 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     const send_to = form.get('send_to') ?? []
     // 它自己不用选，选了也不算。
     const others = send_to.filter((id) => id !== role)
-    const deliverable = formValue(form, 'deliverable') ?? ''
+    const playbook = formValue(form, 'playbook') ?? GENERAL
+    const page = playbookIn(playbook)
     const paused = formValue(form, 'paused') === 'yes'
     const r =
       role === ''
@@ -803,14 +807,14 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                 'invalid_arguments',
                 '只派给选中的 bot，可是一个都没选。请选几个，或者改成都能派，这次没有保存',
               )
-            : formValue(form, 'deliverable') === ''
-              ? fail('usage', 'invalid_arguments', '请先选用哪份交付约定，这次没有保存')
+            : page === null && playbook !== GENERAL
+              ? fail('usage', 'invalid_arguments', '请先选派出去的任务按什么做，这次没有保存')
               : await entry.save(
                   ref,
                   {
                     role,
                     can_send_to: scope === 'all' ? null : others,
-                    playbook: ['', 'general'].includes(deliverable) ? null : deliverable,
+                    playbook: page,
                     paused,
                   },
                   formValue(form, 'version') ?? '',
@@ -818,7 +822,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     if (r.ok) return saved(c, ref, r.data.note)
     const old = await outdated(c, form, ref, r.error)
     if (old !== null) return old
-    const draft = { role, scope, send_to, deliverable, paused, message: explain(r.error) }
+    const draft = { role, scope, send_to, playbook, paused, message: explain(r.error) }
     return gate.page(c, <EntryPage model={await entryModel(ref, { draft })} />, failStatus(r.error))
   })
   onEntry('/projects/:id/entry/remove', async (c, form, ref) => {

@@ -990,12 +990,13 @@ export function mountRolePages(
         if (why.length > 0) {
           notes.push(`今天有满足条件却没建成的：${why.join('；')}。跳过的不会补建。`)
         }
-        const problems = ruleConfigProblems(rule, i, role, facts).map((p) => ({
-          item: ruleItemText(p.path),
-          message: projects.inText(p.message),
-        }))
+        const problems = ruleConfigProblems(rule, i, role, facts)
+          // “总是”另有一句说明和样例的链接，不重复写。
+          .filter((p) => !(rule.if.check === 'always' && p.path.endsWith('.if.check')))
+          .map((p) => ({ item: ruleItemText(p.path), message: projects.inText(p.message) }))
         return {
           id: rule.id,
+          retired: rule.if.check === 'always',
           when_text: projects.inText(ruleWhenText(rule)),
           if_text: ruleIfText(rule, titleOf),
           then_text: ruleThenText(rule, titleOf),

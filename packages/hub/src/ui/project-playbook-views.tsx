@@ -129,13 +129,11 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
       href={kbEntryHref(`skills/${use.page}`)}
       title={title}
       status={statusOf(page).map((s) => <StatusBadge key={s} status={s} />)}
-      meta={
+    >
+      <div className="flex flex-col gap-1">
         <MetaLine
           more={[use.every === null ? null : scheduleText(use.every), ...switchWords(use)]}
         />
-      }
-    >
-      <div className="flex flex-col gap-1">
         {use.missing.map((m) => (
           <p key={m}>{m}</p>
         ))}
@@ -155,13 +153,15 @@ const PageRow: FC<{ at: { ref: string; version: string }; page: ProjectPlaybook 
         <When page={page} />
         {ready && use.every !== null && use.auto !== 'on' ? (
           <p data-before-auto="">
-            打开以后{scheduleText(use.every)}自己开始，每次 {use.copies} 份活。
+            打开以后{scheduleText(use.every)} 自己开始，每次 {use.copies} 份活。
           </p>
         ) : null}
-        <div className="flex flex-wrap gap-2 pt-1">
-          <ButtonLink size="sm" href={newTaskHref(use.page, at.ref)}>
-            {use.opens === 'run' ? '现在开一次' : '新建任务'}
-          </ButtonLink>
+        <div className="flex flex-wrap gap-x-2 gap-y-3 pt-2 empty:hidden">
+          {use.broken ? null : (
+            <ButtonLink size="sm" href={newTaskHref(use.page, at.ref)}>
+              {use.opens === 'run' ? '现在开一次' : '按这页新建任务'}
+            </ButtonLink>
+          )}
           {use.auto === 'on' ? (
             <SwitchForm at={at} use={use} what="auto" to="off" label="关掉自己开始" />
           ) : use.auto !== null && ready ? (
@@ -243,12 +243,10 @@ const PostRow: FC<{
       data-post={post.post}
       title={post.post}
       {...(post.broken === null ? {} : { problem: `项目文件里写坏了：${post.broken}` })}
-      meta={
-        <MetaLine
-          more={[post.pages.length === 0 ? '现在没有做法用到' : `用在${post.pages.join('、')}`]}
-        />
-      }
     >
+      <MetaLine
+        more={[post.pages.length === 0 ? '现在没有做法用到' : `用在：${post.pages.join('、')}`]}
+      />
       <p>
         {post.who.length === 0
           ? '还没有人'

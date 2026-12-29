@@ -13,7 +13,7 @@ const page = (words: string, run: string) =>
 
 export const PLAYBOOK_SAMPLES = {
   one: {
-    label: '一个 bot 做一件',
+    label: '单独做一件',
     name: 'weekly-report',
     description: '每周周报',
     body: page(
@@ -31,7 +31,7 @@ checks: [human_confirm]
     ),
   },
   daily: {
-    label: '每天自己检查',
+    label: '每天检查',
     name: 'daily-check',
     description: '每日检查',
     body: page(
@@ -51,7 +51,7 @@ expect: { state: 正常 }
     ),
   },
   several: {
-    label: '几个人各写，再合稿、复核',
+    label: '分头写再合稿',
     name: 'feature-plan',
     description: '出方案',
     body: page(

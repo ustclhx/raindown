@@ -100,7 +100,7 @@ const TASK_FIELDS = new Set([
   '_note',
   '_preview',
 ])
-const KB_FIELDS = new Set(['fingerprint', 'verdict', '_note'])
+const KB_FIELDS = new Set(['fingerprint', 'impact', 'verdict', '_note'])
 const REVERT_FIELDS = new Set(['verdict', '_note', 'resume'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
@@ -446,6 +446,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice: extra.notice,
       error: extra.error,
       note: extra.note,
+      impact: review?.impact ? { shown: redactDeep(review.impact, out), projects } : null,
       held: review ? heldText(review.auto, record) : null,
       auto: d.suggestion.auto === true,
       change: applied
@@ -736,6 +737,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       }
       const r = await deps.suggestions.approve(id, {
         fingerprint: formValue(form, 'fingerprint') ?? '',
+        ...(form.has('impact') ? { impact: formValue(form, 'impact') } : {}),
       })
       if (r.ok) {
         await deps.settle?.()

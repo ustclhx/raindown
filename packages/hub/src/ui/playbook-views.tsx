@@ -244,13 +244,13 @@ export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
     before === after
       ? after === null
         ? null
-        : `${after}自己开始，没有变。`
+        : `${after} 自己开始，没有变。`
       : `什么时候开始：原来${before ?? '不自己开始'}，改完${after ?? '不自己开始'}。`
   return (
     <Section title="改了会影响这些地方" id="impact" data-section="impact">
       {when === null ? null : <p>{when}</p>}
       {impact.changes.length === 0 ? null : (
-        <ul className="flex list-disc flex-col gap-1 pl-5" data-changes="">
+        <ul className="flex list-disc flex-col gap-1 pl-6" data-changes="">
           {impact.changes.map((c) => (
             <li key={c} className="wrap-anywhere">
               {c}

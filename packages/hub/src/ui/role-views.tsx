@@ -78,6 +78,7 @@ import {
 } from './connect-parts.tsx'
 import { runHref } from './flow-words.ts'
 import { AbsoluteTime, Time } from './page.tsx'
+import { sampleHref } from './playbook-samples.ts'
 import type { ProjectNames } from './project-names.ts'
 import { SitePage } from './shell.tsx'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
@@ -958,6 +959,8 @@ export interface RoleDetailModel {
 export interface AutomationModel {
   rules: {
     id: string
+    /** 升级前写的“到点就开”：不再执行，要改写成做法页。 */
+    retired: boolean
     when_text: string
     if_text: string
     then_text: string
@@ -2137,6 +2140,15 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
                 <h3 className="font-semibold">
                   规则 <code>{r.id}</code>
                 </h3>
+                {r.retired ? (
+                  <div data-rule-retired="">
+                    <Alert variant="waiting" title="这条现在不会执行">
+                      到点就开的活改写在做法里了：照
+                      <TextLink href={sampleHref('daily')}>“每天检查”样例</TextLink>
+                      写一页，再到项目页打开“自己开始”。写好以后，把这条规则删掉。
+                    </Alert>
+                  </div>
+                ) : null}
                 {r.problems.length > 0 ? (
                   <div data-rule-problems="">
                     <Alert
