@@ -5,6 +5,7 @@ import {
   APP,
   dropStates,
   EMPTY,
+  type FlowStates,
   FULL,
   flowStates,
   homeOf,
@@ -29,7 +30,7 @@ const shownIn = <T extends { workspace: string }>(run: T): T => ({
 })
 const realOf = (ws: string) => (ws === APP ? [...new Set(SHOWN.keys())] : [ws])
 
-export async function demoFlows(home: string, now: number) {
+export async function demoFlows(home: string, now: number, made?: FlowStates) {
   for (const [ref, name] of [
     [APP, '示例应用'],
     [EMPTY, '空项目'],
@@ -38,7 +39,7 @@ export async function demoFlows(home: string, now: number) {
     const id = ref.slice('ws/'.length)
     writeWorkspace(home, id, { id, kind: 'product', name, description: '示例', repos: [] })
   }
-  const states = await flowStates()
+  const states = made ?? (await flowStates())
   const h = await openStates(states)
   const real = shiftedFlows(h.service, now)
   const flows: FlowService = {

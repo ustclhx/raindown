@@ -718,6 +718,8 @@ async function open(base: WalkBase, seed: number) {
       const extra = await since(before)
       if (extra !== '') bad('出错时写了一半', `上报被拒 ${code}，却写了 ${extra}`)
     })
+    // 来交时才记上到期的，这个人这时又不合适了，由下一次清扫停下请人换。
+    if (code === 'claim_inactive') await h.runtime.sweep()
     return code
   }
 

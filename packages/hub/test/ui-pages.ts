@@ -21,6 +21,7 @@ import {
 } from './connect-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
 import { demoFlows, FLOW_PAGES } from './flow-pages.ts'
+import type { FlowStates } from './flow-states.ts'
 import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
   CURATOR,
@@ -336,7 +337,8 @@ async function autoApplied(o: Awaited<ReturnType<typeof outcomeEnv>>, u: UiEnv) 
 }
 
 /** 起一套有内容的演示环境。`port` 是打算监听的端口：网页只认这个端口来的请求。 */
-export async function pageWorld(port?: number) {
+/** `states`：先走好的工作流各种状态；不给就现走。 */
+export async function pageWorld(port?: number, states?: FlowStates) {
   const clock = stepClock(at(20, 9))
   const o = await outcomeEnv({
     reactor: true,
@@ -348,7 +350,7 @@ export async function pageWorld(port?: number) {
   const bots = demoBots()
   // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
   const connect = demoConnect(at(22, 10))
-  const { flows, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10))
+  const { flows, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10), states)
   const u: UiEnv = await uiEnv({
     base: o,
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),

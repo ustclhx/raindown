@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { FILLED } from '../src/ui/error-text.ts'
+import { type FlowStates, flowStates } from './flow-states.ts'
 import { problems } from './page-checks.ts'
 import { navOf } from './shell-html.ts'
 import { NOT_PAGES, PAGES, type PageWorld, pageWorld } from './ui-pages.ts'
@@ -94,9 +95,14 @@ function wrongLabels(html: string): string[] {
   })
 }
 
+let states: FlowStates
 let world: PageWorld
+// 两段准备各要十来秒，分开做，各有各的时限。
 beforeAll(async () => {
-  world = await pageWorld()
+  states = await flowStates()
+}, 30_000)
+beforeAll(async () => {
+  world = await pageWorld(undefined, states)
 }, 30_000)
 afterAll(() => world?.cleanup())
 
