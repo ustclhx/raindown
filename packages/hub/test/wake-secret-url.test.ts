@@ -65,6 +65,7 @@ async function wakeOnce(h: WakeHub, id: string): Promise<string> {
     assignee: id,
   })
   if (!r.ok) throw new Error(r.error.code)
+  if (!('task' in r.data)) throw new Error('该建成一张任务')
   return finished(h, r.data.task.id, id)
 }
 

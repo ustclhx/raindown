@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { filledIn, flowBench, type Reply, threeDrafts } from './flow-hub-fixtures.ts'
+import { flowBench, makeAndCheck, type Reply, threeDrafts } from './flow-hub-fixtures.ts'
 import { roleSecret } from './roles-fixtures.ts'
 
 /**
@@ -228,33 +228,23 @@ test(`跨项目 ${TIMES} 次：开跑、读、领、交都不成`, async () => {
   const h = await fresh()
   const run = await h.start(APP, threeDrafts())
   const { task, claim } = await h.claim(run, 'draft', 1)
-  const { version } = await h.good(
-    Promise.resolve({
-      status: 200,
-      text: '',
-      body: await h.service.get(APP, 'three-drafts'),
-    }),
-  )
   const none = await h.as('far', 'GET', `/v1/tasks/${NOWHERE}`)
   for (let i = 0; i < TIMES; i++) {
-    const r = await h.service.start({
-      workspace: OTHER,
-      flow: 'three-drafts',
-      version,
-      ask: '写一份',
-      key: `k-${i}`,
+    // 岗位是这个项目填的，别的项目没填就开不了。
+    const r = await h.runtime.startRun({
+      ...{ workspace: OTHER, page: 'three-drafts', by: { kind: 'user' } },
+      ...{ ask: '写一份', key: `k-${i}` },
     })
-    expect(r.ok ? 'ok' : r.error.code).toBe('flow_changed')
+    expect(r.ok ? 'ok' : r.error.code).toBe('invalid_flow')
     sameAsNone(await h.as('far', 'GET', `/v1/tasks/${task}`), task, none)
     expect((await h.claimTask('far', h.taskOf(run, 'draft', 2))).status).toBe(404)
     const sent = await h.report('far', task, h.readyBody(run, 'draft', 'aa'), claim)
     expect(sent.status).toBe(404)
   }
-  // 别的项目的人写不进这个项目的定义，也换不上来。
-  const far = filledIn('make-and-check', { maker: ['far'], checker: ['bb'] })
-  const saved = await h.service.save(APP, far, null)
+  // 别的项目的人填进这个项目的岗位也开不了，也换不上来。
+  const no = await h.tryStart(APP, makeAndCheck('far', 'bb'))
   expect(
-    saved.ok ? [] : (saved.error.details as { problems: { who: string[] }[] }).problems[0]?.who,
+    no.ok ? [] : (no.error.details as { problems: { who: string[] }[] }).problems[0]?.who,
   ).toEqual(['far'])
   const swap = { op: 'swap', step: 'draft', seat: 1, to: 'far', stopped_claim: claim } as const
   const r = await h.service.decide(run, swap, h.view(run).seq)

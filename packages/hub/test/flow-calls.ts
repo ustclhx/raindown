@@ -1,13 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import {
-  type FlowDefinition,
-  type KnowledgeSnapshots,
-  type Principal,
-  raindownPaths,
-  readPrincipalSync,
-  workspaceRefsSync,
-} from '@raindown/core'
+import { type Principal, raindownPaths, readPrincipalSync, workspaceRefsSync } from '@raindown/core'
 import { type Rng, rngOf } from '../../core/test/flow-random.ts'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { createDeliveryQueue } from '../src/delivery/queue.ts'
@@ -19,12 +12,12 @@ import {
   copyHome,
   type FlowHome,
   type FlowHub,
+  type FlowPage,
   flowHome,
   type Json,
-  onceKnowledge,
   openFlowHub,
   type Person,
-  threeDrafts,
+  sideBySide,
   type WakeReads,
   wakeQuiet,
 } from './flow-hub-fixtures.ts'
@@ -71,14 +64,13 @@ const IDS = ['aa', 'bb', 'cc', 'dd', 'demo-bot']
 
 export interface CallBase {
   at: FlowHome
-  knowledge: KnowledgeSnapshots
 }
 export async function callBase(): Promise<CallBase> {
   const people = Object.fromEntries(
     IDS.map((id): [string, Person] => [id, { name: `示例 ${id}`, model: `model-${id}` }]),
   )
   const at = await flowHome([APP], people)
-  return { at, knowledge: onceKnowledge(at) }
+  return { at }
 }
 export const dropCalls = ({ at }: CallBase) =>
   rmSync(dirname(at.home), { recursive: true, force: true })
@@ -86,21 +78,11 @@ export const dropCalls = ({ at }: CallBase) =>
 const pick = <T>(r: Rng, list: readonly T[]): T => list[r() % list.length] as T
 
 /** 几步同时开始，都交了再合；同一个人可以占好几步。 */
-function definition(r: Rng, n: number): FlowDefinition {
-  const id = `demo-${n}`
+const pageOf = (r: Rng, n: number): FlowPage => {
   const first = Array.from({ length: 2 + (r() % 3) }, (_, i) => `s${i + 1}`)
-  const def = threeDrafts({
-    id,
-    name: id,
-    limits: { hours: pick(r, [SHORT, 168, 168]), parallel: 1 + (r() % 3) },
-  })
-  const [draft, merge] = def.steps
-  const steps = [
-    ...first.map((s) => ({ ...draft, id: s, by: s, separate: undefined })),
-    { ...merge, by: 'lead', after: first, at_least: undefined },
-  ]
-  const places = [...first, 'lead'].map((p) => [p, { who: [pick(r, IDS)] }])
-  return { ...def, places: Object.fromEntries(places), steps: JSON.parse(JSON.stringify(steps)) }
+  const limits = { hours: pick(r, [SHORT, 168, 168]), parallel: 1 + (r() % 3) }
+  const page = sideBySide(limits, Object.fromEntries(first.map((s) => [s, pick(r, IDS)])))
+  return { ...page, id: `demo-${n}`, posts: { ...page.posts, lead: [pick(r, IDS)] } }
 }
 
 /** 做一次完整的；查不过抛 `CallBroken`，消息里带种子和走过的每一步。 */
@@ -305,7 +287,7 @@ async function open(base: CallBase, seed: number) {
     },
   }
   const reads: WakeReads = { gate: null, now: 0 }
-  const options = { knowledge: base.knowledge, wake, reads }
+  const options = { wake, reads }
   h = await openFlowHub(at, options)
   const listening = (id: string) => h.people[id]?.wake !== undefined
   const listen = (id: string) => ({
@@ -382,6 +364,7 @@ async function open(base: CallBase, seed: number) {
     const task = working(role).find((t) => h.claimOf(t.id) === claim)?.id
     if (task === undefined) return bad('服务出错', got.text)
     log.push(`  ${role} 领下一件：${nameOf(task)}`)
+    await h.readPages(role, task)
     retire()
     return task
   }
@@ -461,12 +444,12 @@ async function open(base: CallBase, seed: number) {
   let made = 0
   const begin = async () => {
     if (live().length >= 3) return
-    const def = definition(r, made++)
-    const who = Object.entries(def.places).map(([k, p]) => `${k}=${p.who}`)
-    log.push(`开 ${def.id}，同时 ${def.limits.parallel}：${who.join(' ')}`)
-    await h.start(APP, def).catch((e: Error) => {
+    const page = pageOf(r, made++)
+    const who = Object.entries(page.posts).map(([k, p]) => `${k}=${p}`)
+    log.push(`开 ${page.id}，同时 ${page.limits?.parallel}：${who.join(' ')}`)
+    await h.start(APP, page).catch((e: Error) => {
       // 有人的设置坏着、正不合适，或者这一天开满了，就不开。
-      if (!/没有保存|没有开跑|明天再开|读不出来/.test(e.message)) throw e
+      if (!/没有开始|明天再开|读不出来/.test(e.message)) throw e
       log.push('  没开成')
     })
   }

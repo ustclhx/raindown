@@ -1,17 +1,13 @@
 import { afterAll, beforeAll } from 'bun:test'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   type FlowDefinition,
   type FlowWorkStep,
-  flowTemplates,
-  giveName,
-  giveOptional,
   isOwnerStep,
   type KnowledgeSnapshots,
   kbReaderOfRole,
-  knowledgeSnapshots,
   loadPrincipal,
   type Principal,
   raindownPaths,
@@ -32,6 +28,7 @@ import {
   createInboxRoutes,
   createTaskRoutes,
   createTaskService,
+  type EventInput,
   type LedgerStore,
   openLedger,
   openTokenStore,
@@ -39,6 +36,7 @@ import {
 } from '../src/index.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
 import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
+import { unreadPages } from '../src/ledger/page-reads.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { principalNowFrom } from '../src/ledger/tasks.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
@@ -46,13 +44,30 @@ import { createReportRoutes } from '../src/reports/routes.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
+import {
+  type FlowPage,
+  pageKnowledge,
+  savePages,
+  setPosts,
+  threeDrafts,
+} from './flow-page-fixtures.ts'
 import { must, testApprovalUrl } from './ledger-helpers.ts'
 import { roleRecord, roleSecret, writePrincipal, writeRegistry } from './roles-fixtures.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
+export {
+  type FlowPage,
+  flowPage,
+  makeAndCheck,
+  type PageStep,
+  pageStep,
+  sideBySide,
+  threeDrafts,
+} from './flow-page-fixtures.ts'
+
 /**
  * 工作流的真实中枢（add-flows 第 4 块）：真账本、真文件、真路由，角色带自己的凭据经 HTTP 领活、交活；
- * 使用者的操作直接调 `FlowService`（页面和接口由第 5、6 块接上）。重启就是关了账本用同一份目录再开。
+ * 使用者的操作直接调 `FlowService`。重启就是关了账本用同一份目录再开。
  */
 
 export const HOUR = 3_600_000
@@ -93,6 +108,7 @@ export const PEOPLE: Record<string, Person> = {
 export async function flowHome(
   workspaces: readonly string[],
   people: Record<string, Person> = PEOPLE,
+  pages: readonly FlowPage[] = [threeDrafts()],
 ): Promise<FlowHome> {
   const home = await initTempHome('raindown-flow-')
   for (const ref of workspaces) {
@@ -100,7 +116,9 @@ export async function flowHome(
     writeWorkspace(home, id, { id, kind: 'product', name: id, description: '测试', repos: [] })
   }
   const all = structuredClone(people)
-  for (const p of Object.values(all)) p.workspaces ??= [...workspaces]
+  // 做法页属于全局，读得到才做得了。
+  for (const p of Object.values(all)) p.workspaces ??= [...workspaces, 'ws/global']
+  await savePages(home, pages)
   const made: FlowHome = { home, people: all }
   for (const id of Object.keys(all)) savePerson(made, id)
   writeRegistry(
@@ -128,59 +146,11 @@ function savePerson({ home, people }: FlowHome, id: string) {
     ...(reads_external ? { reads_external } : {}),
   })
 }
-/** 只取一次的知识库快照。 */
-export function onceKnowledge({ home }: FlowHome): KnowledgeSnapshots {
-  const real = knowledgeSnapshots(raindownPaths(home).brain)
-  let taken: ReturnType<KnowledgeSnapshots['take']> | undefined
-  return {
-    ...real,
-    take: () => {
-      taken ??= real.take()
-      return taken
-    },
-  }
-}
 /** 整份复制出一个新的，原来的不动。 */
 export function copyHome(from: FlowHome): FlowHome {
   const home = join(mkdtempSync(join(tmpdir(), 'raindown-flow-copy-')), 'home')
   cpSync(from.home, home, { recursive: true })
   return { home, people: structuredClone(from.people) }
-}
-
-/** 模板填好人。 */
-export function filledIn(
-  template: 'three-drafts' | 'make-and-check',
-  who: Record<string, string[]>,
-  over: Partial<FlowDefinition> = {},
-): FlowDefinition {
-  const def = flowTemplates().find((t) => t.id === template)?.definition as FlowDefinition
-  for (const [key, ids] of Object.entries(who)) (def.places[key] as { who: string[] }).who = ids
-  return { ...def, ...over }
-}
-export const threeDrafts = (over: Partial<FlowDefinition> = {}) =>
-  filledIn(
-    'three-drafts',
-    { writer: ['aa', 'bb', 'cc'], lead: ['demo-bot'], reviewer: ['bb'] },
-    over,
-  )
-
-/** 几步同时开始，都交了再合；`who` 是每一步的人，同一个人可以占好几步。 */
-export function sideBySide(
-  limits: FlowDefinition['limits'],
-  who: Record<string, string>,
-): FlowDefinition {
-  const def = threeDrafts({ limits })
-  const [draft, merge] = def.steps
-  const ids = Object.keys(who)
-  const steps = [
-    ...ids.map((id) => ({ ...draft, id, by: id, separate: undefined })),
-    { ...merge, by: 'lead', after: ids, at_least: undefined },
-  ]
-  const places = Object.entries({ ...who, lead: 'demo-bot' }).map(([id, one]) => [
-    id,
-    { who: [one] },
-  ])
-  return { ...def, places: Object.fromEntries(places), steps: JSON.parse(JSON.stringify(steps)) }
 }
 
 /** 按 `gives` 填一份像样的结果；长文至少几百字。 */
@@ -190,13 +160,15 @@ export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Recor
     ...Array.from({ length: 12 }, (_, i) => `${i + 1}. 写清楚要做什么、为什么这样做、怎么验。`),
   ].join('\n\n')
   return Object.fromEntries(
-    Object.entries(step.gives).flatMap(([key, give]) => {
-      if (Array.isArray(give)) return [[giveName(key), verdict]]
-      if (give === 'doc') return [[key, plan]]
-      if (giveOptional(key) && verdict === 'ok') return []
+    step.gives.flatMap((give): [string, string][] => {
+      if (give.type === 'choice') return [[give.name, verdict]]
+      if (give.type === 'doc') return [[give.name, plan]]
+      if (!give.required && verdict === 'ok') return []
       const text =
-        give === 'line' ? '费用还没有核实' : '第二节的数字没有出处\n第四节和第一节说法不一致'
-      return [[giveName(key), text]]
+        give.type === 'text' && give.max_length <= 200
+          ? '费用还没有核实'
+          : '第二节的数字没有出处\n第四节和第一节说法不一致'
+      return [[give.name, text]]
     }),
   )
 }
@@ -225,12 +197,36 @@ export interface FlowHubOptions {
   /** 任务服务和交付服务读写的账本换一层。 */
   services?: (store: LedgerStore) => LedgerStore
   now?: () => number
-  /** 知识库快照。缺省现取，每次要跑几条 git；知识库不变的用例取一次给大家用。 */
-  knowledge?: KnowledgeSnapshots | undefined
+  /** 知识库快照；缺省同一个提交只取一次。 */
+  knowledge?: KnowledgeSnapshots
   /** 推进或收件箱写不进去的警告。 */
   logger?: { warn(message: string, detail?: unknown): void }
 }
 export type FlowHub = Awaited<ReturnType<typeof openFlowHub>>
+
+/** 开始时固定的时限和同时几份换成测试要的；别的照原样写。 */
+function startedWithLimits(
+  store: LedgerStore,
+  limits: () => FlowDefinition['limits'] | undefined,
+): LedgerStore {
+  const changed = (e: EventInput): EventInput => {
+    const over = limits()
+    if (over === undefined || e.type !== 'flow.started') return e
+    const { definition } = e.payload as { definition: FlowDefinition }
+    return {
+      ...e,
+      payload: { ...e.payload, definition: { ...definition, limits: over } },
+    } as EventInput
+  }
+  const withTaskSnapshot: LedgerStore['withTaskSnapshot'] = (id, fn) =>
+    store.withTaskSnapshot(id, (snap, tx) =>
+      fn(snap, { ...tx, append: (events, by) => tx.append(events.map(changed), by) }),
+    )
+  return new Proxy(store, {
+    get: (target, key) =>
+      key === 'withTaskSnapshot' ? withTaskSnapshot : Reflect.get(target, key),
+  })
+}
 
 /** 在这份数据目录上开一个中枢。 */
 export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
@@ -238,11 +234,13 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
   const clock = o.clock ?? new FakeClock(START)
   const now = o.now ?? clock.now
   const store = await openLedger(raindownPaths(home).ledgerDb, { now })
+  const knowledge = o.knowledge ?? pageKnowledge(home)
+  let limits: FlowDefinition['limits'] | undefined
   const runtime: FlowRuntime = createFlowRuntime({
-    ledger: store,
+    ledger: startedWithLimits(store, () => limits),
     home,
     now,
-    ...(o.knowledge ? { knowledge: o.knowledge } : {}),
+    knowledge,
     ...(o.logger ? { logger: o.logger } : {}),
   })
   const services = o.services?.(store) ?? store
@@ -415,7 +413,11 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     return { status: res.status, body: said === undefined ? {} : JSON.parse(said), text }
   }
 
-  const view = (run: string): RunView => must(runtime.service.run(run))
+  const view = (run: string): RunView => {
+    const v = must(runtime.service.run(run))
+    if (v.legacy) throw new Error('这一次是升级前开始的')
+    return v
+  }
   const seatOf = (run: string, step: string, n = 1): RunSeatView => {
     const found = view(run)
       .rows.flat()
@@ -445,7 +447,17 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     return step
   }
   let keys = 0
-  const claimTask = (role: string, task: string) => as(role, 'POST', `/v1/tasks/${task}/claim`, {})
+  /** 照说明把固定的几页读完，交的时候才收。 */
+  async function readPages(role: string, task: string) {
+    for (const page of unreadPages(store.taskEvents(task), claimOf(task)))
+      await good(as(role, 'POST', '/v1/kb/get', { id: page.id, task }))
+  }
+  /** 领走，领到了就把要读的页读完。 */
+  async function claimTask(role: string, task: string): Promise<Reply> {
+    const got = await as(role, 'POST', `/v1/tasks/${task}/claim`, {})
+    if (got.status === 200) await readPages(role, task)
+    return got
+  }
   const report = (role: string, task: string, body: Json, claim = claimOf(task)) =>
     as(role, 'POST', `/v1/tasks/${task}/report`, {
       claim_id: claim,
@@ -498,17 +510,23 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     recommended: '包括',
   }
 
-  async function start(workspace: string, definition: FlowDefinition, ask = ASK) {
-    const { service } = runtime
-    const known = await service.get(workspace, definition.id)
-    const version = known.ok
-      ? known.data.version
-      : must(await service.save(workspace, definition, null)).version
-    const key = `start-${now()}-${keys++}`
-    return must(await service.start({ workspace, flow: definition.id, version, ask, key })).run_id
+  /** 存好这一页、填好岗位，此刻开始会是什么样。 */
+  async function prepare(workspace: string, page: FlowPage) {
+    await savePages(home, [page])
+    setPosts(home, workspace, page.posts)
+    limits = page.limits
   }
-  const decide = async (run: string, d: Parameters<typeof runtime.service.decide>[1]) =>
+  /** 本人开始一次，不成的原样返回。 */
+  async function tryStart(workspace: string, page: FlowPage, ask = ASK, key = `start-${keys++}`) {
+    await prepare(workspace, page)
+    return runtime.startRun({ workspace, page: page.id, by: { kind: 'user' }, ask, key })
+  }
+  const start = async (workspace: string, page: FlowPage, ask = ASK) =>
+    must(await tryStart(workspace, page, ask, `start-${now()}-${keys++}`)).run_id
+  const decide = async (run: string, d: Parameters<typeof runtime.service.decide>[1]) => {
     must(await runtime.service.decide(run, d, view(run).seq))
+    return view(run)
+  }
 
   /** 改一个人的角色文件，下一次读就生效。 */
   function edit(role: string, over: Partial<Person>) {
@@ -553,6 +571,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     sheetsOf,
     claimOf,
     claimTask,
+    readPages,
     report,
     readyBody,
     good,
@@ -560,6 +579,8 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     submit,
     lose,
     question,
+    prepare,
+    tryStart,
     start,
     decide,
     edit,
@@ -582,21 +603,16 @@ export interface SubmitOptions {
   reclaim?: boolean
 }
 
-/** 写一个读不出来的定义文件。 */
-export function writeBrokenFlow(home: string, workspace: string, id: string) {
-  const dir = join(home, 'config', 'flows', workspace.slice('ws/'.length))
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, `${id}.yaml`), 'name: [没写完\n')
-}
-
 /** 一个测试文件共用一份准备好的数据目录，每次要一个新的中枢就复制一份；开过的最后一起关掉删掉。 */
-export function flowBench(workspaces: readonly string[], people?: Record<string, Person>) {
+export function flowBench(
+  workspaces: readonly string[],
+  people?: Record<string, Person>,
+  pages?: readonly FlowPage[],
+) {
   let base: FlowHome
-  let knowledge: KnowledgeSnapshots
   const open: (() => Promise<void>)[] = []
   beforeAll(async () => {
-    base = await flowHome(workspaces, people)
-    knowledge = onceKnowledge(base)
+    base = await flowHome(workspaces, people, pages)
   }, 30_000)
   afterAll(async () => {
     for (const drop of open) await drop()
@@ -604,14 +620,14 @@ export function flowBench(workspaces: readonly string[], people?: Record<string,
   })
   return async (o: FlowHubOptions = {}) => {
     const at = copyHome(base)
-    let h = await openFlowHub(at, { knowledge, ...o })
+    let h = await openFlowHub(at, o)
     open.push(() => h.drop())
     return {
       ...h,
       /** 关了用同一份数据目录、同一个时钟再开；原来那个不能再用。 */
       async restart(more: FlowHubOptions = {}) {
         await h.close()
-        h = await openFlowHub(at, { knowledge, ...o, clock: h.clock, ...more })
+        h = await openFlowHub(at, { ...o, clock: h.clock, ...more })
         return h
       },
     }

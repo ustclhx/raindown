@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { startClaimExpiry } from '../src/delivery/expiry.ts'
 import { openLedger, runHub } from '../src/index.ts'
@@ -8,7 +8,7 @@ import { flowHome, HOUR, openFlowHub, threeDrafts } from './flow-hub-fixtures.ts
 import { FakeClock } from './server-fixtures.ts'
 
 /**
- * 30 秒清扫里工作流那一步要等知识快照：同一时刻只跑一次，启动那次和定时的共用一份；停机先不再开新的一轮，等在途的
+ * 30 秒清扫里工作流那一步要等知识库：同一时刻只跑一次，启动那次和定时的共用一份；停机先不再开新的一轮，等在途的
  * 写完才关账本。
  */
 
@@ -65,30 +65,46 @@ test('真的中枢：启动补扫慢、跨了两轮、这时停机，等它写�
   const run = await first.start('ws/demo-app', threeDrafts())
   await first.close()
 
-  const gate = Promise.withResolvers<void>()
-  let taken = 0
+  // 固定的那几页还在不在，每一轮都问一次 git：换成一个等到放行才答的，记下问了几次。
+  const real = Bun.which('git') as string
+  const bin = join(dirname(at.home), 'bin')
+  const [asked, go] = [join(bin, 'asked'), join(bin, 'go')]
+  mkdirSync(bin)
+  writeFileSync(asked, '')
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh
+case "$*" in
+  *--batch-check*)
+    echo x >> '${asked}'
+    until [ -e '${go}' ]; do sleep 0.02; done ;;
+esac
+exec '${real}' "$@"
+`,
+    { mode: 0o755 },
+  )
+  const path = process.env.PATH
+  cleanups.unshift(() => {
+    writeFileSync(go, '')
+    process.env.PATH = path
+  })
+  process.env.PATH = `${bin}:${path}`
+  const taken = () => readFileSync(asked, 'utf8').length / 2
   const clock = new FakeClock(first.clock.now() + 30 * HOUR)
   const warned: string[] = []
   const started = await runHub({
     home: at.home,
     port: 0,
     clock,
-    knowledge: (real) => ({
-      ...real,
-      take: async () => {
-        taken++
-        await gate.promise
-        return real.take()
-      },
-    }),
     logger: { info() {}, warn: (...said: unknown[]) => void warned.push(JSON.stringify(said)) },
     secrets: { watch: false },
     inbox: { watch: false, channels: [] },
   })
   if (!started.ok) throw new Error(started.error.message)
-  expect(taken).toBe(1)
+  while (taken() === 0) await settle()
   await clock.advance(65_000)
-  expect(taken).toBe(1)
+  await settle()
+  expect(taken()).toBe(1)
 
   let stopped = false
   const stopping = started.data.stop().then(() => {
@@ -96,7 +112,7 @@ test('真的中枢：启动补扫慢、跨了两轮、这时停机，等它写�
   })
   await settle()
   expect(stopped).toBe(false)
-  gate.resolve()
+  writeFileSync(go, '')
   await stopping
   expect(warned.filter((w) => w.includes('工作流'))).toEqual([])
 

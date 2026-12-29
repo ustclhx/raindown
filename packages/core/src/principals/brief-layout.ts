@@ -1,6 +1,6 @@
-import { BRIEF_HELP_MAX_BYTES } from '../deliverables/schema.ts'
 import { subjectLabel } from '../automation/checks.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
+import { BRIEF_HELP_MAX_BYTES } from '../deliverables/schema.ts'
 import type { DeliverableFieldSpec, DeliverableSpec } from '../deliverables/types.ts'
 import { buildCatalogue, type CatalogueEntry } from '../kb/catalogue.ts'
 import {

@@ -65,14 +65,7 @@ export async function broken<Rule extends string, Base>(
   symlinkSync(join(PACKAGES, 'hub/node_modules'), join(hub, 'node_modules'))
   cpSync(join(PACKAGES, 'hub/package.json'), join(hub, 'package.json'))
   cpSync(join(PACKAGES, 'hub/src'), join(hub, 'src'), { recursive: true })
-  for (const name of [
-    module,
-    'flow-hub-fixtures',
-    'ledger-helpers',
-    'roles-fixtures',
-    'server-fixtures',
-  ])
-    cpSync(join(PACKAGES, `hub/test/${name}.ts`), join(hub, `test/${name}.ts`))
+  cpSync(join(PACKAGES, 'hub/test'), join(hub, 'test'), { recursive: true })
   for (const [file, was, to] of b.edits) {
     const path = join(hub, 'src', file)
     writeFileSync(path, swapOnce(readFileSync(path, 'utf8'), was, to))

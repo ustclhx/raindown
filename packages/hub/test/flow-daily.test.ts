@@ -65,7 +65,7 @@ test('没有工作流的日子：和以前一个字节不差；第二天有了�
   expect(JSON.stringify(first.theirs)).toBe(JSON.stringify(first.mine as Item))
   expect(first.event).toEqual(first.written)
 
-  const run = await h.start(APP, threeDrafts({ name: '内部演示\n合稿代号紫色' }))
+  const run = await h.start(APP, threeDrafts({ description: '内部演示，合稿代号紫色' }))
   await h.lose(run, 'draft', 1, '额度用完')
   await h.lose(run, 'draft', 2, '连不上')
   const second = await morning()

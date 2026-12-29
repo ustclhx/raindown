@@ -1,7 +1,5 @@
 import { join } from 'node:path'
 import {
-  type FlowWorkStep,
-  flowTemplates,
   type PinnedDeliverable,
   type ProgressEntry,
   type ProgressView,
@@ -22,8 +20,7 @@ import {
   demoConnect,
 } from './connect-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
-import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
-import { FLOW_PAGES, flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
+import { demoFlows, FLOW_PAGES } from './flow-pages.ts'
 import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
   CURATOR,
@@ -351,9 +348,7 @@ export async function pageWorld(port?: number) {
   const bots = demoBots()
   // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
   const connect = demoConnect(at(22, 10))
-  flowProjects(o.home)
-  const flows = flowDeps(createFlowFake(), at(22, 10))
-  await plainFlow(flows.flows)
+  const { flows, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10))
   const u: UiEnv = await uiEnv({
     base: o,
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
@@ -362,7 +357,7 @@ export async function pageWorld(port?: number) {
       now: () => o.now(),
       bots: bots.service,
       connect: connect.service,
-      flows,
+      flows: { flows },
       progress: {
         view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
       },
@@ -601,10 +596,6 @@ export async function pageWorld(port?: number) {
   })
   // 工作流里的三步：等它来领的、没做成的、做完的。处理都在运行页，任务页不给按钮。
   if (auto.deliverable === null) throw new Error('演示环境没有约定')
-  // 做完的那张用模板里真的复核那一步。
-  const reviewStep = flowTemplates()
-    .find((t) => t.id === 'three-drafts')
-    ?.definition.steps.find((s) => s.id === 'review') as FlowWorkStep
   const step = (n: number, goal: string, deliverable = auto.deliverable as PinnedDeliverable) =>
     flowTask(o.store, `t-flow-${n}`, {
       workspace: WS,
@@ -615,7 +606,7 @@ export async function pageWorld(port?: number) {
     })
   const flowTodo = step(1, '起草一版上线公告')
   const flowFailed = step(2, '核对公告里的数字')
-  const flowDone = step(3, reviewStep.goal, stepDeliverable('three-drafts', reviewStep))
+  const flowDone = step(3, reviewStep.goal, stepDeliverable(reviewStep))
   for (const [id, body] of [
     [flowFailed, { status: 'failed', summary: '数字对不上', reason: '缺上个月的报表' }],
     [
@@ -803,7 +794,11 @@ export async function pageWorld(port?: number) {
       trial: trial.location,
       chats,
     },
-    cleanup: () => o.cleanup(),
+    runs,
+    cleanup: async () => {
+      await drop()
+      o.cleanup()
+    },
   }
 }
 
@@ -851,7 +846,11 @@ export const PAGES: UiPage[] = [
       'GET /ui/board',
       page((i) => `/ui/board?layout=list&item=${i.suggestion}`),
     ],
-    ['board-run', 'GET /ui/board', page(`/ui/board?layout=list&item=${FLOW_FAKE.runs.two_pauses}`)],
+    [
+      'board-run',
+      'GET /ui/board',
+      (w) => page(`/ui/board?layout=list&item=${w.runs.two_pauses}`)(w),
+    ],
     ['board-platform', 'GET /ui/board', page('/ui/board?layout=list&item=pg-ask')],
     ['board-gone', 'GET /ui/board', page('/ui/board?layout=list&item=nope')],
   ]),

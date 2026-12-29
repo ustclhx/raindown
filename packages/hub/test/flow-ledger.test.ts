@@ -164,25 +164,25 @@ describe('五种事件的核对', () => {
     const no: FlowDecision[] = [
       { op: 'seen', step: 'draft' },
       { op: 'seen', step: 'none' },
-      { op: 'drop', step: 'look', seat: 1 },
+      { op: 'drop', step: 'confirm', seat: 1 },
       { op: 'drop', step: 'draft', seat: 3 },
       { op: 'swap', step: 'none', seat: 1, to: 'bb' },
-      { op: 'use_as_is', step: 'look' },
+      { op: 'use_as_is', step: 'confirm' },
     ]
     for (const d of no) expect(refused(store, decided(store, d), 'user')).toContain('没有这一步')
     for (const p of [
       { reason: 'not_enough', step: 'none' },
-      { reason: 'back_exhausted', step: 'look' },
+      { reason: 'back_exhausted', step: 'confirm' },
       { reason: 'person_unfit', step: 'draft', seat: 3 },
     ])
       expect(refused(store, flow('flow.paused', p))).toContain('没有这一步')
     const yes: FlowDecision[] = [
-      { op: 'seen', step: 'look' },
+      { op: 'seen', step: 'confirm' },
       { op: 'swap', step: 'draft', seat: 2, to: 'bb' },
       { op: 'rework', step: 'draft', seat: 1, note: '再短一点' },
     ]
     for (const d of yes) putFlow(store, decided(store, d))
-    putFlow(store, flow('flow.paused', { reason: 'not_enough', step: 'look' }))
+    putFlow(store, flow('flow.paused', { reason: 'not_enough', step: 'confirm' }))
   })
 })
 
@@ -191,7 +191,7 @@ describe('工作流来源的任务', () => {
     const { store } = await ledger()
     expect(refused(store, step('t-1', { run_id: OTHER }))).toContain('没有这次运行')
     expect(refused(store, step('t-1', { workspace: 'ws/other' }))).toContain('没有这次运行')
-    for (const at of [{ step: 'none' }, { step: 'look' }, { seat: 3 }])
+    for (const at of [{ step: 'none' }, { step: 'confirm' }, { seat: 3 }])
       expect(refused(store, step('t-1', at))).toContain('没有这一步')
     const gone = [{ step: 'none', seat: 1, why: '报失败' }]
     expect(refused(store, step('t-1', { step: 'merge', missing: gone }))).toContain('没有这一步')

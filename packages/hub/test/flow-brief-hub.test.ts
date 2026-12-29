@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
-import {
-  BRIEF_MAX_BYTES,
-  BRIEF_MORE_SHEETS,
-  type FlowDefinition,
-  jsonBytes,
-  utf8Bytes,
-} from '@raindown/core'
+import { BRIEF_MAX_BYTES, BRIEF_MORE_SHEETS, jsonBytes, utf8Bytes } from '@raindown/core'
 import { normHeaderOf, skillHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
-import { filledIn, flowBench, type Person } from './flow-hub-fixtures.ts'
+import {
+  type FlowPage,
+  flowBench,
+  type PageStep,
+  type Person,
+  threeDrafts,
+} from './flow-hub-fixtures.ts'
 import { commitBrain } from './kb-diff-fixtures.ts'
 
 /**
@@ -29,29 +29,20 @@ const fresh = flowBench([APP], people)
 type Hub = Awaited<ReturnType<typeof fresh>>
 
 /** 八份汇合；`least` 是最少几份。 */
-const eight = (least: number, over: Partial<FlowDefinition> = {}) => {
-  const def = filledIn(
-    'three-drafts',
-    { writer: WRITERS, lead: [LEAD], reviewer: [REVIEWER] },
-    { limits: { hours: 24, parallel: 8 }, ...over },
-  )
-  const merge = def.steps.find((s) => s.id === 'merge') as { at_least?: number }
-  merge.at_least = least
-  return def
-}
-async function attempt(h: Hub, def: FlowDefinition, ask: string) {
-  const known = await h.service.get(APP, def.id)
-  const saved = known.ok ? known : await h.service.save(APP, def, null)
-  if (!saved.ok) throw new Error(saved.error.message)
-  const { version } = saved.data
-  return h.service.start({
-    workspace: APP,
-    flow: def.id,
-    version,
-    ask,
-    key: `k-${h.store.seq()}-${ask.length}`,
+const eight = (least: number, over: Partial<FlowPage> = {}, goal?: string) => {
+  const page = threeDrafts({
+    posts: { writer: WRITERS, lead: [LEAD], reviewer: [REVIEWER] },
+    limits: { hours: 24, parallel: 8 },
+    ...over,
   })
+  const [draft, merge] = page.steps as [PageStep, PageStep]
+  draft.copies = 8
+  merge.at_least = least
+  if (goal !== undefined) merge.do = goal
+  return page
 }
+const attempt = (h: Hub, page: FlowPage, ask: string) =>
+  h.tryStart(APP, page, ask, `k-${h.store.seq()}-${ask.length}`)
 const problemsOf = (r: Awaited<ReturnType<typeof attempt>>) =>
   r.ok
     ? []
@@ -84,7 +75,7 @@ test('八份汇合：摘要各 300 字、开跑时写满 1000 字，整包放得
   for (const n of WRITERS.keys())
     await h.submit(run, 'draft', n + 1, {
       summary: '摘'.repeat(300),
-      fields: { unsure: '没'.repeat(300) },
+      fields: { unsure: '没'.repeat(200) },
     })
   const { data } = await h.claim(run, 'merge')
   const { brief } = data
@@ -98,14 +89,14 @@ test('八份汇合：摘要各 300 字、开跑时写满 1000 字，整包放得
 })
 
 test('能放下的最长一句：正好放得下的能开，多一个字节就不开，写明至少再短几个字；最坏时说明仍不超', async () => {
-  const h = await fresh({ knowledge: undefined })
+  const h = await fresh()
   const def = eight(1)
   /** 正好这么多字节，四字节的字在前，不超过 1000 个字。 */
   const words = (bytes: number) => '𠮷'.repeat(Math.floor(bytes / 4)) + 'x'.repeat(bytes % 4)
   const limit = 4 * 1000 - 12
   let [low, high] = [1, limit]
   expect(problemsOf(await attempt(h, def, words(limit)))).toMatchObject([
-    { at: 'ask', code: 'too_long' },
+    { post: null, code: 'too_long' },
   ])
   // 放得下的会真的开跑，开了就停掉，免得占满。
   const fits = async (bytes: number) => {
@@ -125,7 +116,7 @@ test('能放下的最长一句：正好放得下的能开，多一个字节就�
   }
   h.clock.time += 24 * 3_600_000
   const [over] = (await fits(low + 1)) ?? []
-  expect(over).toMatchObject({ at: 'ask', code: 'too_long' })
+  expect(over).toMatchObject({ post: null, code: 'too_long' })
   expect(over?.message).toMatch(/至少再短 1 个字$/)
 
   // 用这一句开跑；八份里七份没成、原因写满，规范又变长：说明不超，话一字不缺，谁缺席都在。
@@ -157,11 +148,10 @@ test('能放下的最长一句：正好放得下的能开，多一个字节就�
 }, 60_000)
 
 test('缺席的原因最先缩，谁缺席都在；没放全就写明去哪里读，读得到；放得下就一样不省', async () => {
-  const h = await fresh({ knowledge: undefined })
+  const h = await fresh()
   const read = await longNorms(h)
   const claimed = async (ask: string, lost: number, reason: string, goal?: string) => {
-    const def = eight(1, goal === undefined ? {} : { id: 'long-goal' })
-    if (goal) (def.steps.find((s) => s.id === 'merge') as { goal: string }).goal = goal
+    const def = eight(1, goal === undefined ? {} : { id: 'long-goal' }, goal)
     // 太长的照报错说的缩短，正好放得下。
     const said = problemsOf(await attempt(h, def, ask))[0]
     const cut = Number(/至少再短 (\d+) 个字/.exec(said?.message ?? '')?.[1] ?? 0)
@@ -205,21 +195,9 @@ test('缺席的原因最先缩，谁缺席都在；没放全就写明去哪里�
   expect(most.flow.missing.map((m: string) => m.split(' ')[0])).toEqual(WRITERS.slice(0, 7))
 }, 60_000)
 
-test('一步要做的写得太长，一句话不写也放不下：问题写在那一步', async () => {
-  const h = await fresh()
-  const def = eight(1)
-  const merge = def.steps.find((s) => s.id === 'merge') as { goal: string }
-  merge.goal = '𠮷'.repeat(1000)
-  const checked = await h.service.check(APP, def)
-  // 定义本身的上限先拦下的，也算在这一步。
-  const problems = checked.ok ? checked.data.problems : []
-  const found = problems.length > 0 ? problems : problemsOf(await attempt(h, def, '写'))
-  expect(found.map((p) => p.at.startsWith('steps.merge'))).toEqual([true])
-})
-
 test('退回时写的话太长：不收，写明再短几个字；照着缩短就收', async () => {
   const h = await fresh()
-  const ask = '𠮷'.repeat(690)
+  const ask = '𠮷'.repeat(660)
   const run = await h.start(APP, eight(1), ask)
   for (const n of WRITERS.keys()) await h.submit(run, 'draft', n + 1)
   await h.submit(run, 'merge')

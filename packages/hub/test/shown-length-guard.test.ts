@@ -66,6 +66,7 @@ const FORMATTED = [
   'step.field',
   'value',
   'ok',
+  '2026-12-30T09:00',
   '0'.repeat(40),
   '0'.repeat(64),
   `k:${'0'.repeat(64)}`,

@@ -819,13 +819,11 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       seq: notedAt(pause),
     }))
     const turns = r.turns().map(({ id: step }) => {
-      // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
+      // 前面任何一份重交过，就是新的一次看稿。
       const inputs = r.state.steps.find((s) => s.id === step)?.inputs ?? []
-      const after = facts.definition.steps.find((s) => s.id === step)?.after ?? []
       const seq = Math.max(
         ...facts.facts.flatMap((f) =>
-          (f.kind === 'submitted' && inputs.some((i) => i.submission_id === f.submission_id)) ||
-          (f.kind === 'decided' && f.decision.op === 'seen' && after.includes(f.decision.step))
+          f.kind === 'submitted' && inputs.some((i) => i.submission_id === f.submission_id)
             ? [f.seq]
             : [],
         ),

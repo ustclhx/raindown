@@ -195,10 +195,12 @@ describe('领取', () => {
     }
     const created = await maker.createRoleDeliveryTask(body)
     if (!created.ok) throw new Error(created.error.message)
+    if (!('task' in created.data)) throw new Error('该建成一张任务')
     expect(created.data.created).toBe(true)
     expect(created.data.task.idempotency_key).toBe('weekly')
     const hit = await maker.createRoleDeliveryTask(body)
     if (!hit.ok) throw new Error(hit.error.message)
+    if (!('task' in hit.data)) throw new Error('该建成一张任务')
     expect([hit.data.created, hit.data.task.id]).toEqual([false, created.data.task.id])
     const first = await client.claimRoleTask(created.data.task.id)
     if (!first.ok) throw new Error(first.error.message)

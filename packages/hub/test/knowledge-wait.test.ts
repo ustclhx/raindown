@@ -183,6 +183,7 @@ checks:
       { caller: { kind: 'user' } },
     )
     if (!made.ok) throw new Error(made.error.message)
+    if (!('task' in made.data)) throw new Error('该建成一张任务')
     const id = made.data.task.id
     const read = () => {
       const e = ledger.latestTaskEvent(id, 'task.created')

@@ -3,7 +3,13 @@ import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
 import { flowHome } from '../packages/hub/test/flow-hub-fixtures.ts'
-import { type FlowLive, flowLive, LIVE_PEOPLE, SHEET } from '../packages/hub/test/flow-live.ts'
+import {
+  type FlowLive,
+  flowLive,
+  LIVE_PAGE,
+  LIVE_PEOPLE,
+  SHEET,
+} from '../packages/hub/test/flow-live.ts'
 import { commitPrincipals } from '../packages/hub/test/roles-fixtures.ts'
 import {
   BUN,
@@ -21,7 +27,7 @@ import { freePort } from './free-port.ts'
 
 /**
  * 工作流不开模型的端到端（add-flows 6.2）：真的中枢进程，使用者只点网页，五个 bot 只经网络入口领活、读、交，
- * 通知发到本机接收端、真的收到。一条走到底：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成，
+ * 通知发到本机接收端、真的收到。一条走到底：存一页做法 → 开始 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成，
  * 中途重启一次。第二次运行走时限：到点停下，延长以后接着做。
  */
 
@@ -45,12 +51,18 @@ async function startHub() {
   )
   await hub.line('中枢就绪', (l) => l.startsWith('ready '))
   token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-  f = await flowLive({ url: `http://127.0.0.1:${port}`, userToken: token, people: LIVE_PEOPLE })
+  f = await flowLive({
+    url: `http://127.0.0.1:${port}`,
+    home,
+    userToken: token,
+    people: LIVE_PEOPLE,
+  })
 }
 let tags = 0
-async function advance(ms: number) {
+/** 睡过去这么久，醒来到期的各走一次。 */
+async function sleep(ms: number) {
   const tag = `t${++tags}`
-  hub.write(`advance ${ms} ${tag}\n`)
+  hub.write(`sleep ${ms} ${tag}\n`)
   await hub.line('时间往前走', (l) => l === `advanced ${tag}`, 60_000)
   now += ms
 }
@@ -88,21 +100,10 @@ const plan = (who: string, round = 1) =>
   `# ${who}第 ${round} 版\n\n${'写清楚要做什么、为什么。'.repeat(600)}\n\n${who}第 ${round} 版写完了`
 const REVIEWS = { fix: { verdict: 'fix', must: '第二节的数字没有出处' }, ok: { verdict: 'ok' } }
 
-let flow = ''
+let flow: Awaited<ReturnType<FlowLive['addFlow']>>
 
-test('加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次', async () => {
-  flow = await f.addFlow(
-    WS,
-    'three-drafts',
-    {
-      'who.writer.1': 'aa',
-      'who.writer.2': 'bb',
-      'who.writer.3': 'dd',
-      'who.lead.1': 'demo-bot',
-      'who.reviewer.1': 'bb',
-    },
-    { dd: 'model-d2' },
-  )
+test('存一页做法 → 开始 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次', async () => {
+  flow = await f.addFlow(WS, LIVE_PAGE)
   const ASK = '给首页写三种改版的思路，各说清楚代价'
   const run = await f.start(flow, ASK)
   await notified({ aa: 1, bb: 1, dd: 1, 'demo-bot': 0, ee: 0, cc: 0, 'entry-bot': 0 })
@@ -164,7 +165,7 @@ test('加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 →
   })
   expect(box.status).toBe(200)
   expect((await f.runPage(run)).text).toContain('ee第 3 版写完了')
-  await f.decide(run, 'seen', { step: 'read' })
+  await f.decide(run, 'seen', { step: 'confirm' })
   const end = await f.runPage(run)
   expect(end.html).not.toContain('data-decide=')
   // 全程每个通知都是约定的样子，每一轮恰好一次。
@@ -174,26 +175,16 @@ test('加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 →
 }, 120_000)
 
 test('到了时限：停下等使用者定，收件箱里有一条；延长以后接着做', async () => {
-  // 时限改成一小时，不用真的走一天：直接改项目里的那个文件，下一次开跑就照新的。
-  const file = join(home, 'config', 'flows', 'demo-app', 'three-drafts.yaml')
-  const text = readFileSync(file, 'utf8')
-  expect(text).toContain('hours: 24')
-  writeFileSync(file, text.replace('hours: 24', 'hours: 1'))
   const run = await f.start(flow, '给搜索页写三种改版的思路')
   const held = [await f.claim('aa'), await f.claim('bb'), await f.claim('dd')]
-  await advance(HOUR + 60_000)
+  await sleep(24 * HOUR + 60_000)
   const stopped = await f.runPage(run)
   expect(stopped.html).toContain('data-pause="deadline"')
   await waitFor('停下的提醒', async () =>
     (await f.user('GET', '/v1/inbox')).text.includes(run) ? true : undefined,
   )
   for (const it of held)
-    await f.submit(
-      it,
-      `${it.role} 的摘要`,
-      { plan: plan(it.role), unsure: '没有' },
-      it.role === 'dd' ? 'model-d2' : undefined,
-    )
+    await f.submit(it, `${it.role} 的摘要`, { plan: plan(it.role), unsure: '没有' })
   expect(rx.count('demo-bot')).toBe(3)
   await f.decide(run, 'more_time', {}, { hours: '2' })
   await notified({ 'demo-bot': 4 })
@@ -204,7 +195,7 @@ test('到了时限：停下等使用者定，收件箱里有一条；延长以�
 const PLATFORMS = /claude|codex|gemini|openai|chatgpt|openclaw|hermes|cursor|grok|anthropic/i
 const PROCESS = /child_process|\bspawn|\bexecFile|\bexecSync|Bun\.\$|Worker\(/
 
-test('工作流的代码和模板里没有平台的名字，也不启动进程', () => {
+test('工作流的代码里没有平台的名字，也不启动进程', () => {
   const files = ['packages/core/src/flows', 'packages/hub/src/flows'].flatMap((dir) =>
     readdirSync(join(REPO, dir), { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
@@ -217,13 +208,10 @@ test('工作流的代码和模板里没有平台的名字，也不启动进程',
       'hub/src/ledger/flow-checks.ts',
       'hub/src/wake/flow-turns.ts',
       'hub/src/ui/flow-routes.tsx',
-      'hub/src/ui/flow-form.ts',
-      'hub/src/ui/flow-form-views.tsx',
       'hub/src/ui/flow-words.ts',
       'hub/src/ui/run-views.tsx',
     ].map((p) => join(REPO, 'packages', p)),
   )
-  expect(files.filter((p) => p.endsWith('.yaml'))).toHaveLength(2)
   const found = files.flatMap((p) => {
     const text = readFileSync(p, 'utf8')
     return [PLATFORMS, PROCESS].flatMap((re) => {

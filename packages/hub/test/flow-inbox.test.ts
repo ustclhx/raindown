@@ -127,7 +127,7 @@ test('轮到使用者看：有一条；退回上游就关，重新轮到是新�
   await back.runtime.sweep()
   expect(await openIds(back)).toEqual(again)
   expect(back.store.seq()).toBe(seq)
-  await back.decide(run, { op: 'seen', step: 'read' })
+  await back.decide(run, { op: 'seen', step: 'confirm' })
   expect(await openIds(back)).toEqual([])
   expect((await items(back)).at(-1)?.closed?.reason).toBe('task_done')
 })

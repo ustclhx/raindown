@@ -12,6 +12,7 @@ import {
 import { stringify } from 'yaml'
 import { internalHeaderOf, normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { type FlowLive, flowLive, SHEET } from './flow-live.ts'
+import { makeAndCheck } from './flow-page-fixtures.ts'
 import { type HubBrowser, hubBrowser, sayTo, setEntryOn } from './hub-browser.ts'
 import {
   AA,
@@ -62,8 +63,14 @@ beforeAll(async () => {
         reads_external: true,
         max_active: 20,
       },
-      cc: { name: '接活的', kind: 'automated', workspaces: [WS, 'ws/global'], max_active: 20 },
-      dd: { name: '来核的', kind: 'automated', workspaces: [WS], max_active: 20 },
+      cc: {
+        ...{ name: '接活的', kind: 'automated', max_active: 20 },
+        ...{ workspaces: [WS, 'ws/global'], model: 'model-a' },
+      },
+      dd: {
+        ...{ name: '来核的', kind: 'automated', max_active: 20 },
+        ...{ workspaces: [WS, 'ws/global'], model: 'model-b' },
+      },
     },
     registry: [
       roleRecord(AA, 'aa', 'automated'),
@@ -179,16 +186,19 @@ const RESULT = {
   model: 'model-a',
   idempotency_key: 'f1',
 }
-let flowWeb: Promise<{ f: FlowLive; flow: string }> | undefined
-/** 加一个“做一份、核一份”的工作流：cc 做，dd 核。 */
+let flowWeb: Promise<{ f: FlowLive; flow: Awaited<ReturnType<FlowLive['addFlow']>> }> | undefined
+/** 填好“做一份、核一份”：cc 做，dd 核。 */
 const live = () => {
   flowWeb ??= (async () => {
-    const f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: {} })
-    const who = { 'who.maker.1': 'cc', 'who.checker.1': 'dd' }
-    const models = { cc: 'model-a', dd: 'model-b' }
-    return { f, flow: await f.addFlow(WS, 'make-and-check', who, models) }
+    const f = await flowLive({ url: h.hub.url, home: h.home, userToken: h.userToken, people: {} })
+    return { f, flow: await f.addFlow(WS, makeAndCheck('cc', 'dd')) }
   })()
   return flowWeb
+}
+/** 照说明把要读的几页读完。 */
+const readPages = async (role: 'cc' | 'dd', brief: RpcDoc) => {
+  for (const line of (brief.playbook as string[]).slice(1))
+    await call(role, 'kb_get', { id: line.split(' ')[0], task: brief.id })
 }
 /** 开跑一次，cc 领到做的那一步。 */
 const made = async () => {
@@ -197,6 +207,7 @@ const made = async () => {
   const all = await h.user('/v1/tasks?status=queued&limit=50')
   const { id } = (all.body.data.tasks as RpcDoc[]).find((t) => t.basis?.kind === 'flow') as RpcDoc
   const claimed = await call('cc', 'task_claim', { id })
+  await readPages('cc', claimed.brief)
   return { id: id as string, claim_id: claimed.claim.claim_id as string }
 }
 /** 做完被核的退回，cc 再领，拿自己上一版的编号去读。 */
@@ -204,6 +215,7 @@ const rework = async (): Promise<[RoleId, Args]> => {
   const { id, claim_id } = await made()
   await call('cc', 'raindown_report', { id, claim_id, ...RESULT })
   const check = await call('dd', 'task_claim', {})
+  await readPages('dd', check.brief)
   await call('dd', 'raindown_report', {
     id: check.brief.id,
     claim_id: check.claim.claim_id,

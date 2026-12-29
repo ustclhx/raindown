@@ -69,7 +69,7 @@ export const POOL: readonly FlowRole[] = [...PLAIN, ...READERS]
 const NAMES = ['constructor', 'b', 'to-string', 'd', 'e', 'f', 'g']
 
 /** 一页做法和它用到的岗位各是谁；岗位和步骤同名。 */
-interface Page {
+export interface Page {
   run: { steps: PageStep[]; [key: string]: unknown }
   posts: Record<string, string[]>
 }
@@ -252,19 +252,32 @@ const pageOf = (r: Rng): Page => {
 /** 有的步骤要读另一个项目的页：开始时人人都读得到。 */
 const PAGE: PageNeeds = { id: 'internal/rules', needs: [ELSEWHERE] }
 
-/** 拼到存得了、人也都合适为止：真的写成一页、照保存时的办法编，再填上岗位。 */
-export function definitionOf(r: Rng): { def: FlowDefinition; pages: StepPages } {
+/** 写成一页、照保存时的办法编，再填上岗位；编不成、人不合适的是 null。 */
+export function staffed(
+  { run, posts }: Page,
+  roles: readonly FlowRole[] = POOL,
+  pages: StepPages = {},
+): FlowDefinition | null {
+  const graph = parsedPage(playbookText('random', run), 'random')?.graph
+  if (!graph) return null
+  const made = staff(graph, { workspace: WS, posts, broken: [], roles, pages })
+  return made.problems.length > 0 ? null : made.definition
+}
+export interface RandomFlow extends Page {
+  def: FlowDefinition
+  pages: StepPages
+}
+/** 拼到存得了、人也都合适为止。 */
+export function definitionOf(r: Rng): RandomFlow {
   for (;;) {
-    const { run, posts } = pageOf(r)
-    const text = playbookText('random', run)
-    const graph = parsedPage(text, 'random')?.graph
-    if (!graph) continue
-    const read = chance(r, 0.6) ? pick(r, graph.steps).id : null
+    const page = pageOf(r)
+    if (staffed(page) === null) continue
+    const read = chance(r, 0.6) ? pick(r, page.run.steps).id : null
     const pages: StepPages = read === null ? {} : { [read]: [PAGE] }
-    const made = staff(graph, { workspace: WS, posts, broken: [], roles: POOL, pages })
-    if (made.definition === null || made.problems.length > 0) continue
+    const def = staffed(page, POOL, pages)
+    if (def === null) continue
     const parallel = 1 + (r() % 4)
-    return { def: { ...made.definition, limits: { hours: 24, parallel } }, pages }
+    return { ...page, def: { ...def, limits: { hours: 24, parallel } }, pages }
   }
 }
 

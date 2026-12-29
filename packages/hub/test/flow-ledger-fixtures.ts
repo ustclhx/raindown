@@ -4,8 +4,11 @@ import {
   type FlowEventType,
   type FlowInput,
   type FlowMissing,
+  isOwnerStep,
+  type RunPinned,
   roleActor,
 } from '@raindown/core'
+import { flowOf, gives, workStep } from '../../core/test/flow-def.ts'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import {
   claimIdOf,
@@ -23,24 +26,31 @@ import { credId } from './roles-fixtures.ts'
 /** 现有测试里用到的步骤名都在，它们只关心任务，不关心定义。 */
 export const STEPS = ['draft', 'merge', 'review', 'check', 'last', 'other', 'third', 'batch']
 /**
- * 测试用的定义：步骤 `ids` 每步 `seats` 个位置，互相没有先后；最后一步 `look` 由使用者看第一步。
- * 只管写法对，不管 `checkFlow`：账本也不核那些。
+ * 测试用的定义：步骤 `ids` 每步 `seats` 个位置，互相没有先后；最后由使用者看第一步。
+ * 只管写法对，不管先后和人合不合适：账本也不核那些。
  */
-export const flowDef = (ids: readonly string[] = STEPS, seats = 2): FlowDefinition => ({
-  id: 'demo-flow',
-  name: '示例工作流',
-  use_when: '测试的时候',
-  places: { writer: { who: ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh'].slice(0, seats) } },
-  limits: { hours: 24, parallel: 4 },
-  steps: [
-    ...ids.map((id) => ({
-      id,
-      by: 'writer',
-      goal: '写一份',
-      gives: { output: 'line' as const },
-    })),
-    { id: 'look', by: 'owner' as const, after: [ids[0] as string], shows: `${ids[0]}.output` },
-  ],
+export const flowDef = (ids: readonly string[] = STEPS, seats = 2): FlowDefinition => {
+  const who = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh'].slice(0, seats)
+  const output = gives({ output: 'line' })
+  return flowOf(
+    Object.fromEntries(ids.map((id) => [id, { who }])),
+    [
+      ...ids.map((id) => workStep(id, id, { gives: output })),
+      { id: 'confirm', by: 'owner', after: [ids[0] as string], shows: `${ids[0]}.output` },
+    ],
+    { name: '示例工作流' },
+  )
+}
+const OID = '1'.repeat(40)
+/** 固定下来的知识：只有做法页，没有必读页和规范。 */
+export const pinnedOf = (def: FlowDefinition): RunPinned => ({
+  commit: OID,
+  playbook: { id: `skills/${def.id}`, version: 1, content: OID, workspace: 'ws/global' },
+  pages: [],
+  norms: [],
+  steps: Object.fromEntries(
+    def.steps.flatMap((s) => (isOwnerStep(s) ? [] : [[s.id, { reads: [], norms: [] }]])),
+  ),
 })
 
 export const flowEvent = (
@@ -63,6 +73,9 @@ export const startedDraft = (
       flow_id: definition.id,
       version: '0'.repeat(16),
       definition,
+      pinned: pinnedOf(definition),
+      by: { kind: 'user' },
+      seen: '0'.repeat(16),
       ask: '写一份',
       key: `k-${run_id}`,
       ...over,
@@ -72,7 +85,11 @@ export const startedDraft = (
 
 /** 按该是谁写的身份写一条。 */
 export const putFlow = (store: LedgerStore, e: EventInput) =>
-  must(store.append(e, { actor: FLOW_EVENT_WRITERS[e.type as FlowEventType] }))
+  must(
+    store.append(e, {
+      actor: e.type === 'flow.started' ? 'user' : FLOW_EVENT_WRITERS[e.type as 'flow.ended'],
+    }),
+  )
 
 /** 这次运行还没开跑就先开跑；已经在跑的不动。返回运行标识。 */
 export function ensureRun(

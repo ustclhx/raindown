@@ -1,32 +1,50 @@
-import { afterEach, expect, test } from 'bun:test'
-import type { FlowDecision, FlowDefinition, FlowWorkStep } from '@raindown/core'
-import { flowTemplates, readPrincipal, stepDeliverable } from '@raindown/core'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import {
+  type FlowDecision,
+  type FlowWorkStep,
+  readPrincipal,
+  stepDeliverable,
+} from '@raindown/core'
 import { createSourceService } from '../src/data/sources.ts'
 import type { RunView } from '../src/flows/types.ts'
-import { DO, readFlowForm } from '../src/ui/flow-form.ts'
 import { flowTask } from './basis-fixtures.ts'
 import { WS } from './delivery-fixtures.ts'
-import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
-import { dom } from './flow-form-dom.ts'
-import { flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
+import type { FlowHub } from './flow-hub-fixtures.ts'
+import {
+  dropStates,
+  type FlowStates,
+  flowStates,
+  LEGACY_RUNS,
+  openStates,
+  STATES_NOW,
+} from './flow-states.ts'
 import { outcomeEnv } from './outcomes-fixtures.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
- * 工作流的网页（add-flows 5.1–5.4）：全部不开脚本，只交页面上的表单。每种状态长什么样由 `ui-pages.test.ts` 逐页核，
- * 这里核做得成、做不成时留下什么。
+ * 运行页（add-flows 5.3、add-playbook-flows）：全部不开脚本，只交页面上的表单。每种状态长什么样由 `ui-pages.test.ts`
+ * 逐页核，这里核做得成、做不成时留下什么。
  */
 
-const envs: UiEnv[] = []
-afterEach(() => {
-  for (const e of envs.splice(0)) e.cleanup()
+let ready: FlowStates
+let RUNS: FlowStates['runs']
+beforeAll(async () => {
+  ready = await flowStates()
+  RUNS = ready.runs
+}, 60_000)
+const envs: { u: UiEnv; h: FlowHub }[] = []
+afterEach(async () => {
+  for (const { u, h } of envs.splice(0)) {
+    u.cleanup()
+    await h.drop()
+  }
 })
+afterAll(() => dropStates(ready))
 
 /** `projects`：连项目页一起（要带上数据源那一套）。 */
 async function setup({ open = true, projects = false } = {}) {
-  const fake = createFlowFake()
-  const deps = flowDeps(fake)
+  const h = await openStates(ready)
   const base = projects ? await outcomeEnv({ roles: true }) : undefined
   const refuse = (): never => {
     throw new Error('这里用不到')
@@ -35,8 +53,8 @@ async function setup({ open = true, projects = false } = {}) {
     roles: true,
     ...(base ? { base } : {}),
     ui: (e) => ({
-      now: () => fake.now,
-      ...(open ? { flows: deps } : {}),
+      now: () => STATES_NOW,
+      ...(open ? { flows: { flows: h.service } } : {}),
       ...(base
         ? {
             sources: {
@@ -45,7 +63,7 @@ async function setup({ open = true, projects = false } = {}) {
                 tokens: e.tokens as NonNullable<typeof e.tokens>,
                 store: () => base.obs,
                 readsExternal: () => false,
-                now: () => fake.now,
+                now: () => STATES_NOW,
               }),
               createProject: async () => refuse(),
               store: () => base.obs,
@@ -56,207 +74,10 @@ async function setup({ open = true, projects = false } = {}) {
         : {}),
     }),
   })
-  envs.push(u)
-  flowProjects(u.home)
-  const { service } = fake
-  const run = (id: string): RunView => {
-    const r = service.run(id)
-    if (!r.ok) throw new Error(r.error.message)
-    return r.data
-  }
-  return { u, fake, service, run }
+  envs.push({ u, h })
+  return { u, h, service: h.service, run: (id: string): RunView => h.view(id) }
 }
 
-const APP = '/ui/projects/demo-app'
-const NEW = `${APP}/new-flow?template=three-drafts`
-const READY = `${APP}/flows/${FLOW_FAKE.flows.ready}`
-const PEOPLE = {
-  'who.writer.1': 'aa',
-  'who.writer.2': 'bb',
-  'who.writer.3': 'cc',
-  'who.lead.1': 'demo-bot',
-  'who.reviewer.1': 'bb',
-  'differ.place.writer': 'yes',
-  'differ.step.review': 'yes',
-}
-const templateStep = (id: string) =>
-  flowTemplates()
-    .find((t) => t.id === 'three-drafts')
-    ?.definition.steps.find((s) => s.id === id) as FlowWorkStep
-const ASK = '给首页写三种改版的思路，各说清楚代价。'
-
-test('从空项目开始：选模板、选人、写一段话开跑，全程不用脚本', async () => {
-  const { u, service } = await setup({ projects: true })
-  const empty = await u.get('/ui/projects/demo-empty')
-  expect(visibleText(empty.html)).toContain('几个 bot 一起做一件事，先选一个模板。')
-  expect(empty.html).toContain('href="/ui/projects/demo-empty/new-flow"')
-  const choose = await u.get('/ui/projects/demo-empty/new-flow')
-  expect(choose.html).toContain('template=three-drafts')
-  const url = '/ui/projects/demo-empty/new-flow?template=three-drafts'
-  const page = await u.get(url)
-  expect(visibleText(page.html)).toContain('一次有 5 份活')
-  const saved = await u.post(url, { do: DO.save, ...PEOPLE })
-  expect([saved.status, saved.location]).toEqual([
-    303,
-    '/ui/projects/demo-empty/flows/three-drafts?saved=1',
-  ])
-  const flow = await u.get(saved.location ?? '')
-  expect(visibleText(flow.html)).toContain('存好了')
-  const started = await u.post('/ui/projects/demo-empty/flows/three-drafts/start', { ask: ASK })
-  expect(started.status).toBe(303)
-  expect(started.location).toMatch(/^\/ui\/runs\/r-/)
-  expect((await u.get(started.location ?? '')).html).toContain(ASK)
-  const got = await service.get(FLOW_FAKE.empty, 'three-drafts')
-  expect(got.ok && got.data.definition?.places.writer).toEqual({
-    who: ['aa', 'bb', 'cc'],
-    different_models: true,
-  })
-})
-
-test('一个模板加两次：文件和名字都不撞', async () => {
-  const { u, service } = await setup()
-  const name = u.hidden((await u.get(NEW)).html.replaceAll('id="f-name"', ''), 'name')
-  const r = await u.post(NEW, { do: DO.save, name, ...PEOPLE })
-  expect(r.location).toBe(`${APP}/flows/three-drafts-2?saved=1`)
-  const got = await service.get(FLOW_FAKE.workspace, 'three-drafts-2')
-  expect(got.ok && got.data.name).toBe('多方独立出方案 2')
-})
-
-test('没选全存不了，错写在那一格旁边，选好的留着；加人减人只重出表单', async () => {
-  const { u, service } = await setup()
-  const before = await service.list(FLOW_FAKE.workspace)
-  const r = await u.post(NEW, {
-    do: DO.save,
-    ...PEOPLE,
-    'who.writer.2': '',
-    'who.lead.1': '',
-  })
-  expect(r.status).toBe(422)
-  expect(r.html).toMatch(/<option[^>]*value="aa"[^>]*selected/)
-  const more = await u.post(NEW, { do: DO.add('writer'), ...PEOPLE })
-  expect([more.status, more.html.includes('name="who.writer.4"')]).toEqual([200, true])
-  await u.get(NEW)
-  const less = await u.post(NEW, { do: DO.drop('writer', 1), ...PEOPLE })
-  expect(less.html).not.toContain('name="who.writer.3"')
-  expect(less.html).toMatch(/name="who.writer.1"[\s\S]*?value="bb"[^>]*selected/)
-  expect(await service.list(FLOW_FAKE.workspace)).toEqual(before)
-})
-
-test('没填模型的当场问，和工作流一起存下才记在那个角色上；没存成的不写，字留着', async () => {
-  const { u, service } = await setup()
-  const who = { ...PEOPLE, 'who.writer.3': 'dd' }
-  const asked = await u.post(NEW, { do: DO.save, ...who })
-  expect(asked.status).toBe(422)
-  expect(asked.html).toContain('name="model.dd"')
-  // 填成和别人一样的：都不存，写明和谁一样，他填的还在。
-  const same = await u.post(NEW, { do: DO.save, ...who, 'model.dd': 'model-a' })
-  expect(same.status).toBe(422)
-  expect(visibleText(same.html)).toContain('用的是同一个模型')
-  const people = await service.people(FLOW_FAKE.workspace)
-  expect(people.ok && people.data.people.find((p) => p.id === 'dd')?.model).toBeNull()
-  expect(same.html).toMatch(/<input[^>]*name="model.dd"[^>]*value="model-a"/)
-  expect((await u.post(NEW, { do: DO.save, ...who, 'model.dd': 'model-e' })).status).toBe(303)
-  const after = await service.people(FLOW_FAKE.workspace)
-  expect(after.ok && after.data.people.find((p) => p.id === 'dd')?.model).toBe('model-e')
-})
-
-test('像密钥的模型不写回页面', async () => {
-  const { u } = await setup()
-  const key = ['sk', 'ant', 'api03', 'x'.repeat(60)].join('-')
-  await u.post(NEW, { do: DO.save, ...PEOPLE, 'who.writer.3': 'dd' })
-  const r = await u.post(NEW, {
-    do: DO.save,
-    ...PEOPLE,
-    'who.writer.3': 'dd',
-    'model.dd': key,
-  })
-  expect(r.status).toBe(422)
-  expect(r.html).toContain('name="model.dd"')
-  expect(r.html).not.toContain(key)
-})
-
-test('存的时候别处已经改过：不覆盖，选好的留着，再点一次才存', async () => {
-  const { u, service } = await setup()
-  await u.get(READY)
-  const now = await service.get(FLOW_FAKE.workspace, 'three-drafts')
-  if (!now.ok || now.data.definition === null) throw new Error('没有工作流')
-  const other = { ...now.data.definition, use_when: '别处改过的' }
-  const changed = await service.save(FLOW_FAKE.workspace, other, now.data.version)
-  const mine = { ...PEOPLE, 'who.lead.1': 'cc', 'who.reviewer.1': 'demo-bot' }
-  const late = await u.post(READY, { do: DO.save, ...mine })
-  expect(late.status).toBe(409)
-  expect(visibleText(late.html)).toContain('刚刚在别处改过')
-  expect(late.html).toMatch(/name="who.lead.1"[\s\S]*?value="cc"[^>]*selected/)
-  const still = await service.get(FLOW_FAKE.workspace, 'three-drafts')
-  expect(still.ok && changed.ok && still.data.version === changed.data.version).toBe(true)
-  expect((await u.post(READY, { do: DO.save, ...mine })).status).toBe(303)
-})
-
-test('旧页面上开跑、删：被拒，写的话还在；打开以后被删了的也一样', async () => {
-  const { u, service } = await setup()
-  await u.get(READY)
-  const count = service.runs(FLOW_FAKE.workspace, 50).length
-  const late = await u.post(`${READY}/start`, { ask: ASK, version: 'old' })
-  expect([late.status, late.html.includes(ASK)]).toEqual([409, true])
-  expect((await u.post(`${READY}/remove`, { version: 'old' })).status).toBe(409)
-  expect(service.runs(FLOW_FAKE.workspace, 50)).toHaveLength(count)
-  const now = await service.get(FLOW_FAKE.workspace, 'three-drafts')
-  await service.remove(FLOW_FAKE.workspace, 'three-drafts', now.ok ? now.data.version : '')
-  const gone = await u.post(`${READY}/start`, { ask: ASK })
-  expect([gone.status, gone.html.includes(ASK)]).toEqual([404, true])
-})
-
-test('开跑点两下只开一次；到上限写明原因，话还在', async () => {
-  const { u, service } = await setup()
-  const page = await u.get(READY)
-  const _key = u.hidden(page.html, '_key')
-  const one = await u.post(`${READY}/start`, { ask: ASK, _key })
-  const two = await u.post(`${READY}/start`, { ask: ASK, _key })
-  expect(one.location).toBe(two.location)
-  expect(service.runs(FLOW_FAKE.workspace, 50).filter((r) => r.ask === ASK)).toHaveLength(1)
-  const full = await u.post('/ui/projects/demo-full/flows/three-drafts/start', { ask: ASK })
-  expect([full.status, full.html.includes(ASK)]).toEqual([409, true])
-  expect(visibleText(full.html)).toContain('等一次结束再开')
-})
-
-test('加一步复核、加一步“我来看”：先出来再选人，复核缺省要用不同的模型', async () => {
-  const { u, fake, service } = await setup()
-  await plainFlow(fake.service)
-  const plain = `${APP}/flows/one-draft`
-  const added = await u.post(plain, { do: DO.addReview, 'who.writer.1': 'aa' })
-  expect(added.html).toMatch(/<input[^>]*name="differ.step.review"[^>]*checked/)
-  const both = await u.post(plain, {
-    do: DO.addRead,
-    'who.writer.1': 'aa',
-    'who.reviewer.1': 'bb',
-  })
-  expect(both.html).not.toContain(`value="${DO.addRead}"`)
-  const r = await u.post(plain, {
-    do: DO.save,
-    'who.writer.1': 'aa',
-    'who.reviewer.1': 'bb',
-    'differ.step.review': 'yes',
-  })
-  expect(r.status).toBe(303)
-  const got = await service.get(FLOW_FAKE.workspace, 'one-draft')
-  const steps = (got.ok && got.data.definition?.steps) || []
-  expect(steps.map((s) => s.id)).toEqual(['draft', 'review', 'read'])
-  // 加的这一步和模板里的复核写得一样。
-  expect(steps[1]).toMatchObject({ goal: templateStep('review').goal })
-})
-
-test('去掉几份以后，最少要到几份跟着降，不会存不了', () => {
-  const template = createFlowFake()
-    .service.templates()
-    .find((t) => t.id === 'three-drafts')?.definition as FlowDefinition
-  const def = { ...template, places: { ...template.places, writer: { who: ['aa', 'bb', 'cc'] } } }
-  const f = readFlowForm(def, new Map([['do', [DO.drop('writer', 3)]]]))
-  expect(f.def.places.writer?.who).toEqual(['aa', 'bb'])
-  const merge = f.def.steps.find((s) => s.id === 'merge')
-  expect(merge && 'at_least' in merge ? merge.at_least : null).toBeLessThanOrEqual(2)
-})
-
-const { runs: RUNS } = FLOW_FAKE
 const decide = (run: string, op: string, at: { step?: string; seat?: number } = {}) => {
   const q = new URLSearchParams({
     op,
@@ -265,18 +86,24 @@ const decide = (run: string, op: string, at: { step?: string; seat?: number } = 
   })
   return `/ui/runs/${run}/decide?${q}`
 }
-const DECISIONS: [FlowDecision['op'], string, { step?: string; seat?: number }, object][] = [
-  ['swap', RUNS.person_unfit, { step: 'review', seat: 1 }, { to: 'cc' }],
-  ['drop', RUNS.running, { step: 'draft', seat: 2 }, {}],
-  ['rework', RUNS.your_turn, { step: 'merge', seat: 1 }, { _note: '第三节补上花费' }],
-  ['once_more', RUNS.back_exhausted, { step: 'review' }, {}],
-  ['use_as_is', RUNS.back_exhausted, { step: 'review' }, {}],
-  ['more_time', RUNS.deadline, {}, { hours: '5' }],
-  ['seen', RUNS.your_turn, { step: 'read' }, {}],
-  ['stop', RUNS.running, {}, {}],
+const DECISIONS: [
+  FlowDecision['op'],
+  keyof FlowStates['runs'],
+  { step?: string; seat?: number },
+  object,
+][] = [
+  ['swap', 'person_unfit', { step: 'review', seat: 1 }, { to: 'cc' }],
+  ['drop', 'running', { step: 'draft', seat: 2 }, {}],
+  ['rework', 'your_turn', { step: 'merge', seat: 1 }, { _note: '第三节补上花费' }],
+  ['once_more', 'back_exhausted', { step: 'review' }, {}],
+  ['use_as_is', 'back_exhausted', { step: 'review' }, {}],
+  ['more_time', 'deadline', {}, { hours: '5' }],
+  ['seen', 'your_turn', { step: 'confirm' }, {}],
+  ['stop', 'running', {}, {}],
 ]
-test.each(DECISIONS)('运行页上能点：%s', async (op, id, at, fields) => {
+test.each(DECISIONS)('运行页上能点：%s', async (op, state, at, fields) => {
   const { u, run } = await setup()
+  const id = RUNS[state]
   await u.get(`/ui/runs/${id}`)
   const seq = run(id).seq
   const r = await u.post(decide(id, op, at), fields as Record<string, string>)
@@ -289,7 +116,7 @@ test('就用这一版：复核选的照旧写，旁边注明是他决定的；�
   const id = RUNS.back_exhausted
   const review = (html: string) => {
     const at = html.indexOf('data-step="review"')
-    return visibleText(html.slice(at, html.indexOf('data-step="read"', at)))
+    return visibleText(html.slice(at, html.indexOf('data-step="confirm"', at)))
   }
   const said = '你决定就用这一版'
   expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)
@@ -305,18 +132,19 @@ test('就用这一版：复核选的照旧写，旁边注明是他决定的；�
 })
 
 test('旧页面上点：被拒，出最新的样子，写的字还在，什么都没变', async () => {
-  const { u, fake, run } = await setup()
-  await u.get(`/ui/runs/${RUNS.your_turn}`)
-  fake.touch(RUNS.your_turn)
-  const before = run(RUNS.your_turn)
-  const r = await u.post(decide(RUNS.your_turn, 'rework', { step: 'merge', seat: 1 }), {
+  const { u, h, run } = await setup()
+  const id = RUNS.turn_late
+  await u.get(`/ui/runs/${id}`)
+  await h.decide(id, { op: 'more_time', hours: 30 })
+  const before = run(id)
+  const r = await u.post(decide(id, 'rework', { step: 'merge', seat: 1 }), {
     _note: '第三节补上花费',
   })
   expect([r.status, r.html.includes('第三节补上花费')]).toEqual([409, true])
   expect(visibleText(r.html)).toContain('又有了新的进展')
   // 正在看的错误不被自动刷新冲掉。
   expect(r.html).not.toContain('data-refresh')
-  expect(run(RUNS.your_turn)).toEqual(before)
+  expect(run(id)).toEqual(before)
 })
 
 test('轮到它的那一轮已经过去，写的字没有框可放时单独给回去', async () => {
@@ -331,7 +159,7 @@ test('轮到它的那一轮已经过去，写的字没有框可放时单独给�
 })
 
 test('换人：原来那位还在做的，要先勾已经停手', async () => {
-  const { u, fake, run } = await setup()
+  const { u, h, run } = await setup()
   const id = RUNS.running
   await u.get(`/ui/runs/${id}`)
   const at = { step: 'draft', seat: 2 }
@@ -340,7 +168,7 @@ test('换人：原来那位还在做的，要先勾已经停手', async () => {
   expect(visibleText(no.html)).toContain('已经停手')
   const yes = await u.post(decide(id, 'swap', at), {
     to: 'demo-bot',
-    stopped_claim: fake.claimOf(id, 'draft', 2),
+    stopped_claim: h.claimOf(h.taskOf(id, 'draft', 2)),
   })
   expect(yes.status).toBe(303)
   expect(run(id).rows[0]?.[0]?.seats[1]?.who.id).toBe('demo-bot')
@@ -359,8 +187,8 @@ test('点了一个决定、问题还没解除：停下的原因照样在最前�
 })
 
 test('服务写的句子原样显示：重名带标识，页面不替换', async () => {
-  const { u, fake, run } = await setup()
-  fake.setName('cc', '示例乙')
+  const { u, h, run } = await setup()
+  h.edit('cc', { name: '示例乙' })
   const { html } = await u.get(`/ui/runs/${RUNS.two_pauses}`)
   const text = visibleText(html)
   for (const p of run(RUNS.two_pauses).pauses) expect(text).toContain(p.message)
@@ -409,11 +237,11 @@ test('看板和任务页都能到那次运行，写明是哪个工作流的哪�
 })
 
 test('怎么选只写给 bot：领到的说明里有，任务页上没有，字段和结论写成中文', async () => {
-  const { u } = await setup()
-  const step = templateStep('review')
+  const { u, h } = await setup()
+  const step: FlowWorkStep = h.stepOf(RUNS.running, 'review')
   const id = flowTask(u.store, 't-flow-1', {
     workspace: WS,
-    deliverable: stepDeliverable('three-drafts', step),
+    deliverable: stepDeliverable(step),
     role: 'bot2',
     goal: step.goal,
     basis: { run_id: RUNS.running, step: 'review' },
@@ -428,14 +256,14 @@ test('怎么选只写给 bot：领到的说明里有，任务页上没有，字�
         options: ['ok', 'fix'],
         help: '选 fix 会退回上一步重做，没有必须改的选 ok',
       },
-      { name: 'must', help: '一行一条' },
+      { name: 'must' },
     ],
   })
   const page = async () => {
     const text = visibleText((await u.get(`/ui/tasks/${id}`)).html)
     expect(text).toContain(step.goal)
     expect(text).toContain('结论（必填）')
-    for (const word of ['会退回上一步重做', '一行一条', 'verdict', 'must', 'fix'])
+    for (const word of ['会退回上一步重做', 'verdict', 'must', 'fix'])
       expect([word, text.includes(word)]).toEqual([word, false])
     return text
   }
@@ -457,31 +285,11 @@ test('没接上工作流的中枢：地址不存在，看板、项目页、任�
   const { deliverable, workspace } = await u.create()
   if (deliverable === null) throw new Error('没有约定')
   const id = flowTask(u.store, 't-flow-1', { workspace, deliverable, role: 'bot2' })
-  for (const url of [NEW, READY, `/ui/runs/${RUNS.running}`])
+  for (const url of [`/ui/runs/${RUNS.running}`])
     expect([url, (await u.get(url)).status]).toEqual([url, 404])
-  for (const url of ['/ui/board', APP, `/ui/tasks/${id}`])
+  for (const url of ['/ui/board', '/ui/projects/demo', `/ui/tasks/${id}`])
     expect([url, /\/flows|\/ui\/runs\//.test((await u.get(url)).html)]).toEqual([url, false])
   expect((await u.get('/ui/roles/bot')).html).not.toContain('name="model"')
-})
-
-test('还没有工作流的项目：项目页只多出“工作流”那一节，别处和没接上时一字不差', async () => {
-  const pageOf = async (open: boolean) => {
-    const { u } = await setup({ open, projects: true })
-    const { document } = dom((await u.get('/ui/projects/demo-empty')).html)
-    const section = document.querySelector('[data-section="flows"]')
-    section?.remove()
-    // 示例里别的项目有在等他的运行，导航上的数字算着它们；这个项目自己的“等你”照样要一样。
-    for (const badge of document.querySelectorAll(
-      'nav [data-slot="badge"], aside [data-slot="badge"]',
-    ))
-      badge.remove()
-    return { had: section !== null, html: document.documentElement.outerHTML }
-  }
-  const [off, on] = [await pageOf(false), await pageOf(true)]
-  expect([off.had, on.had]).toEqual([false, true])
-  // 表单的一次性编号每次打开都不同。
-  const same = (html: string) => html.replace(/(name="_key" value=")[^"]*/g, '$1')
-  expect(same(on.html)).toBe(same(off.html))
 })
 
 test('没登录、别的网站来的：看不到，也改不了', async () => {
@@ -494,10 +302,8 @@ test('没登录、别的网站来的：看不到，也改不了', async () => {
     expect([401, 403]).toContain(r.status)
   }
   expect(run(id)).toEqual(before)
-  for (const page of [`/ui/runs/${id}`, READY, NEW]) {
-    const r = await u.get(page, { cookie: null })
-    expect([page, r.status, r.html.includes('多方独立出方案')]).toEqual([page, 401, false])
-  }
+  const r = await u.get(`/ui/runs/${id}`, { cookie: null })
+  expect([r.status, r.html.includes('多方独立出方案')]).toEqual([401, false])
 })
 
 test('角色页填用的模型：记进文件，留空就清掉，旧页面没带这一项不动它', async () => {
@@ -536,7 +342,7 @@ test('角色页填用的模型：记进文件，留空就清掉，旧页面没�
 
 test('到时间没交：写明它再交也不收，能换人；少一份也够的能不要', async () => {
   const { u, run } = await setup()
-  const id = FLOW_FAKE.states.overdue
+  const id = RUNS.overdue
   const late = run(id)
     .rows.flat()
     .flatMap((s) => s.seats)
@@ -549,4 +355,19 @@ test('到时间没交：写明它再交也不收，能换人；少一份也够�
   expect(page).toContain('到时间还没交')
   expect(page).toContain('它再交也不收了，要换人来做；少这一份也够往下做的，可以不要它。')
   expect(page).not.toContain('再等等')
+})
+
+test('升级前开始的：写明只能看，停得掉，别的都点不了', async () => {
+  const { u, service } = await setup()
+  const id = LEGACY_RUNS.held
+  const { html } = await u.get(`/ui/runs/${id}`)
+  const ops = [...html.matchAll(/\/decide\?op=(\w+)/g)].map(([, op]) => op)
+  expect([...new Set(ops)]).toEqual(['stop'])
+  expect(visibleText(html)).toContain('合成一稿')
+  const no = await u.post(decide(id, 'more_time'), { hours: '5' }, { handmade: true })
+  expect(no.status).toBeGreaterThanOrEqual(400)
+  expect(service.run(id)).toMatchObject({ data: { legacy: true, status: 'paused' } })
+  await u.get(`/ui/runs/${id}`)
+  expect((await u.post(decide(id, 'stop'), {})).status).toBe(303)
+  expect(service.run(id)).toMatchObject({ data: { status: 'stopped', offers: [] } })
 })

@@ -611,7 +611,7 @@ async function runSeed(seed: number) {
         'flow.decided(同一批两条)',
         [
           flow('flow.decided', { op: 'more_time', hours: 1, seen: at - 1 }),
-          flow('flow.decided', { op: 'seen', step: 'look', seen: at }),
+          flow('flow.decided', { op: 'seen', step: 'confirm', seen: at }),
         ],
         'user',
       )

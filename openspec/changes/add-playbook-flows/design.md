@@ -297,21 +297,29 @@ playbooks:
 
 ```ts
 // core
-readSteps(page: Playbook): Result<StepGraph>                  // 保存时，没有人
-staff(graph: StepGraph, posts: Posts, roles): Result<FlowDefinition>  // 开始时，每步有人
-pinRun(snapshot, page, graph): Result<RunPinned>
-stepKnowledge(pinned: RunPinned, step: string): TaskKnowledge
-finalResult(definition, facts): Submission | null             // 唯一的取法
-runVerdict(definition, result): 'as_expected' | 'differs' | 'no_expectation' | 'no_result'
+playbook.graph: StepGraph | null                       // 保存时就编好，没有人；开普通任务或写坏了的是 null
+staff(graph, { workspace, posts, broken, roles, pages })
+  : { definition: FlowDefinition | null, problems: FlowProblem[], notes: FlowProblem[] }
+                                                       // 开始时，每步有人；全部问题一次给全，notes 是不挡开始的候补
+pinRun(snapshot, page, { workspace, today, creator }): Result<RunPinned>
+stepKnowledge(pinned, step): TaskKnowledge
+finalResult(run, state): FinalResult | null            // 唯一的取法；state 是 readRun 算出来的
+runVerdict(definition, result): RunVerdict
 builtinDeliverable(name: 'general' | 'triage' | 'review'): PinnedDeliverable
 
-// hub：三种开始走同一个
-startRun({ workspace, page, ask, key,
-  by: { kind: 'user', seen: string } | { kind: 'entry', role } | { kind: 'every', planned } })
-  : Result<{ run_id, created }>
-recordMissed({ workspace, page, key, reason }): Result<{ seq }>
-isLegacyRun(run_id): boolean        // 领取、清扫、候补、叫醒、收件箱都用它
-runPeople(workspace, page): string[]  // 用到的全部人，含候补；总管核名单用
+// hub（packages/hub/src/flows/types.ts）
+preview(workspace, page): Promise<Result<StartPreview>>  // 会是谁做、有什么要先处理的、这一版的编号 seen
+startRun({ workspace, page } & (                       // 三种开始走同一个
+  | { by: { kind: 'user' }, ask, key, seen? }          // 看过页面的带 seen，变了不开；命令行可以不带
+  | { by: { kind: 'entry', role }, ask, key }
+  | { by: { kind: 'every', planned } }                 // 要求和号由它自己写
+)): Promise<Result<{ run_id, created }>>
+startedWith(workspace, key): { run_id, page, ask } | null  // 这个号开过的那一次
+recordMissed({ workspace, page, planned, reason, detail? }): Result<{ seq }>
+isLegacyRun(run_id): boolean                           // 领取、清扫、候补、叫醒、收件箱都用它
+runPeople(workspace, page): Promise<Result<string[]>>  // 用到的全部人，含候补；总管核名单用
+// 项目文件里的岗位和开关（packages/core/src/workspaces-write.ts），改一项、保留注释
+readWorkspaceItemsSync(home, ref), saveWorkspaceItem(home, ref, edit, seen, check)
 
 // 建任务的回执两种，客户端和生成的模式一起改
 { task, created } | { run_id, created }

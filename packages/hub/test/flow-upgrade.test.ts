@@ -79,7 +79,7 @@ test('旧账本用打开工作流的中枢开：旧事件、旧任务逐条不�
   expect(after.rows.tasks).toEqual(before.rows.tasks)
   expect(before.rows.tasks?.length).toBe(22)
 
-  const f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: {} })
+  const f = await flowLive({ url: h.hub.url, home: h.home, userToken: h.userToken, people: {} })
   for (const { id } of before.rows.tasks ?? []) {
     const shown = await f.user('GET', `/v1/tasks/${id}`)
     expect([id, shown.status, shown.body.data.task.basis ?? null]).toEqual([id, 200, null])
@@ -87,5 +87,5 @@ test('旧账本用打开工作流的中枢开：旧事件、旧任务逐条不�
     expect([id, page.status, page.html.includes('/ui/runs/')]).toEqual([id, 200, false])
   }
   const project = await f.page('/ui/projects/demo')
-  expect([project.status, project.text.includes('先选一个模板')]).toEqual([200, true])
+  expect([project.status, project.html.includes('/ui/runs/')]).toEqual([200, false])
 }, 60_000)
