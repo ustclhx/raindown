@@ -1,17 +1,11 @@
-import {
-  type ChatDone,
-  type ChatEnd,
-  type ChatRequeue,
-  type EventPayload,
-  type TaskBasis,
-  UNAVAILABLE_KNOWLEDGE,
-} from '@raindown/core'
+import type { ChatDone, ChatEnd, ChatRequeue, EventPayload, TaskBasis } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import type { ChatTextInput } from '../src/ledger/chat.ts'
 import {
   claimIdOf,
   deliveryContractOf,
   must,
+  NO_NORMS,
   pinnedGeneral,
   pinnedPlain,
   submissionIdOf,
@@ -114,7 +108,7 @@ export const chatTask = (
     {
       contract: deliveryContractOf({ assignee, workspace: ws }),
       deliverable: pinnedPlain,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       basis: { kind: 'chat', chat_id: H(chat), msgs, via },
     },
     ws,

@@ -192,7 +192,7 @@ test('账本拦住：缺读取记录的提交，伪造、对不上、重复的�
   expect(forged.ok).toBe(false)
 })
 
-test('还没人核对的新写法一律写不进：规范复核的来源、中枢写的退回', async () => {
+test('没有要由角色核的规范：规范复核和中枢写的退回都写不进', async () => {
   const b = await start()
   const { store } = b.e
   const task = await b.open({ owner_sign_off: true })

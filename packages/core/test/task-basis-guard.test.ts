@@ -19,10 +19,14 @@ const FIX =
 
 /** `文件: 那一行` → 有几行这样写、用来做什么。 */
 const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
-  "hub/src/ledger/unopened.ts: ['task.created', 'basis.kind', 'norm_review'],": [
-    1,
-    '规范复核还没人核对，账本先不收',
-  ],
+  "core/src/ledger/auto-accept.ts: return p?.review_of !== undefined || p?.basis?.kind === 'norm_review'":
+    [1, '规范复核交了就自动结束'],
+  "hub/src/ledger/basis-checks.ts: if (basis.kind === 'norm_review') return reviewProblem(p, basis)":
+    [1, '规范复核建单时核对它核的是哪份结果'],
+  "hub/src/ledger/norm-reviews.ts: if (p.basis?.kind === 'flow' || p.basis?.kind === 'norm_review') return []":
+    [1, '工作流的步骤和复核自己不开复核'],
+  "hub/src/ledger/norm-reviews.ts: p.basis?.kind !== 'flow' && unclearNorms(p.knowledge).length > 0":
+    [1, '工作流的步骤有规范说不清也照样完成，由运行停下来'],
   'core/src/principals/visibility.ts: basis_kind: TaskBasisKind | null': [1, '判定字段的来处'],
   "core/src/principals/visibility.ts: ...(basisRules(src.basis_kind).audience === 'holder'": [
     1,
@@ -45,8 +49,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
-  "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' ? Math.min(minutes, PICKUP_MINUTES_MAX) : minutes":
-    [1, '工作流的任务最多等一天'],
+  "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' || task.basis?.kind === 'norm_review'":
+    [1, '工作流的任务和规范复核最多等一天'],
   'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],

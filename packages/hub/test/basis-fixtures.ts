@@ -1,14 +1,9 @@
-import {
-  type PinnedDeliverable,
-  type TaskBasis,
-  type TaskView,
-  UNAVAILABLE_KNOWLEDGE,
-} from '@raindown/core'
+import type { PinnedDeliverable, TaskBasis, TaskView } from '@raindown/core'
 import { basisTaskCreated } from '../src/delivery/hub-task.ts'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { taskKeyPrefix } from '../src/ledger/task-rules.ts'
 import { ensureRunsOf } from './flow-ledger-fixtures.ts'
-import { must } from './ledger-helpers.ts'
+import { must, NO_NORMS } from './ledger-helpers.ts'
 
 /** 按来源定的规矩的测试夹具（add-task-sharing-rules 第 3 块）。 */
 
@@ -43,7 +38,7 @@ export const flowDraft = (
     role: o.role,
     basis: flowBasis(o.basis),
     policyVersion: 'abcdef012345',
-    knowledge: UNAVAILABLE_KNOWLEDGE,
+    knowledge: NO_NORMS,
   })
 /** 以中枢的身份写进账本，返回任务编号。 */
 export function flowTask(store: LedgerStore, id: string, o: Parameters<typeof flowDraft>[1]) {
@@ -99,7 +94,7 @@ export function taskFrom(
           : { idempotency_key: `${taskKeyPrefix(actor, basis?.kind ?? null)}${o.key}` }),
       },
       deliverable: o.deliverable,
-      knowledge: UNAVAILABLE_KNOWLEDGE,
+      knowledge: NO_NORMS,
       ...(basis === undefined ? {} : { basis }),
     },
   } as EventInput

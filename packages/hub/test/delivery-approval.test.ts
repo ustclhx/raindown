@@ -1,19 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import {
-  deliverableVersion,
-  type LedgerEvent,
-  raindownPaths,
-  UNAVAILABLE_KNOWLEDGE,
-} from '@raindown/core'
+import { deliverableVersion, type LedgerEvent, raindownPaths } from '@raindown/core'
 import { actsVerdict } from '../src/delivery/approval.ts'
 import { createPrincipalService, type EventInput, openLedger, runHub } from '../src/index.ts'
 import { approvalsOf } from '../src/ledger/approvals.ts'
 import { flowBasis } from './basis-fixtures.ts'
 import { approvalAsked } from './chat-ledger-fixtures.ts'
 import { type ResponseJson, WS } from './delivery-fixtures.ts'
-import { deliveryContractOf, pinnedPlain, platformAnswerOf } from './ledger-helpers.ts'
+import { deliveryContractOf, NO_NORMS, pinnedPlain, platformAnswerOf } from './ledger-helpers.ts'
 import { startTarget } from './probe-target.ts'
 import {
   cleanRoots,
@@ -510,7 +505,7 @@ describe('约定写了会做重要的事', () => {
               owner_sign_off: over.owner ?? false,
             }),
             deliverable: { name: 'general', version: deliverableVersion(spec), spec },
-            knowledge: UNAVAILABLE_KNOWLEDGE,
+            knowledge: NO_NORMS,
             ...(over.readonly ? { readonly: true as const } : {}),
           },
         },

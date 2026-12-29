@@ -380,7 +380,13 @@ describe('定时检查', () => {
         return () => {}
       },
     }
-    const stop = startClaimExpiry({ flows: null, ledger: t.e.store, clock: fake, chat: null })
+    const stop = startClaimExpiry({
+      flows: null,
+      ledger: t.e.store,
+      home: t.e.home,
+      clock: fake,
+      chat: null,
+    })
     expect(t.expiries(id)).toBe(1)
     expect(CLAIM_EXPIRY_SWEEP_MS).toBe(30_000)
     expect(timers.map((x) => x.ms)).toEqual([30_000])
@@ -409,14 +415,14 @@ describe('定时检查', () => {
     t.set('11:00')
     let failOnce = true
     const ledger = {
-      listTasks: t.e.store.listTasks.bind(t.e.store),
-      append: ((draft, opts) => {
-        if (failOnce && draft.task_id === a.id) {
+      ...t.e.store,
+      appendMany: ((drafts, opts) => {
+        if (failOnce && drafts[0]?.task_id === a.id) {
           failOnce = false
           return { ok: false, error: { kind: 'retryable', code: 'ledger_busy', message: '忙' } }
         }
-        return t.e.store.append(draft, opts)
-      }) as typeof t.e.store.append,
+        return t.e.store.appendMany(drafts, opts)
+      }) as typeof t.e.store.appendMany,
     }
     const warned: unknown[] = []
     const logger = { warn: (m: string, d?: unknown) => warned.push([m, d]) }

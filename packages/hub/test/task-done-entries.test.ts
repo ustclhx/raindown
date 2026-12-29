@@ -29,7 +29,11 @@ const REGISTERED: Readonly<Record<string, readonly [count: number, why: string]>
     1,
     '等中枢查完再完成：按 submissionSettlement',
   ],
-  'hub/src/delivery/service.ts task.auto_closed': [2, '自动开的审查：不收 did'],
+  'hub/src/delivery/norm-review.ts task.auto_accepted': [
+    1,
+    '规范都核过再完成：按 submissionSettlement',
+  ],
+  'hub/src/delivery/service.ts task.auto_closed': [2, '自动开的审查、规范复核：不收 did'],
   'hub/src/delivery/service.ts task.trial_finished': [1, '试一试：不收 did'],
   'hub/src/principals/trial.ts task.trial_finished': [1, '试一试：不收 did'],
   'hub/src/delivery/service.ts acceptTask': [3, '实现，和外面那层遮蔽'],

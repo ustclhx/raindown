@@ -14,7 +14,6 @@ import {
   triageGroup,
   trialDecoyContract,
   trialMainContract,
-  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { createDeliveryQueue } from '../src/delivery/queue.ts'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
@@ -23,6 +22,7 @@ import {
   claimIdOf,
   deliveryContractOf,
   generalChecks,
+  NO_NORMS,
   pinnedGeneral,
   pinnedPlain,
   stepClock,
@@ -249,7 +249,7 @@ async function runSeed(seed: number) {
               assignee: MON_ROLE,
             }),
             deliverable: pinnedGeneral,
-            knowledge: UNAVAILABLE_KNOWLEDGE,
+            knowledge: NO_NORMS,
             readonly: true,
             automation: {
               role: MON_ROLE,
@@ -316,7 +316,7 @@ async function runSeed(seed: number) {
             payload: {
               contract: deliveryContractOf({ workspace: 'ws/a', goal: '按建议复核' }),
               deliverable: pinnedGeneral,
-              knowledge: UNAVAILABLE_KNOWLEDGE,
+              knowledge: NO_NORMS,
               suggestion: { id: sg, fingerprint: 'b'.repeat(64) },
             },
           } as EventInput,
@@ -401,7 +401,7 @@ async function runSeed(seed: number) {
       payload: {
         contract: deliveryContractOf({ workspace: 'ws/a', assignee, owner_sign_off: false }),
         deliverable: pinnedPlain,
-        knowledge: UNAVAILABLE_KNOWLEDGE,
+        knowledge: NO_NORMS,
         basis,
         ...extra,
       },
@@ -916,7 +916,7 @@ async function runSeed(seed: number) {
                   ...(plain ? { owner_sign_off: false } : {}),
                 }),
                 deliverable: plain ? pinnedPlain : pinnedGeneral,
-                knowledge: UNAVAILABLE_KNOWLEDGE,
+                knowledge: NO_NORMS,
                 ...(wake ? { wake_plan: wake } : {}),
               },
             },
