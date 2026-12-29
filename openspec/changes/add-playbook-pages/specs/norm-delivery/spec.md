@@ -6,7 +6,7 @@
 - `{checker: required_fields, fields: […]}`：由程序核。这几个字段在交付要求里都是必填，交齐就算核过，说明写"由程序核"。
 - `{reviewer: <角色标识>}`：由这个角色在交结果之后核，说明写"交后复核"。
 
-本人写入与批准差异 MUST 写 `check`；没写或写了 `enforced_by` 返回 `validation_failed` 并给出三种写法，网页编辑旧规范时先请本人选；退回以前的内容除外。已有的、没有 `check` 的规范一律按提醒。副本固定当时的 `check`；升级前开的任务标注和完成条件都不变。任何说明 MUST NOT 声称模型会遵守规范。
+本人写入与批准差异 MUST 写 `check`；没写或写了 `enforced_by` 返回 `validation_failed` 并给出三种写法，网页编辑旧规范时先请本人选；退回以前的内容除外。已有的、没有 `check` 的规范一律按提醒。副本固定当时的 `check`（提醒在事件里记作 `hint`，不比原来的 `human` 长）；升级前开的任务标注和完成条件都不变。任何说明 MUST NOT 声称模型会遵守规范。
 
 #### Scenario: 三种写法
 - **WHEN** 一张任务带三条规范：提醒的、程序核 `verified_how` 的、由角色 `editor` 核的

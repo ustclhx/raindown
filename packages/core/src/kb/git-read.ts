@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { researchHead } from '../entries.ts'
-import { git, gitSync, headState, isRepoRoot } from '../git.ts'
+import { git, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   classifyBrainPath,
@@ -444,13 +444,6 @@ export async function pageCommitted(
     opts,
   )
   return r.code === 0 && r.stdout === ''
-}
-
-/** 固定的那棵技能树里 `SKILL.md` 的全文；读不到为 null。只给不能等待的权限判断用，调用方按树编号缓存。 */
-export function readSkillEntrySync(brainDir: string, tree: string): string | null {
-  if (!OBJECT_ID_RE.test(tree) || !isRepoRoot(brainDir)) return null
-  const r = gitSync(brainDir, ['cat-file', 'blob', `${tree}:SKILL.md`])
-  return r.code === 0 ? r.stdout : null
 }
 
 /**

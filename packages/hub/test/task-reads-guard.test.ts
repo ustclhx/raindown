@@ -232,7 +232,6 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       findTaskByIdempotencyKey: 1,
       getTask: 13,
       handoffStopClaim: 2,
-      latestTaskEvent: 1,
       listInboxItems: 1,
       listTasks: 1,
       openAutomationTask: 1,
@@ -303,7 +302,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/kb/index.ts': [
     '按任务读固定的页先过 canSeeTask 和这一页的权限，读完再过一次；事件只用来记读过没有',
-    { activeClaim: 1, roleTaskLookup: 1, taskEvents: 1 },
+    { activeClaim: 1, roleTaskLookup: 1, taskEvents: 2 },
   ],
   'hub/src/kb/missed.ts': [
     '只看它在不在练习、手上有没有只给经手人看的，不给出任务',

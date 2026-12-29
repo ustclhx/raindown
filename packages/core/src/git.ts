@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -65,16 +65,6 @@ export interface GitOptions extends ExecOptions {
 /** 在 `cwd` 下运行 `git <args>`。 */
 export function git(cwd: string, args: string[], opts: GitOptions = {}): Promise<ExecResult> {
   return execCommand(opts.bin ?? 'git', args, { ...opts, cwd })
-}
-
-/** 同步版本，只给不能等待的判断用；一次读一小份。 */
-export function gitSync(cwd: string, args: string[], opts: GitOptions = {}): ExecResult {
-  const r = spawnSync(opts.bin ?? 'git', args, {
-    cwd,
-    env: (opts.env ?? process.env) as NodeJS.ProcessEnv,
-    encoding: 'utf8',
-  })
-  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }
 
 export interface GitAuthor {

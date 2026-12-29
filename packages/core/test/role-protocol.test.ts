@@ -12,7 +12,7 @@ import { ENDPOINTS, jsonSchemas, ROLE_CLIENT_PROTOCOL } from '../src/index.ts'
 // 放宽后旧进程仍读不了它们，别的一条不变。
 // 总入口一次给自己接几张的回执（`tasks`）也只改摘要：上报时写明收得懂（同名一项）才给；没写的在写之前就退回，
 // 不会写成了却读不懂。一次只接一张的回执原样不变。
-const RECORDED = { version: '8', digest: '61c6dd74aca89b7c' }
+const RECORDED = { version: '8', digest: 'b1bb8479f45d3aad' }
 
 /** 这几个接口给角色的响应另有一份，在 `role/` 下。 */
 const OWN_RESPONSE = new Set(['tasks-list', 'tasks-show', 'tasks-claim', 'delivery-tasks-create'])

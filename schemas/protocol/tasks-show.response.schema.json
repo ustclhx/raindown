@@ -3444,7 +3444,7 @@
                                                       "properties": {
                                                         "kind": {
                                                           "type": "string",
-                                                          "const": "remind"
+                                                          "const": "hint"
                                                         }
                                                       },
                                                       "required": [
@@ -3530,7 +3530,7 @@
                                                       "additionalProperties": false
                                                     }
                                                   ],
-                                                  "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                                  "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                                 },
                                                 "digest": {
                                                   "type": "string",
@@ -3770,7 +3770,7 @@
                                                       "properties": {
                                                         "kind": {
                                                           "type": "string",
-                                                          "const": "remind"
+                                                          "const": "hint"
                                                         }
                                                       },
                                                       "required": [
@@ -3856,7 +3856,7 @@
                                                       "additionalProperties": false
                                                     }
                                                   ],
-                                                  "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                                  "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                                 },
                                                 "digest": {
                                                   "type": "string",
@@ -3988,7 +3988,7 @@
                                                   "properties": {
                                                     "kind": {
                                                       "type": "string",
-                                                      "const": "remind"
+                                                      "const": "hint"
                                                     }
                                                   },
                                                   "required": [
@@ -4074,7 +4074,7 @@
                                                   "additionalProperties": false
                                                 }
                                               ],
-                                              "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                              "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                             }
                                           },
                                           "required": [
@@ -17766,7 +17766,7 @@
                                                   "properties": {
                                                     "kind": {
                                                       "type": "string",
-                                                      "const": "remind"
+                                                      "const": "hint"
                                                     }
                                                   },
                                                   "required": [
@@ -17852,7 +17852,7 @@
                                                   "additionalProperties": false
                                                 }
                                               ],
-                                              "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                              "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                             },
                                             "digest": {
                                               "type": "string",
@@ -18092,7 +18092,7 @@
                                                   "properties": {
                                                     "kind": {
                                                       "type": "string",
-                                                      "const": "remind"
+                                                      "const": "hint"
                                                     }
                                                   },
                                                   "required": [
@@ -18178,7 +18178,7 @@
                                                   "additionalProperties": false
                                                 }
                                               ],
-                                              "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                              "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                             },
                                             "digest": {
                                               "type": "string",
@@ -18310,7 +18310,7 @@
                                               "properties": {
                                                 "kind": {
                                                   "type": "string",
-                                                  "const": "remind"
+                                                  "const": "hint"
                                                 }
                                               },
                                               "required": [
@@ -18396,7 +18396,7 @@
                                               "additionalProperties": false
                                             }
                                           ],
-                                          "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
+                                          "description": "怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                         }
                                       },
                                       "required": [

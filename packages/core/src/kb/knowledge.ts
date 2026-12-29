@@ -61,7 +61,7 @@ const objectId = z.string().regex(OBJECT_ID_RE, '应为 40 或 64 位小写十�
 
 const normCheckSchema = z
   .discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('remind') }),
+    z.strictObject({ kind: z.literal('hint') }),
     z.strictObject({
       kind: z.literal('fields'),
       fields: z.array(z.string().min(1)).min(1).meta({ description: '交齐就算核过的必填字段' }),
@@ -72,7 +72,7 @@ const normCheckSchema = z
   ])
   .meta({
     description:
-      '怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有',
+      '怎么核（建任务时固定）：hint 提醒，不拦（规范文件里写 remind）；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有',
   })
 
 const normPinShape = {

@@ -303,8 +303,12 @@ export function parsePlaybook(skill: {
   const seen = new Set<unknown>()
   const once = (key: string, i: number, v: unknown): boolean => {
     const tag = `${key}:${String(v)}`
-    if (seen.has(tag)) add([key, i], '写了两次，去掉一个')
-    return !seen.has(tag) && seen.add(tag) !== undefined
+    if (seen.has(tag)) {
+      add([key, i], '写了两次，去掉一个')
+      return false
+    }
+    seen.add(tag)
+    return true
   }
   const pages = list('reads', '例如 [internal/report-terms]')
   if (pages.length > PLAYBOOK_READS_MAX)

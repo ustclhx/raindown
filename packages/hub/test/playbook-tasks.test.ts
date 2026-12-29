@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, raindownPaths, type TaskKnowledge } from '@raindown/core'
 import { stringify } from 'yaml'
@@ -245,6 +245,41 @@ describe('带任务编号读固定的页', () => {
     )
     expect((await b.read(NEAR, 'internal/local', task)).status).toBe(404)
     expect((await b.read(NEAR, BOOK, task)).status).toBe(200)
+  }, 60_000)
+
+  test('现在的页读不出属于哪个项目，一律读不到：太长、头部坏了、不是普通文件；真删了才按固定时的', async () => {
+    const b = await start()
+    await save(b.home, 'internal/local', noteText('本项目的', { workspace: WS }))
+    const file = join(raindownPaths(b.home).brain, 'internal/local.md')
+    const moved = noteText('挪走了', { workspace: 'ws/demo-other' })
+    await save(b.home, BOOK, null)
+    await save(b.home, BOOK, bookText({ workspace: WS, reads: ['internal/local'] }))
+    const [task, spare] = [await b.open(), await b.open()]
+    const { claim_id } = await b.claim(NEAR, task)
+    const reads = async () => (await b.read(NEAR, 'internal/local', task)).status
+    expect(await reads()).toBe(200)
+    const break_ = [
+      () => writeFileSync(file, moved),
+      () => writeFileSync(file, `${moved}${'x'.repeat(70_000)}`),
+      () => writeFileSync(file, '---\ntype: [没写完\n---\n正文\n'),
+      () => writeFileSync(file, noteText('项目写错了', { workspace: 3 })),
+      () => {
+        rmSync(file)
+        mkdirSync(file)
+      },
+    ]
+    for (const [i, go] of break_.entries()) {
+      go()
+      const claim = await b.as(NEAR, 'POST', `/v1/tasks/${spare}/claim`, {})
+      expect([i, await reads(), claim.body.error?.code]).toEqual([i, 404, 'pages_unreadable'])
+    }
+    for (const q of ['', '?section=contract'])
+      expect(JSON.stringify((await b.as(NEAR, 'GET', `/v1/tasks/${task}${q}`)).body)).not.toContain(
+        'internal/local',
+      )
+    expect(failed(await b.submit(NEAR, task, claim_id))).toEqual([403, 'pages_unreadable'])
+    rmSync(file, { recursive: true })
+    expect(await reads()).toBe(200)
   }, 60_000)
 
   test('历史丢了：读得到的得知那一版已不在；没权限的和页面不存在时相同；新结果拒收，报卡住照收', async () => {

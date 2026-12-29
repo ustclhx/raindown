@@ -33,6 +33,15 @@ export const pagesOf = (
   taskId: string,
 ): PermitTask['pages'] => pageNeeds(home, fixedPages(ledger, taskId))
 
+/** 这次领取是账本第几条开始的。 */
+export const claimSeq = (events: readonly LedgerEvent[], claimId: string): number | undefined =>
+  events.find((e) =>
+    e.type === 'task.handed_off'
+      ? e.payload.to_claim?.claim_id === claimId
+      : (e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
+        e.payload.claim_id === claimId,
+  )?.seq
+
 export const pageRead = (events: readonly LedgerEvent[], claimId: string, id: string): boolean =>
   events.some(
     (e) => e.type === 'task.page_read' && e.payload.claim_id === claimId && e.payload.id === id,

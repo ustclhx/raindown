@@ -4,6 +4,7 @@ import {
   checkNormBudget,
   eventNormsBytes,
   NORMS_SECTION_MAX_BYTES,
+  type NormCheck,
   type NormLabels,
   type NormRecord,
   type NormTaskContext,
@@ -238,4 +239,18 @@ describe('写入时的预算', () => {
     expect(checkNormBudget([a, b2], labels).length).toBeGreaterThan(0)
     expect(packNorms([a, b2], ctx({ labels })).omitted).toBe(0)
   })
+})
+
+test('提醒的标记不比原来的 human 占地方：原来恰好放得下的规范，换了标记还放得下', () => {
+  const pins = (check: NormCheck) =>
+    [norm('a', 'x'.repeat(1300)), norm('b', 'x'.repeat(1408))].map((n) => ({
+      id: n.id,
+      version: 1,
+      effective_on: '2026-12-01',
+      digest: n.digest,
+      text: n.text,
+      check,
+    }))
+  expect(eventNormsBytes(pins({ kind: 'human' }), 0)).toBe(NORMS_SECTION_MAX_BYTES)
+  expect(normsSectionBytes(pins({ kind: 'hint' }), 0)).toBeLessThanOrEqual(NORMS_SECTION_MAX_BYTES)
 })

@@ -26,7 +26,7 @@ import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
 import { errorResponse } from '../app.ts'
 import { isClaimDue } from '../delivery/expiry.ts'
-import { fixedPages, knowledgeIn, pageRead } from '../ledger/page-reads.ts'
+import { claimSeq, fixedPages, knowledgeIn, pageRead } from '../ledger/page-reads.ts'
 import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
@@ -113,8 +113,12 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const route = <S extends z.ZodType, O>(
     schema: S,
     output: z.ZodType,
-    /** 请求开始时调用一次，返回读一遍的做法；重读时不再重新开始。 */
-    open: (input: z.infer<S>, principal: Principal) => (principal: Principal) => Promise<Read<O>>,
+    /** 读完请求体调用一次，返回读一遍的做法；重读时不再重新开始。`arrived` 是请求到达时账本写到了第几条。 */
+    open: (
+      input: z.infer<S>,
+      principal: Principal,
+      arrived: number,
+    ) => (principal: Principal) => Promise<Read<O>>,
   ) => {
     return async (c: Context) => {
       // 先认身份、定读取上下文，再读请求体。
@@ -122,7 +126,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       if (!principal) return errorResponse(c, 'scope_denied', 'kb 读取路由只接受角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      const run = open(input.data, principal)
+      const run = open(input.data, principal, c.get('arrivedSeq'))
       const { result, onReturn, settle } = await run(principal)
       const confirmed = await confirmRoleRead(c, principal)
       if (confirmed.ok) {
@@ -220,7 +224,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
 
   app.post(
     ENDPOINTS['kb-get'].path,
-    route(kbGetRequest, kbGetOutput, ({ id, task }, first) => {
+    route(kbGetRequest, kbGetOutput, ({ id, task }, first, arrived) => {
       if (task === undefined)
         return async (principal) => {
           const entry = await getEntry(deps.home, id, kbReaderOfRole(principal), {
@@ -228,7 +232,10 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
           })
           return { result: entry.ok ? ok(withOutcomes(entry.data)) : entry }
         }
-      const claimId = heldClaim(task, first)
+      // 认身份、读请求体都要等待，这中间才领到的不算。
+      const held = heldClaim(task, first)
+      const since = held === null ? undefined : claimSeq(deps.ledger?.taskEvents(task) ?? [], held)
+      const claimId = since !== undefined && since <= arrived ? held : null
       const unseen = fail('failure', 'not_found', `未找到条目：${id}`)
       return async (principal) => {
         const pins = readablePins(task, principal)

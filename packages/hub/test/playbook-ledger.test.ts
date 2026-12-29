@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type LedgerEvent, openDatabase, writeKnowledge } from '@raindown/core'
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type LedgerEvent, openDatabase, raindownPaths, writeKnowledge } from '@raindown/core'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import { BOOK, bookText, noteText, TERMS } from './playbook-fixtures.ts'
 
@@ -48,32 +50,38 @@ async function start() {
   return { e, hook, open, claim, read, send, reads }
 }
 
-test('读到一半换了领取：内容照常返回，不记在新领取上；新会话没读就交被退回', async () => {
-  const b = await start()
-  const task = await b.open()
-  const first = await b.claim(BOT2, task)
-  let next = ''
-  let seen = 0
-  // 一次读取认两次身份：进来时，和取好内容、返回之前。第二次时换掉领取。
-  b.hook.run = async (id) => {
-    if (id !== 'bot2' || ++seen !== 2) return
-    b.hook.run = null
-    const freed = await b.e.post(`/v1/tasks/${task}/handoff`, {
-      mode: 'release',
-      seen_claim_id: first,
-      stop_confirmed: true,
-    })
-    expect(freed.body.ok).toBe(true)
-    next = await b.claim(BOT2, task)
-  }
-  const got = await b.read(BOT2, TERMS, task)
-  expect([got.status, got.body.data?.version]).toEqual([200, 1])
-  expect([next !== '', next !== first]).toEqual([true, true])
-  expect(b.reads(task)).toEqual([])
-  const refused = await b.send(BOT2, task, next)
-  expect(refused.body.error.code).toBe('submission_rejected')
-  expect(refused.body.error.message).toContain(TERMS)
-})
+// 一次读取认两次身份：进来时，和取好内容、返回之前；两次都可能正好换了领取。
+test.each([1, 2])(
+  '第 %i 次认身份时换了领取：内容照常返回，不记在新领取上；新会话没读就交被退回',
+  async (when) => {
+    const b = await start()
+    const task = await b.open()
+    const first = await b.claim(BOT2, task)
+    let next = ''
+    let seen = 0
+    b.hook.run = async (id) => {
+      if (id !== 'bot2' || ++seen !== when) return
+      b.hook.run = null
+      const freed = await b.e.post(`/v1/tasks/${task}/handoff`, {
+        mode: 'release',
+        seen_claim_id: first,
+        stop_confirmed: true,
+      })
+      expect(freed.body.ok).toBe(true)
+      next = await b.claim(BOT2, task)
+    }
+    const got = await b.read(BOT2, TERMS, task)
+    expect([got.status, got.body.data?.version]).toEqual([200, 1])
+    expect([next !== '', next !== first]).toEqual([true, true])
+    expect(b.reads(task)).toEqual([])
+    const refused = await b.send(BOT2, task, next)
+    expect(refused.body.error.code).toBe('submission_rejected')
+    expect(refused.body.error.message).toContain(TERMS)
+    // 新会话自己读的照记。
+    await b.read(BOT2, TERMS, task)
+    expect(b.reads(task).map((r) => r.claim_id)).toEqual([next])
+  },
+)
 
 test('读到一半权限没了：不给内容，也不记', async () => {
   const b = await start()
@@ -269,4 +277,103 @@ test('从账本重建：技能版本是文字、为空、是数字的任务和�
   const before = JSON.stringify(all())
   b.e.must(store.rebuild())
   expect(JSON.stringify(all())).toBe(before)
+})
+
+test('到了截止时刻，账本不再收读取记录；还没到的、等它来取暂停着的照收', async () => {
+  const b = await start()
+  const { store } = b.e
+  const page = async () => {
+    const task = await b.open()
+    const claim_id = await b.claim(BOT2, task)
+    const { knowledge } = find(b.e.events(task), 'task.created').payload
+    if (knowledge?.state !== 'ok' || knowledge.playbook === undefined) throw new Error('没有做法')
+    const { id, version, content } = knowledge.playbook
+    const due = Date.parse(store.activeClaim(task)?.due_at as string)
+    const record = (at: number) =>
+      store.append(
+        {
+          type: 'task.page_read',
+          task_id: task,
+          workspace: WS,
+          payload: { claim_id, id, version, content },
+        },
+        { actor: 'hub', at },
+      ).ok
+    return { task, claim_id, due, record }
+  }
+  const late = await page()
+  expect([late.record(late.due), late.record(late.due + 1000)]).toEqual([false, false])
+  expect(late.record(late.due - 1)).toBe(true)
+
+  const waiting = await page()
+  const asked = await b.e.roleCall(BOT2, 'POST', `/v1/tasks/${waiting.task}/report`, {
+    claim_id: waiting.claim_id,
+    status: 'question',
+    summary: '问一句',
+    question: '用哪个标题？',
+    options: [
+      { label: '甲', description: '短的' },
+      { label: '乙', description: '长的' },
+    ],
+    recommended: '甲',
+  })
+  expect(asked.body.ok).toBe(true)
+  expect(store.activeClaim(waiting.task)?.paused_at).not.toBeNull()
+  expect(waiting.record(waiting.due + 1000)).toBe(true)
+})
+
+test('没记所属项目的旧技能：只看它现在属于哪个项目；页面删了就读不到、领不到', async () => {
+  const b = await start()
+  const save = async (id: string, content: string | null) =>
+    b.e.must(await writeKnowledge(b.e.home, { id, content }, { actor: 'user' }))
+  const skill = (workspace: string, text: string) =>
+    `---\nname: hello\ndescription: 打招呼\nmetadata:\n  workspace: ${workspace}\n---\n${text}\n`
+  await save('skills/hello', skill(WS, '第一版'))
+  const make = () => b.open({ playbook: undefined, skills: ['hello'] })
+  const [task, other] = [await make(), await make()]
+  const db = await openDatabase(b.e.ledgerPath)
+  db.exec('DROP TRIGGER events_no_update')
+  db.exec(
+    "UPDATE events SET payload_json = json_remove(payload_json, '$.knowledge.skills[0].workspace') WHERE type = 'task.created'",
+  )
+  db.close()
+  await save('skills/hello', skill(WS, '第二版'))
+  await b.claim(BOT2, task)
+  const got = await b.read(BOT2, 'skills/hello', task)
+  expect([got.status, got.body.data?.body]).toEqual([200, '第一版\n'])
+
+  const blocked = async () => {
+    const claim = await b.e.roleCall(BOT2, 'POST', `/v1/tasks/${other}/claim`, {})
+    return [(await b.read(BOT2, 'skills/hello', task)).status, claim.body.error?.code]
+  }
+  writeFileSync(
+    join(raindownPaths(b.e.home).brain, 'skills/hello/SKILL.md'),
+    skill('ws/website-saas', '挪走了'),
+  )
+  expect(await blocked()).toEqual([404, 'pages_unreadable'])
+  rmSync(join(raindownPaths(b.e.home).brain, 'skills/hello'), { recursive: true })
+  expect(await blocked()).toEqual([404, 'pages_unreadable'])
+})
+
+test('先认领取归属、重发和权限，才去查固定的页还在不在', async () => {
+  const b = await start()
+  const task = await b.open({ owner_sign_off: true })
+  const claim_id = await b.claim(BOT2, task)
+  for (const id of [BOOK, TERMS]) await b.read(BOT2, id, task)
+  // 查过历史要再认一次身份，从认了几次看得出查没查。
+  let seen = 0
+  b.hook.run = async () => {
+    seen += 1
+  }
+  const count = async (n: number, claim: string) => {
+    seen = 0
+    const r = await b.send(n, task, claim)
+    return [r.status, seen]
+  }
+  const [, fresh] = await count(BOT2, claim_id)
+  expect(b.e.types(task)).toContain('task.submitted')
+  const [again, resent] = await count(BOT2, claim_id)
+  const [, stranger] = await count(BOT, claim_id)
+  expect(again).toBe(200)
+  expect([resent, stranger]).toEqual([(fresh as number) - 1, (fresh as number) - 1])
 })

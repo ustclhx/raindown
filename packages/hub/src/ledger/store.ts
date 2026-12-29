@@ -1661,9 +1661,13 @@ function createStore(
       },
     )
 
+  /** 暂停着的是在等它来取，不计时。 */
+  const pastDue = (claim: ClaimRow, at: number): boolean =>
+    claim.paused_at === null && claim.due_at !== null && at >= Date.parse(claim.due_at)
+
   /**
    * 领取到了截止就该先记到期（add-role-claims D11），不能再接手或上报；按请求到达的时刻判（add-conversation D2）。
-   * 暂停着的是在等它来取，不计时。上报没另记到达时刻的不判：以前的账本不核这一条，重放要照样收。
+   * 上报没另记到达时刻的不判：以前的账本不核这一条，重放要照样收。
    */
   function overdueProblem(
     draft: EventDraftOf<'task.reclaimed' | 'task.submitted' | 'task.blocked' | 'task.failed'>,
@@ -1674,9 +1678,7 @@ function createStore(
     const wrong = arrivalProblem(draft.payload, ts)
     if (wrong !== null) return invalidEvent(wrong)
     if (draft.type !== 'task.reclaimed' && draft.payload.arrived_at === undefined) return null
-    return claim.paused_at === null &&
-      claim.due_at !== null &&
-      arrivalOf(draft.payload, ts) >= Date.parse(claim.due_at)
+    return pastDue(claim, arrivalOf(draft.payload, ts))
       ? wrongState(status, draft.type, '领取已到截止时间，要先记到期')
       : null
   }
@@ -1797,6 +1799,8 @@ function createStore(
         const { claim_id, id, version, content } = draft.payload
         if (claim?.claim_id !== claim_id || parseRoleActor(claim.claimant) === null)
           return invalidEvent('读取记录要属于这张任务当前有效的角色领取')
+        if (pastDue(claim, Date.parse(ts)))
+          return wrongState(status, draft.type, '领取已到截止时间，要先记到期')
         const events = taskEventsOf(taskId, bound)
         const page = mustRead(knowledgeIn(events)).find((p) => p.id === id)
         if (page?.version !== version || page.content !== content)

@@ -814,6 +814,11 @@ const pagesLost = (ids: readonly string[]): Result<never> =>
     { pages: ids },
   )
 
+/** 领取、重发、权限都过了，是一份新结果：先去查这几页的内容还在不在，再从头判一遍。 */
+interface PagesToCheck {
+  pages: readonly PinnedPage[]
+}
+
 /** 做法编出的交付要求固定进任务；保存以后才登记的密钥在这里拦。 */
 function pinnedSpec(
   made: PinnedPlaybook['deliverable'],
@@ -1708,10 +1713,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         caller: Caller
         entries: ReadonlySet<string>
         settle: SettleFn | null
-        /** 固定的做法和必读页里，内容已不在仓库的。 */
-        lost: readonly string[]
+        /** 固定的做法和必读页里，内容已不在仓库的；还没查过为 null。 */
+        lost: readonly string[] | null
       } & Arrival,
-    ): Result<DeliveryReportData>
+    ): Result<DeliveryReportData> | PagesToCheck
   } = {
     async createTask(body, opts) {
       let { caller } = opts
@@ -2513,7 +2518,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!active() || stale()) return inactive()
       if (!canReport) return notRunning()
       if (!permitted.ok) return permitted
-      if (opts.lost.length > 0) return pagesLost(opts.lost)
+      if (caller.kind === 'role') {
+        const pages = mustRead(knowledgeIn(events))
+        if (opts.lost === null && pages.length > 0) return { pages }
+        if (opts.lost !== null && opts.lost.length > 0) return pagesLost(opts.lost)
+      }
       const verdict = verdictBy(events, actor, report.did)
       if (verdict.kind === 'invalid') return wrongField('did', verdict.message)
       // 使用者自己交的：补的就是他的话，不用再给他看一遍。
@@ -2964,13 +2973,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const task = deliveryTask(id, caller)
     return task.ok ? hooks.prepareSettle(task.data) : undefined
   }
-  /** 角色交结果时要核还在不在的几页；别的上报、别人交的、看不到任务的都不核。 */
-  const readyPages = (id: string, body: unknown, caller: Caller) => {
-    if (caller.kind !== 'role' || (body as { status?: unknown } | null)?.status !== 'ready')
-      return []
-    const created = deliveryTask(id, caller).ok ? ledger.latestTaskEvent(id, 'task.created') : null
-    return created === null ? [] : mustRead(knowledgeIn([created]))
-  }
   // 所有失败都经同一个出口：说明与详情里的登记值和疑似密钥换成标记后再返回。
   const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
   return {
@@ -3001,33 +3003,37 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ]
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
       const settle = await settleOf(id, body, opts.caller)
-      const pages = readyPages(id, body, opts.caller)
-      const lost = await lostPinnedPages(o.home, pages)
-      if ((ids.length > 0 || settle !== undefined || pages.length > 0) && opts.confirm) {
-        const same = await opts.confirm()
-        if (!same.ok) {
-          // 读不出角色文件的，说法与下面同步段里的一样：写明可以原样重交。
-          const now = callerNow(opts.caller, RESEND_LATER)
-          return now.ok ? same : now
-        }
-      }
-      // 从这里到写入没有等待。之后的判定、结算和回执里的数量都按此刻的身份。
-      const fresh = callerNow(opts.caller, RESEND_LATER)
-      if (!fresh.ok) return fresh
-      const caller = fresh.data
-      // 条目是按之前的权限读的，权限变了就不能拿来核对。
-      if (
-        ids.length > 0 &&
-        caller.kind === 'role' &&
-        opts.caller.kind === 'role' &&
-        !sameReadScope(caller.principal, opts.caller.principal)
-      ) {
-        return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
-      }
       const at = opts.at === undefined ? {} : { at: opts.at }
-      return hide(
-        service.report(id, body, { caller, entries, settle: settle ?? null, lost, ...at }),
-      )
+      /** 从头判一遍。`waited`：刚等待过，先再核一次交的人。 */
+      const judge = async (lost: readonly string[] | null, waited: boolean) => {
+        if (waited && opts.confirm) {
+          const same = await opts.confirm()
+          if (!same.ok) {
+            // 读不出角色文件的，说法与下面同步段里的一样：写明可以原样重交。
+            const now = callerNow(opts.caller, RESEND_LATER)
+            return now.ok ? same : now
+          }
+        }
+        // 从这里到写入没有等待。之后的判定、结算和回执里的数量都按此刻的身份。
+        const fresh = callerNow(opts.caller, RESEND_LATER)
+        if (!fresh.ok) return fresh
+        const caller = fresh.data
+        // 条目是按之前的权限读的，权限变了就不能拿来核对。
+        if (
+          ids.length > 0 &&
+          caller.kind === 'role' &&
+          opts.caller.kind === 'role' &&
+          !sameReadScope(caller.principal, opts.caller.principal)
+        ) {
+          return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
+        }
+        return service.report(id, body, { caller, entries, settle: settle ?? null, lost, ...at })
+      }
+      const first = await judge(null, ids.length > 0 || settle !== undefined)
+      if (!('pages' in first)) return hide(first)
+      const second = await judge(await lostPinnedPages(o.home, first.pages), true)
+      if ('pages' in second) return fail('failure', 'internal_error', '固定的页没有核对完')
+      return hide(second)
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),
