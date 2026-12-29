@@ -123,6 +123,30 @@ describe('核人', () => {
       expect(make(over).definition).not.toBeNull()
     })
 
+  test('候补换不上的也先提醒：没登记模型、和做另一份的同一个模型、后面要核它', () => {
+    const cases: [string, Partial<StaffContext>, string][] = [
+      ['没登记模型', { roles: change('ee', { model: undefined }) }, 'writer model_missing ee'],
+      [
+        '和另一份同一个模型',
+        { roles: change('ee', { model: 'model-aa' }) },
+        'writer model_same ee,aa',
+      ],
+      ['后面要核它', { posts: { ...POSTS, lead: ['cc', 'dd'] } }, 'lead same_person dd'],
+      [
+        '和核它的同一个模型',
+        {
+          posts: { ...POSTS, writer: ['aa', 'bb'], lead: ['cc', 'ee'], reviewer: ['dd'] },
+          roles: change('ee', { model: 'model-dd' }),
+        },
+        'lead model_same ee,dd',
+      ],
+    ]
+    for (const [what, over, want] of cases) {
+      expect([what, said(over).notes]).toEqual([what, expect.arrayContaining([want])])
+      expect([what, said(over).problems]).toEqual([what, []])
+    }
+  })
+
   test('候补不合适不挡开始，写在提醒里', () => {
     for (const roles of [
       change('ee', { workspaces: [] }),

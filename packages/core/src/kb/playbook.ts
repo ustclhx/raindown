@@ -174,6 +174,8 @@ export function parsePlaybook(skill: {
   const problems: PlaybookProblem[] = []
   const reads: PlaybookRead[] = []
   const description = skill.header.description.replace(/\s+/g, ' ').trim()
+  /** 描述截短以后什么都不剩的，用技能名。 */
+  const short = (max: number) => clip(description, max) || clip(skill.header.name, max)
   let opens: Playbook['opens'] = 'task'
   const done = (): Playbook => ({
     opens,
@@ -356,9 +358,22 @@ export function parsePlaybook(skill: {
       const kept = Object.fromEntries(Object.entries(field).filter(([k]) => known.includes(k)))
       if (isFieldType(field.type)) {
         const parsed = deliverableFieldSpec.safeParse(kept)
-        if (parsed.success)
-          gives.push({ ...parsed.data, ...(must === true ? { required: true as const } : {}) })
-        else addIssues(deliverableFieldSpec, kept, path)
+        if (parsed.success) {
+          const f = parsed.data
+          gives.push({ ...f, ...(must === true ? { required: true as const } : {}) })
+          if (
+            must === true &&
+            f.type === 'number' &&
+            f.integer &&
+            f.min !== undefined &&
+            f.max !== undefined &&
+            Math.ceil(f.min) > f.max
+          )
+            add(
+              path,
+              `${f.min} 到 ${f.max} 之间没有整数，这一项必填却填不了：改 min、max，或去掉 integer`,
+            )
+        } else addIssues(deliverableFieldSpec, kept, path)
         if (field.type === 'doc' && ++docs === DOC_FIELDS_MAX + 1)
           add(path, `长文（doc）最多 ${DOC_FIELDS_MAX} 项`)
       } else {
@@ -521,7 +536,7 @@ export function parsePlaybook(skill: {
     steps.push({
       id: STEP_MAIN,
       post: post ?? '',
-      goal: clip(description, FLOW_GOAL_MAX),
+      goal: short(FLOW_GOAL_MAX),
       kind: kind ?? '',
       gives: one.gives,
       reads: topReads,
@@ -659,8 +674,8 @@ export function parsePlaybook(skill: {
     ...done(),
     graph: {
       id: skill.header.name,
-      name: clip(description, FLOW_NAME_MAX),
-      use_when: clip(description, FLOW_USE_WHEN_MAX),
+      name: short(FLOW_NAME_MAX),
+      use_when: short(FLOW_USE_WHEN_MAX),
       steps,
       confirm: confirm ? { after: last.id, field: field as string } : null,
       result,

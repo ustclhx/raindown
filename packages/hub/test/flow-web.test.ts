@@ -5,6 +5,8 @@ import {
   readPrincipal,
   stepDeliverable,
 } from '@raindown/core'
+// @ts-expect-error 这个包没有类型
+import { JSDOM } from 'jsdom'
 import { createSourceService } from '../src/data/sources.ts'
 import type { RunView } from '../src/flows/types.ts'
 import { flowTask } from './basis-fixtures.ts'
@@ -370,4 +372,42 @@ test('升级前开始的：写明只能看，停得掉，别的都点不了', as
   await u.get(`/ui/runs/${id}`)
   expect((await u.post(decide(id, 'stop'), {})).status).toBe(303)
   expect(service.run(id)).toMatchObject({ data: { status: 'stopped', offers: [] } })
+})
+
+const script = await Bun.file(new URL('../src/ui/static/app.js', import.meta.url)).text()
+
+test('自动刷新：选着字、刚交了在等回应时不刷；从缓存返回时恢复', async () => {
+  const { u } = await setup()
+  const { html } = await u.get(`/ui/runs/${RUNS.your_turn}`)
+  const { window } = new JSDOM(html, {
+    url: 'http://127.0.0.1/ui/runs/x',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  })
+  const every: (() => void)[] = []
+  window.setInterval = (run: () => void) => every.push(run)
+  let reloads = 0
+  window._virtualConsole.removeAllListeners('jsdomError')
+  window._virtualConsole.on('jsdomError', (error: Error) => {
+    if (/navigation/i.test(error.message)) reloads++
+    else throw error
+  })
+  window.eval(script)
+  const tick = () => {
+    const before = reloads
+    for (const run of every) run()
+    return reloads > before
+  }
+  const { document } = window
+  expect(tick()).toBe(true)
+  document.getSelection().selectAllChildren(document.querySelector('main p'))
+  expect(tick()).toBe(false)
+  document.getSelection().removeAllRanges()
+  expect(tick()).toBe(true)
+  const form = document.querySelector('main form[method="post"]')
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  expect(tick()).toBe(false)
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }))
+  expect(tick()).toBe(true)
+  window.close()
 })

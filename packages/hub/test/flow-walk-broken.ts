@@ -7,7 +7,7 @@ const BREAKS: Break<WalkRule>[] = [
     rule: '该走的没走',
     what: '交了结果，下一步没有一起写',
     edits: [
-      ['flows/service.ts', 'return ok(draftsNow(facts, roles, made.data, when))', 'return ok([])'],
+      ['flows/service.ts', 'return ok(draftsNow(facts, roles, policy, when))', 'return ok([])'],
     ],
   },
   {
@@ -274,8 +274,8 @@ const BREAKS: Break<WalkRule>[] = [
     edits: [
       [
         'flows/service.ts',
-        'if (made.ok && !stuck(run_id)) continue',
-        'if (made.ok && (!stuck(run_id) || factsOf(run_id)?.unreadable)) continue',
+        'if (made.ok && !stuck(run_id, made.data.lost)) continue',
+        'if (made.ok && (!stuck(run_id, made.data.lost) || factsOf(run_id)?.unreadable)) continue',
       ],
     ],
   },

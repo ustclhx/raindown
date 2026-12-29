@@ -1,13 +1,14 @@
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { rmSync } from 'node:fs'
+import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   editWorkspaceItem,
+  git,
   raindownPaths,
   readWorkspaceItemsSync,
   type WorkspaceItemEdit,
 } from '@raindown/core'
-import { writeText } from '../../core/test/helpers.ts'
+import { normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { knowledgeIn } from '../src/ledger/page-reads.ts'
 import { type FlowHub, flowBench, flowPage, makeAndCheck, pageStep } from './flow-hub-fixtures.ts'
 import { setPosts } from './flow-page-fixtures.ts'
@@ -169,6 +170,82 @@ test('看过以后必读页变了：不开；照现在的样子再点就开', as
   expect(codeOf(await go(await look()))).toBe('ok')
 })
 
+test('看过以后适用的规范新加了、改了：不开；照现在的样子再点就开', async () => {
+  const h = await fresh()
+  const page = makeAndCheck('aa', 'bb')
+  await h.prepare(APP, page)
+  const look = async () => must(await h.service.preview(APP, page.id)).seen
+  const norm = async (body: string) => {
+    writeKbFile(h.home, 'norms/tidy.md', normHeaderOf(), `${body}\n`)
+    await commitAll(h.home)
+  }
+  const go = (seen: string) =>
+    h.runtime.startRun({
+      ...{ workspace: APP, page: page.id, by: { kind: 'user' } },
+      ...{ ask: '做一份', key: 'k-1', seen },
+    })
+  for (const change of ['新加的一条', '改过的一条']) {
+    const old = await look()
+    await norm(change)
+    expect(codeOf(await go(old))).toBe('flow_changed')
+  }
+  expect(codeOf(await go(await look()))).toBe('ok')
+})
+
+test('同一个重发号换了一版再来：带了看过的版本就报冲突、写明原来那次；不带的照旧返回原来那次', async () => {
+  const h = await fresh()
+  const page = makeAndCheck('aa', 'bb')
+  await h.prepare(APP, page)
+  const look = async () => must(await h.service.preview(APP, page.id)).seen
+  const seen = await look()
+  /** 直接开始和建任务两条路，用的是同一个比对。 */
+  const ways = [
+    async (over: { seen?: string }) => {
+      const r = await h.runtime.startRun({
+        ...{ workspace: APP, page: page.id, by: { kind: 'user' } },
+        ...{ ask: '做一份', key: 'k-1', ...over },
+      })
+      return r.ok ? r.data : [r.error.code, r.error.details]
+    },
+    async (over: object) => {
+      const { body } = await h.user('POST', '/v1/delivery-tasks', {
+        ...{ workspace: APP, owner: 'user', playbook: page.id },
+        ...{ goal: '做一份', idempotency_key: 'k-1', ...over },
+      })
+      return body.ok ? body.data : [body.error.code, body.error.details]
+    },
+  ] as const
+  const first = (await ways[0]({ seen })) as { run_id: string }
+  const same = { run_id: first.run_id, created: false }
+  setPosts(h.home, APP, { checker: ['cc'] })
+  const now = await look()
+  for (const go of ways) {
+    expect(await go({ seen: now })).toEqual(['idempotency_conflict', { run_id: first.run_id }])
+    expect([await go({}), await go({ seen })]).toEqual([same, same])
+  }
+  // 运行不支持的先说，不因为开过就当成功。
+  const [code] = (await ways[1]({ assignee: 'aa' })) as [string]
+  expect(code).toBe('invalid_arguments')
+  expect(h.store.flowRuns({ workspace: APP })).toHaveLength(1)
+})
+
+test('同号先建过普通任务，再拿来开运行：报冲突，不返回那张任务', async () => {
+  const h = await fresh()
+  const page = makeAndCheck('aa', 'bb')
+  await h.prepare(APP, page)
+  const { seen } = must(await h.service.preview(APP, page.id))
+  const open = (over: object) =>
+    h.user('POST', '/v1/delivery-tasks', {
+      ...{ workspace: APP, owner: 'user' },
+      ...{ goal: '做一份', idempotency_key: 'k-1', ...over },
+    })
+  const plain = (await open({})).body.data.task.id
+  expect((await open({})).body.data.task.id).toBe(plain)
+  for (const over of [{ playbook: page.id }, { playbook: page.id, seen }])
+    expect((await open(over)).body.error?.code).toBe('idempotency_conflict')
+  expect(h.store.flowRuns({ workspace: APP })).toEqual([])
+})
+
 test('途中取不到新快照：结果照收，下一步照建，带的仍是开始时固定的', async () => {
   const h = await withTerms()
   const run = await h.start(APP, reading())
@@ -231,4 +308,64 @@ test('换给别人又换回来：重新领了没重读就交被退，写明缺�
   expect(h.seatOf(run, 'make')).toMatchObject({ state: 'open', round: 2 })
   await readAgain()
   expect(h.seatOf(run, 'make')).toMatchObject({ state: 'submitted', round: 2 })
+})
+
+/** 把固定的做法页正文从历史里拿掉（目录还在），返回放回去的办法。 */
+async function loseBody(h: FlowHub, id: string) {
+  const { brain } = raindownPaths(h.home)
+  const oid = (await git(brain, ['rev-parse', `HEAD:skills/${id}/SKILL.md`])).stdout.trim()
+  const at = join(brain, '.git', 'objects', oid.slice(0, 2), oid.slice(2))
+  renameSync(at, `${at}.away`)
+  return () => renameSync(`${at}.away`, at)
+}
+
+for (const how of ['领这一张', '领下一件'] as const)
+  test(`固定的正文没了，${how}：领不到，当场停下写明是哪一页，重启后也一样；放回去又接着走`, async () => {
+    const h = await fresh({ inbox: true })
+    const run = await h.start(APP, makeAndCheck('aa', 'bb'))
+    const task = h.taskOf(run, 'make')
+    const back = await loseBody(h, 'make-and-check')
+    const claim = () =>
+      h.as(
+        'aa',
+        'POST',
+        how === '领这一张' ? `/v1/tasks/${task}/claim` : '/v1/tasks/claim-next',
+        {},
+      )
+    const told = await claim()
+    expect(told.body.data?.task ?? null).toBeNull()
+    expect(h.store.activeClaim(task)).toBeNull()
+    expect(h.view(run).pauses[0]?.message).toContain('知识库历史里没有开始时的那一版')
+    const again = await h.restart()
+    expect(again.view(run).pauses[0]?.message).toContain('skills/make-and-check')
+    back()
+    await again.runtime.sweep()
+    expect(again.view(run).pauses).toEqual([])
+    await again.submit(run, 'make')
+  })
+
+test('知识库这一刻读不到：领取和交都请他稍后再来，什么也不记；读得到了照常', async () => {
+  const h = await fresh({ inbox: true })
+  const run = await h.start(APP, makeAndCheck('aa', 'bb'))
+  const task = h.taskOf(run, 'make')
+  const { brain } = raindownPaths(h.home)
+  const away = () => renameSync(join(brain, '.git'), join(brain, '.git-away'))
+  const back = () => renameSync(join(brain, '.git-away'), join(brain, '.git'))
+  const seq = h.store.seq()
+  away()
+  for (const path of [`/v1/tasks/${task}/claim`, '/v1/tasks/claim-next'])
+    expect((await h.as('aa', 'POST', path, {})).body.error).toMatchObject({
+      ...{ code: 'hub_busy', retryable: true },
+    })
+  await h.runtime.sweep()
+  expect(h.store.seq()).toBe(seq)
+  back()
+  await h.good(h.claimTask('aa', task))
+  const held = h.store.seq()
+  away()
+  const sent = await h.report('aa', task, h.readyBody(run, 'make', 'aa'))
+  expect(sent.body.error).toMatchObject({ code: 'hub_busy', retryable: true })
+  expect(h.store.seq()).toBe(held)
+  back()
+  await h.good(h.report('aa', task, h.readyBody(run, 'make', 'aa')))
 })

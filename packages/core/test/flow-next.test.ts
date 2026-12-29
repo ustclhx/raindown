@@ -955,7 +955,9 @@ describe('结束', () => {
     expect(w.clone().decide(swap('make', 1, 'bb'))).toContain('读不到这一步要读的 internal/rules')
     w.lost = ['internal/rules']
     w.settle()
-    expect(w.state().pauses).toEqual([{ reason: 'person_unfit', step: 'make', seat: 1 }])
+    expect(w.state().pauses).toEqual([
+      { reason: 'person_unfit', step: 'make', seat: 1, lost_page: 'internal/rules' },
+    ])
     expect(w.decide(swap('make', 1, 'dd'))).toContain('只能停掉')
     pass(w.decide({ op: 'stop' }))
     expect(w.ended).toBe('stopped')

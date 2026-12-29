@@ -4,6 +4,7 @@ import {
   type FlowEventType,
   type FlowInput,
   type FlowMissing,
+  flowVersionOf,
   isOwnerStep,
   type RunPinned,
   roleActor,
@@ -71,7 +72,7 @@ export const startedDraft = (
     run_id,
     {
       flow_id: definition.id,
-      version: '0'.repeat(16),
+      version: flowVersionOf(definition),
       definition,
       pinned: pinnedOf(definition),
       by: { kind: 'user' },

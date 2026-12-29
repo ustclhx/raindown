@@ -1,12 +1,13 @@
-import type {
-  BriefExtra,
-  Caller,
-  ClaimView,
-  NormalizedField,
-  Principal,
-  ProtocolErrorCode,
-  Result,
-  TaskView,
+import {
+  type BriefExtra,
+  type Caller,
+  type ClaimView,
+  type NormalizedField,
+  ok,
+  type Principal,
+  type ProtocolErrorCode,
+  type Result,
+  type TaskView,
 } from '@raindown/core'
 import type { EventInput } from '../ledger/store.ts'
 
@@ -40,6 +41,11 @@ export interface DeliveryHooks {
    * 就是此刻。不能省：转手时漏传，类型检查就报错。
    */
   refuse(task: TaskView, role: Principal, act: HookAct, at: number | undefined): HookRefusal | null
+  /**
+   * 角色来领之前先异步核好的：带编号的是那一张，领下一件的 `task` 是 null。核出来不能领就返回原因；领不领得到仍由
+   * 后面的同步段定。
+   */
+  prepareClaim?(role: Principal, task: TaskView | null): Promise<Result<unknown>>
   /**
    * 领到任务和之后重读说明时，往里加的一段；没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
    * `room` 是目标、上下文和约定都放好以后，整包还剩多少字节：返回的对象按紧凑 JSON 算，先缩能缩的
@@ -91,6 +97,13 @@ export function joinDeliveryHooks(...parts: readonly DeliveryHooks[]): DeliveryH
   return {
     beforeTasks: (caller, at) => firstOf(parts, (p) => p.beforeTasks(caller, at)),
     refuse: (task, role, act, at) => firstOf(parts, (p) => p.refuse(task, role, act, at)),
+    async prepareClaim(role, task) {
+      for (const p of parts) {
+        const made = await p.prepareClaim?.(role, task)
+        if (made?.ok === false) return made
+      }
+      return ok(null)
+    },
     briefExtra: (task, claim, room) => firstOf(parts, (p) => p.briefExtra(task, claim, room)),
     async prepareSettle(task) {
       for (const p of parts) {

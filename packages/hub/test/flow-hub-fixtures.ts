@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import {
   type FlowDefinition,
   type FlowWorkStep,
+  flowVersionOf,
   isOwnerStep,
   type KnowledgeSnapshots,
   kbReaderOfRole,
@@ -213,9 +214,10 @@ function startedWithLimits(
     const over = limits()
     if (over === undefined || e.type !== 'flow.started') return e
     const { definition } = e.payload as { definition: FlowDefinition }
+    const tight = { ...definition, limits: over }
     return {
       ...e,
-      payload: { ...e.payload, definition: { ...definition, limits: over } },
+      payload: { ...e.payload, definition: tight, version: flowVersionOf(tight) },
     } as EventInput
   }
   const withTaskSnapshot: LedgerStore['withTaskSnapshot'] = (id, fn) =>
@@ -292,6 +294,8 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     credentials,
     entry,
     approvalUrl: testApprovalUrl,
+    runs: runtime,
+    knowledge,
   })
   const reactor = o.inbox
     ? createInboxReactor({

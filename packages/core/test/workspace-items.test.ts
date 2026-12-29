@@ -94,6 +94,19 @@ describe('逐项读', () => {
     expect(read(home).problems).toEqual([{ section: 'posts', item: 'writer', message }])
   })
 
+  test('开关里引用了自己：只坏那一项，别的岗位、开关、总入口照常，也还能改别的', async () => {
+    const home = await homeWith({
+      'demo-app': FILE.replace('playbooks:\n', 'playbooks:\n  example: &self [*self]\n'),
+    })
+    const r = read(home)
+    expect(r.playbooks).toEqual({ 'daily-check': { auto: AT } })
+    expect(r.problems.map((p) => [p.section, p.item])).toEqual([['playbooks', 'example']])
+    expect(readWorkspaceEntrySync(home, 'ws/demo-app')?.entry?.role).toBe('demo-bot')
+    const edit = { section: 'posts', item: 'writer', next: ['cc'] } as const
+    const saved = await saveWorkspaceItem(home, 'ws/demo-app', edit, r.version, () => ok(null))
+    expect(saved).toMatchObject({ ok: true, data: { posts: { writer: ['cc'] } } })
+  })
+
   test('一次读全部项目；写坏了整份读不出来的不在里面', async () => {
     const home = await homeWith({ 'demo-app': FILE, 'demo-bad': 'id: [' })
     writeWorkspace(home, 'demo-two', {
@@ -140,6 +153,31 @@ describe('改一项', () => {
     for (const line of FILE.split('\n')) expect(more).toContain(line)
     const less = editWorkspaceItem(more, { section: 'posts', item: 'lead', next: null })
     expect(less).toBe(FILE)
+  })
+
+  test('去掉只剩的一项：写在别处的注释都还在，再加回来也行', () => {
+    const text = FILE.replace('  reviewer: [dd]\n', '  # 复核的还没定\n')
+    const less = editWorkspaceItem(text, { section: 'posts', item: 'writer', next: null }) ?? ''
+    for (const kept of ['# 写稿的', '# 复核的还没定', '# 总入口', '# 每天看一次'])
+      expect(less).toContain(kept)
+    expect(less).not.toContain('先甲后乙')
+    const again = editWorkspaceItem(less, { section: 'posts', item: 'lead', next: ['cc'] }) ?? ''
+    expect(again).toContain('lead: [cc]')
+    for (const kept of ['# 写稿的', '# 复核的还没定']) expect(again).toContain(kept)
+  })
+
+  test.each<[string, WorkspaceItemEdit, string]>([
+    ['重复的人', { section: 'posts', item: 'maker', next: ['aa', 'aa'] }, '只能写一次'],
+    ['没有人', { section: 'posts', item: 'maker', next: [] }, '至少写一个'],
+    ['岗位名不对', { section: 'posts', item: 'Bad Name', next: ['aa'] }, ''],
+    ['不是时刻', { section: 'playbooks', item: 'daily-check', next: { auto: '明天' } }, '时刻'],
+  ])('%s：不存，写明为什么，文件没动', async (_, edit, why) => {
+    const home = await homeWith({ 'demo-app': FILE })
+    const { version } = read(home)
+    const r = await saveWorkspaceItem(home, 'ws/demo-app', edit, version, () => ok(null))
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
+    expect(r.ok ? '' : r.error.message).toContain(why)
+    expect(read(home).text).toBe(FILE)
   })
 
   test('一样的不动；两段都没写过的文件，加在后面', () => {

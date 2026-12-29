@@ -117,6 +117,11 @@ export function checkPeople(
         noModel(s, a, false)
         for (const b of place.who.slice(i + 1)) sameModels(s, a, b, false)
       })
+    if (place.different_models)
+      for (const id of place.backup ?? []) {
+        noModel(s, id, true)
+        for (const b of place.who) sameModels(s, id, b, true)
+      }
     for (const { id, backup } of everyone(s)) {
       for (const [other, theirs] of earlier(s.not_by))
         if (theirs.includes(id))
@@ -136,6 +141,7 @@ export function checkPeople(
       }
     }
   }
+  checkReplacements()
   checkReaders()
   return { problems, notes }
 
@@ -160,6 +166,29 @@ export function checkPeople(
       a === b ? [a] : [a, b],
       backup,
     )
+  }
+
+  /** 前面那步的候补，换上以后也要和核它的人合得来。 */
+  function checkReplacements() {
+    for (const s of works) {
+      const { who } = placeOf(s)
+      for (const [other] of earlier(s.not_by))
+        for (const id of placeOf(other).backup ?? [])
+          if (who.includes(id))
+            add(
+              other,
+              'same_person',
+              `${name(id)} 后面要做「${s.goal}」，不能自己核自己，换一个`,
+              [id],
+              true,
+            )
+      for (const [other] of earlier(s.other_model))
+        for (const id of placeOf(other).backup ?? []) {
+          noModel(other, id, true)
+          for (const b of who)
+            if (b !== id || !s.not_by?.includes(other.id)) sameModels(other, id, b, true)
+        }
+    }
   }
 
   /** 有人能读外部内容，收到他东西的每一步的人都要能读；退回也会把意见带过去。 */

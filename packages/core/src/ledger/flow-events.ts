@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { canonicalJson } from '../deliverables/version.ts'
 import { flowDecisionWith, flowPauseShapes } from '../flows/decision.ts'
 import { legacyFlowDefinition } from '../flows/legacy.ts'
 import { flowAsk, flowDefinition } from '../flows/schema.ts'
@@ -17,9 +19,11 @@ import { STORED_IDEMPOTENCY_KEY_MAX } from './task.ts'
 const digest = z.string().regex(/^[0-9a-f]{16}$/, '应为 16 位小写十六进制')
 /** 定义的编号：规范 JSON 的 SHA-256 前 16 位；升级前的是定义文件原文的。 */
 export const flowVersion = digest.meta({ description: '固定的定义的 SHA-256 前 16 位' })
-/** 开始的人看到的是哪一版：各页版本加岗位名单的摘要。 */
+export const flowVersionOf = (definition: unknown): string =>
+  createHash('sha256').update(canonicalJson(definition)).digest('hex').slice(0, 16)
+/** 开始的人看到的是哪一版：各页版本、岗位名单和适用规范的摘要。 */
 export const flowSeen = digest.meta({
-  description: '你看到的是哪一版（做法、必读页和用到的岗位）；和此刻的不一样就不开',
+  description: '你看到的是哪一版（做法、必读页、适用的规范和用到的岗位）；和此刻的不一样就不开',
 })
 
 /** 自己开始的号都用这个开头；本人的号不能用它。 */
@@ -29,6 +33,11 @@ export const flowPlanned = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, '计划时刻应为 YYYY-MM-DDTHH:MM')
   .meta({ description: '计划时刻，这台电脑的本地时间' })
+/** 日历上真有这一天、钟点在一天之内；夏令时跳过的钟点也算，它要记成没开成。 */
+export const plannedExists = (planned: string): boolean => {
+  const at = Date.parse(`${planned}:00Z`)
+  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(planned)
+}
 /** 同一页在一个计划时刻的号；开始和没开成合计只有一条。 */
 export const everyKey = (page: string, planned: string): string =>
   `${EVERY_KEY_PREFIX}${page}:${planned}`

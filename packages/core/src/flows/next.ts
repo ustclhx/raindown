@@ -413,6 +413,12 @@ function fillIn(s: Survey, backup: Map<Seat, string>): void {
   }
 }
 
+/** 停因里记下是哪一页没了：之后同步读的几处按它说原因，不用再核一次。 */
+const lostPage = (run: RunFacts, step: string): { lost_page?: string } => {
+  const lost = pagesOfStep(run.pages, step).find((page) => run.lost.includes(page.id))
+  return lost === undefined ? {} : { lost_page: lost.id }
+}
+
 function survey(walk: Walk, now: number): Survey {
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
@@ -460,7 +466,10 @@ function survey(walk: Walk, now: number): Survey {
   for (const step of walk.steps)
     for (const seat of step.seats)
       if ((seat.state !== 'waiting' || turn.has(step)) && !canCome(s, step, seat))
-        pauses.push({ reason: 'person_unfit', step: step.id, seat: seat.seat })
+        pauses.push({
+          ...{ reason: 'person_unfit', step: step.id, seat: seat.seat },
+          ...lostPage(walk.run, step.id),
+        })
   s.pauses = pauses
   return s
 }

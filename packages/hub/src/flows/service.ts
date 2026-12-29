@@ -15,13 +15,13 @@ import {
   FLOW_UNREADABLE,
   type FlowDecision,
   type FlowPause,
-  type FlowStartedBy,
   fail,
   flowAsk,
   flowDecision,
   flowPersonName,
   flowPersonTag,
   flowSeats,
+  flowVersionOf,
   gonePinnedPages,
   graphPeople,
   isTerminalStatus,
@@ -73,6 +73,7 @@ import { spokenSecret } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { isReservedIdempotencyKey, taskKeyPrefix } from '../ledger/task-rules.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
+import { type PriorStart, sameStart } from './again.ts'
 import { flowDrafts, swapDraft } from './apply-moves.ts'
 import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
@@ -123,7 +124,7 @@ export interface FlowRuntime {
   service: FlowService
   startRun: FlowService['startRun']
   /** 这个项目里这个号（存下来的样子）开过的那一次；没有是 null。 */
-  startedWith(workspace: string, key: string): { run_id: string; page: string; ask: string } | null
+  startedWith(workspace: string, key: string): PriorStart | null
   /** 该自己开始而没开成的记一条；同一个计划时刻已经记过没开成的，返回原来那条。 */
   recordMissed(missed: RunMissed): Result<{ seq: number }>
   /** 这一页在这个项目用到的全部人，含候补；开成普通任务的页是它写的那个岗位。 */
@@ -201,6 +202,7 @@ const badInput = (error: z.ZodError): Result<never> =>
 interface People extends Omit<ReturnType<typeof readPrincipalsNow>, 'principals'> {
   roles: readonly Principal[]
 }
+type StartedPayload = Extract<EventOf<'flow.started'>['payload'], { pinned: unknown }>
 const nothing = (m: Moves): boolean =>
   m.finish === null &&
   [m.create, m.rework, m.backup, m.cancel, m.clear, m.pause].every((x) => x.length === 0)
@@ -220,8 +222,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   /** 这几个人里读不出来的，要修哪几处；都读得出是空的。 */
   const unreadableOf = ({ unreadable, whole }: People, ids: readonly string[]): string[] =>
     whole !== null ? [whole] : [...new Set(ids.flatMap((id) => unreadable.get(id) ?? []))]
-  /** 每次运行固定的页里，历史中已经没有的；推进之前异步核过记在这里，同步读的几处用上一次核的。 */
-  const lost = new Map<string, readonly string[]>()
   const readFacts = (run_id: string, pending?: FlowPending) => {
     const facts = ledger.flowFacts(run_id, pending)
     return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact) }
@@ -238,10 +238,11 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     same.runs.set(run_id, facts)
     return facts
   }
+  /** `lost`：刚核过、历史里已经没有的页；没有核的按停因里记着的。 */
   const factsOf = (
     run_id: string,
     people: People = peopleNow(),
-    pending?: FlowPending,
+    { pending, lost }: { pending?: FlowPending; lost?: readonly string[] } = {},
   ): (RunFacts & LedgerRunFacts) | null => {
     const facts = pending === undefined ? sharedFacts(run_id) : readFacts(run_id, pending)
     if (facts === null) return null
@@ -250,24 +251,24 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       ...facts,
       roles: people.roles,
       pages: stepPages(home, facts.pinned),
-      lost: lost.get(run_id) ?? [],
+      lost:
+        lost ??
+        (ledger.flowRun(run_id)?.pauses ?? []).flatMap((p) =>
+          p.reason === 'person_unfit' && p.lost_page !== undefined ? [p.lost_page] : [],
+        ),
       ...(unreadable.length > 0 ? { unreadable } : {}),
     }
   }
   const startedOf = (row: FlowRunRow) =>
     ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
   /**
-   * 推进要用的，写之前异步读好；返回此刻的策略版本。固定的页暂时读不出来的，这一次不推进（F4）：不能当成丢了，
-   * 也不能当成还在。
+   * 推进要用的，写之前异步读好：此刻的策略版本，和固定的页里历史中已经没有的。暂时读不出来的，这一次不推进（F4）：
+   * 不能当成丢了，也不能当成还在。
    */
-  const prepare = async (run_id: string): Promise<Result<string>> => {
+  const prepare = async (run_id: string): Promise<Result<{ policy: string; lost: string[] }>> => {
     const facts = sharedFacts(run_id)
-    if (facts !== null) {
-      const gone = await gonePinnedPages(home, runPages(facts.pinned))
-      if (!gone.ok) return gone
-      lost.set(run_id, gone.data)
-    }
-    return ok(policiesAtCreate(home).version)
+    const gone = facts === null ? ok([]) : await gonePinnedPages(home, runPages(facts.pinned))
+    return gone.ok ? ok({ policy: policiesAtCreate(home).version, lost: gone.data }) : gone
   }
   const runGone = () => fail('failure', 'flow_run_not_found', '没有这次运行')
 
@@ -280,9 +281,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const id = `r-${randomBytes(8).toString('hex')}`
     return ledger.flowRun(id) === null ? id : newRunId()
   }
-
-  const byOf = (p: EventOf<'flow.started'>['payload']): FlowStartedBy =>
-    'by' in p ? p.by : { kind: 'user' }
 
   /** 升级前开始的一次（F10）：从账本直接读，不经过引擎。 */
   function legacySummary(row: FlowRunRow): RunSummary {
@@ -331,11 +329,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const facts = row === null ? null : factsOf(run_id, people)
     if (row === null || facts === null) return null
     const ended = row.ended_seq === null ? null : ledger.eventsAfter(row.ended_seq - 1, {}, 1)[0]
+    // 旧运行没有事实，到不了这里。
+    const { ask, by } = startedOf(row).payload as StartedPayload
     return runReader({
       ledger,
       facts,
-      ask: startedOf(row).payload.ask,
-      by: byOf(startedOf(row).payload),
+      ask,
+      by,
       ended_at: ended?.ts ?? null,
       now: now(),
     })
@@ -395,16 +395,23 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       pages: stepPages(home, { playbook, pages: reads, steps }),
     })
     const posts = [...new Set(graph.steps.map((s) => s.post))].sort()
+    const today = localDate(new Date(at))
+    const pinned = pinRun(snap, found.data, { workspace, today, creator })
     const seen = createHash('sha256')
       .update(
         canonicalJson([
           [playbook, ...reads].map((p) => [p.id, p.content]),
           posts.map((post) => [post, items.posts[post] ?? null]),
+          pinned.ok
+            ? Object.entries(pinned.data.steps).map(([step, { norms }]) => [
+                step,
+                pinned.data.norms.filter((n) => norms.includes(n.id)).map((n) => [n.id, n.digest]),
+              ])
+            : null,
         ]),
       )
       .digest('hex')
       .slice(0, 16)
-    const today = localDate(new Date(at))
     return ok({
       graph,
       playbook,
@@ -412,7 +419,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       seen,
       ...staffed,
       switches: items.playbooks[page] ?? {},
-      pinned: pinRun(snap, found.data, { workspace, today, creator }),
+      pinned,
     })
   }
 
@@ -438,7 +445,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       .find((e): e is EventOf<'flow.started'> => e.workspace === workspace)?.payload
     return prior === undefined
       ? null
-      : { run_id: prior.run_id, page: prior.flow_id, ask: prior.ask }
+      : {
+          ...{ run_id: prior.run_id, page: prior.flow_id, ask: prior.ask },
+          ...('seen' in prior ? { seen: prior.seen } : {}),
+        }
   }
 
   const startRun: FlowService['startRun'] = async (input) => {
@@ -451,6 +461,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     )
     if (!words.success) return badInput(words.error)
     const { ask } = words.data
+    const seen = 'seen' in input ? input.seen : undefined
     const actor = by.kind === 'user' ? USER_ACTOR : by.kind === 'entry' ? roleActor(by.role) : 'hub'
     const key = `${by.kind === 'entry' ? taskKeyPrefix(actor, 'relayed') : ''}${words.data.key}`
     if (by.kind === 'user' && (isReservedIdempotencyKey(key) || key.startsWith(EVERY_KEY_PREFIX)))
@@ -458,18 +469,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     if (secret(ask)) return hasSecret('开始时写的话')
     const none = noProject(home, workspace)
     if (none !== null) return none
-    /** 同一个重发号：整个请求都一样才是同一次，不然报错并说出原来是哪一次。 */
     const again = (): Result<{ run_id: string; created: boolean }> | null => {
       const prior = startedWith(workspace, key)
-      if (prior !== null && prior.page === page && prior.ask === ask)
-        return ok({ run_id: prior.run_id, created: false })
-      if (prior !== null)
-        return fail(
-          'failure',
-          'idempotency_conflict',
-          '这个重发号已经开过一次了，这次的内容不一样，没有开',
-          { run_id: prior.run_id },
-        )
+      if (prior !== null) return sameStart(prior, { page, ask, seen })
       return ledger.findTaskByIdempotencyKey(key) === null
         ? null
         : fail('failure', 'idempotency_conflict', '这个重发号已经建过一张任务，没有开', {
@@ -492,9 +494,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         by.kind === 'entry' ? { kind: 'role', workspaces: [] } : { kind: 'user' }
       const planned = planNow(snap, workspace, page, people, creator, at)
       if (!planned.ok) return planned
-      const { graph, definition, problems, pinned, seen, switches } = planned.data
-      if ('seen' in input && input.seen !== undefined && input.seen !== seen)
-        return fail('failure', 'flow_changed', '做法、必读页或岗位刚才变了，请看过现在的样子再开始')
+      const { graph, definition, problems, pinned, switches } = planned.data
+      if (seen !== undefined && seen !== planned.data.seen)
+        return fail(
+          'failure',
+          'flow_changed',
+          '做法、必读页、规范或岗位刚才变了，请看过现在的样子再开始',
+        )
       if (by.kind === 'entry' && !switchedOn(switches.entry, added.data))
         return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有让总入口用`)
       if (by.kind === 'every') {
@@ -528,10 +534,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           'flow_limit',
           `这个项目今天已经开了 ${used} 份活，这次要 ${seats} 份，超过一天 ${FLOW_SEATS_PER_DAY} 份了，明天再开`,
         )
-      const version = createHash('sha256')
-        .update(canonicalJson(definition))
-        .digest('hex')
-        .slice(0, 16)
       tx.append(
         [
           {
@@ -540,11 +542,11 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
             payload: {
               run_id,
               flow_id: page,
-              version,
+              version: flowVersionOf(definition),
               definition,
               pinned: pinned.data,
               by,
-              seen,
+              seen: planned.data.seen,
               ask,
               key,
             },
@@ -599,14 +601,15 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     if (d.op === 'rework' && secret(d.note)) return hasSecret('退回时写的话')
     if (run.legacy) return stopLegacy(run, d, seen)
     // 停掉不靠读知识库。
-    const made = d.op === 'stop' ? ok('') : await prepare(run_id)
+    const made = d.op === 'stop' ? ok(null) : await prepare(run_id)
     if (!made.ok) return made
+    const checked = made.data === null ? {} : { lost: made.data.lost }
     const written = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
       const at = snap.now
       const row = ledger.flowRun(run_id) as FlowRunRow
       const people = peopleNow()
       const { roles } = people
-      const facts = factsOf(run_id, people) as RunFacts & LedgerRunFacts
+      const facts = factsOf(run_id, people, checked) as RunFacts & LedgerRunFacts
       if (seen !== facts.seq)
         return fail('failure', 'flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
       // 换上的这一位可能不在这次运行用得到的人里：读不出来不等于不在了。
@@ -637,8 +640,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           user.push(swapDraft(ledger, facts.workspace, seat.task_id, to, at))
       }
       tx.append(user, { actor: USER_ACTOR, at })
-      const after = factsOf(run_id, people) as RunFacts & LedgerRunFacts
-      const next = draftsNow(after, roles, made.data, at)
+      const after = factsOf(run_id, people, checked) as RunFacts & LedgerRunFacts
+      const next = draftsNow(after, roles, made.data?.policy ?? '', at)
       if (next.length > 0) tx.append(next, { actor: 'hub', at })
       return ok(null)
     })
@@ -744,13 +747,14 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       const made = await prepare(run_id)
       return (outcome, when) => {
         if (!made.ok) return made
+        const { policy, lost } = made.data
         const people = peopleNow()
         const { roles } = people
         const role = roles.find((r) => roleActor(r.id) === ledger.activeClaim(task.id)?.claimant)
         if (outcome.kind === 'done') {
           if (role === undefined) return fail('failure', 'flow_paused', LATER)
           const reported = outcome.submission.model?.reported
-          const unfit = seatUnfit(factsOf(run_id, people) as RunFacts, when, {
+          const unfit = seatUnfit(factsOf(run_id, people, { lost }) as RunFacts, when, {
             step,
             seat,
             role,
@@ -760,9 +764,36 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           if (unfit !== null) return fail('failure', unfit.code, unfit.message)
         }
         const pending: FlowPending = { kind: 'report', task_id: task.id, outcome, at: when }
-        const facts = factsOf(run_id, people, pending) as RunFacts & LedgerRunFacts
-        return ok(draftsNow(facts, roles, made.data, when))
+        const facts = factsOf(run_id, people, { pending, lost }) as RunFacts & LedgerRunFacts
+        return ok(draftsNow(facts, roles, policy, when))
       }
+    },
+    async prepareClaim(role, task) {
+      const at = task === null ? null : flowBasisOf(task)
+      if (task !== null && at === null) return ok(null)
+      const runs =
+        at !== null
+          ? [at.run_id]
+          : running()
+              .filter((r) => !r.legacy)
+              .map((r) => r.run_id)
+              .filter((id) => waiting(id).seats.some((s) => s.who === role.id && !s.held))
+      for (const run_id of runs) {
+        if (ledger.isLegacyRun(run_id)) continue
+        const made = await prepare(run_id)
+        if (!made.ok) return made
+        const { lost } = made.data
+        if (lost.length === 0) continue
+        const moved = advance(run_id, made.data)
+        if (!moved.ok) return moved
+        const facts = factsOf(run_id, peopleWith(role), { lost })
+        if (at === null || task === null || facts === null) continue
+        const { step, seat } = at
+        const act = actOf(task.claim, role.id)
+        const stop = seatUnfit(facts, now(), { step, seat, role, act })
+        if (stop !== null) return fail('failure', stop.code, stop.message)
+      }
+      return ok(null)
     },
   }
 
@@ -777,22 +808,28 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   // ---------- 清扫 ----------
 
+  /** 按刚读好的往下走；没有可写的一条也不写。 */
+  const advance = (
+    run_id: string,
+    { policy, lost }: { policy: string; lost: readonly string[] },
+  ): Result<null> =>
+    ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
+      const people = peopleNow()
+      const facts = factsOf(run_id, people, { lost }) as RunFacts & LedgerRunFacts
+      const next = draftsNow(facts, people.roles, policy, snap.now)
+      if (next.length > 0) tx.append(next, { actor: 'hub', at: snap.now })
+      return ok(null)
+    })
+
   async function sweep(): Promise<void> {
-    const stuck = (run_id: string) => !nothing(nextMoves(factsOf(run_id) as RunFacts, now()))
+    const stuck = (run_id: string, lost: readonly string[]) =>
+      !nothing(nextMoves(factsOf(run_id, peopleNow(), { lost }) as RunFacts, now()))
     for (const { run_id, legacy } of ledger.flowRuns({ state: 'running' })) {
       if (legacy) continue
       try {
         const made = await prepare(run_id)
-        if (made.ok && !stuck(run_id)) continue
-        const r = made.ok
-          ? ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
-              const people = peopleNow()
-              const facts = factsOf(run_id, people) as RunFacts & LedgerRunFacts
-              const next = draftsNow(facts, people.roles, made.data, snap.now)
-              if (next.length > 0) tx.append(next, { actor: 'hub', at: snap.now })
-              return ok(null)
-            })
-          : made
+        if (made.ok && !stuck(run_id, made.data.lost)) continue
+        const r = made.ok ? advance(run_id, made.data) : made
         if (!r.ok) o.logger?.warn('工作流没能推进', { run_id, code: r.error.code })
       } catch (err) {
         o.logger?.warn('工作流没能推进', { run_id, error: String(err) })

@@ -31,7 +31,7 @@ import type { RoleCaller } from '../delivery/hooks.ts'
  * | `invalid_arguments` | 这一页不能用来开始；开始时的话、重发号是空的或太长；决定的写法不对，例如退回时没写话 |
  * | `invalid_flow` | 岗位、人选有要先处理的，或者放不下，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
  * | `norms_unclear` | 规范说不清，或者有要由角色核的；写明是哪一步、哪一条 |
- * | `flow_changed` | 看过以后做法、必读页或岗位变了；没有打开自己开始、没有让总入口用，也是它 |
+ * | `flow_changed` | 看过以后做法、必读页、规范或岗位变了；没有打开自己开始、没有让总入口用，也是它 |
  * | `flow_running` | 自己开始时，这一页在这个项目的上一次还没走完 |
  * | `flow_limit` | 同时跑的次数或今天的位置数到了上限 |
  * | `hub_busy` | 此刻读不到知识库或角色的设置，过一会儿原样再来 |

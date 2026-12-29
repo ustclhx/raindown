@@ -10,7 +10,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { replaceFile } from './replace-file.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry } from './schema/workspace.ts'
+import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry, workspaceItems } from './schema/workspace.ts'
 import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import {
   editWorkspaceEntry,
@@ -320,19 +320,25 @@ export const saveWorkspaceEntry = (
   })
 
 /** 改一个岗位由谁担任，或一页做法的开关（add-playbook-flows F3）；规矩和改总入口一样。 */
-export const saveWorkspaceItem = (
+export const saveWorkspaceItem = async (
   home: string,
   ref: string,
   edit: WorkspaceItemEdit,
   seen: string,
   check: () => Result<unknown>,
-): Promise<Result<WorkspaceItemsRead & { recorded: boolean }>> =>
-  saveWorkspacePart(home, ref, seen, check, {
+): Promise<Result<WorkspaceItemsRead & { recorded: boolean }>> => {
+  const [bad] =
+    edit.next === null
+      ? []
+      : workspaceItems({ [edit.section]: { [edit.item]: edit.next } }).problems
+  if (bad !== undefined) return fail('usage', 'invalid_arguments', `没有改：${bad.message}`)
+  return saveWorkspacePart(home, ref, seen, check, {
     read: () => readWorkspaceItemsSync(home, ref),
     edit: (text) => editWorkspaceItem(text, edit),
     what: edit.section === 'posts' ? `岗位 ${edit.item} ` : `做法 ${edit.item} `,
     did: edit.next === null ? '去掉' : '修改',
   })
+}
 
 async function saveWorkspacePart<R extends { name: string; text: string; version: string }>(
   home: string,

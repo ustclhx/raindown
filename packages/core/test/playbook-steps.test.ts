@@ -173,6 +173,41 @@ describe('整页和每步不能写的', () => {
 })
 
 describe('保存时一次查全', () => {
+  test('描述截短以后什么都不剩的：用技能名的前 40 个字', () => {
+    const name = `demo-${'x'.repeat(45)}`
+    const text = playbookText(name, run([step('make')]), {
+      description: `a${'\u0300'.repeat(400)}`,
+    })
+    expect(parsedPage(text, name)?.graph).toMatchObject({
+      name: name.slice(0, 40),
+      use_when: name,
+    })
+  })
+
+  test('必填的整数，上下限之间一个整数都没有：保存时就说，指到那一项；选填的、有整数的不管', () => {
+    const page = (field: object) => ({
+      kind: 'demo',
+      gives: [
+        { name: 'a', label: '甲', type: 'text', max_length: 9, required: true },
+        { name: 'n', label: '几个', type: 'number', integer: true, ...field },
+      ],
+    })
+    const got = said(page({ min: 0.1, max: 0.9, required: true }))
+    expect(got).toEqual([expect.stringMatching(/^第 \d+ 行“.*没有整数/)])
+    for (const good of [
+      { min: 0.1, max: 0.9 },
+      { min: 0.1, max: 1, required: true },
+      { required: true },
+    ])
+      expect(said(page(good))).toEqual([])
+    const many = run([step('make')])
+    ;(many as { steps: { gives: object[] }[] }).steps[0]?.gives.push({
+      ...{ name: 'n', label: '几个', type: 'number', integer: true },
+      ...{ min: 0.1, max: 0.9, required: true },
+    })
+    expect(said(many)).toEqual([expect.stringContaining('没有整数')])
+  })
+
   test('说不清退回给谁：写明有两步可退', () => {
     const got = said(
       run([step('ui'), step('api'), step('check', { after: ['ui', 'api'], back: BACK }, JUDGE)]),

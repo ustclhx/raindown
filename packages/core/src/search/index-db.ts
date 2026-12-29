@@ -933,31 +933,18 @@ export async function getPinnedEntry(
   return parsed.ok ? ok({ ...entryOutput(parsed.entry, owner), version }) : notFound
 }
 
-/** 这几页固定的内容里，仓库已经没有的；知识库这一刻读不到时返回可重试的错误，不当成没有。 */
+/** 这几页固定的正文里，仓库已经没有的；知识库这一刻读不到时返回可重试的错误，不当成没有。 */
 export async function gonePinnedPages(
   home: string,
   refs: readonly PinnedRef[],
 ): Promise<Result<string[]>> {
-  const missing = await missingObjects(
-    raindownPaths(home).brain,
-    refs.map((ref) => ref.content),
-  )
+  // 技能固定的是整个文件夹：文件夹还在、里面的正文没了的也算。
+  const bodyOf = ({ id, content }: PinnedRef) =>
+    skillRootOf(id) === null ? content : `${content}:SKILL.md`
+  const missing = await missingObjects(raindownPaths(home).brain, refs.map(bodyOf))
   return missing.ok
-    ? ok(refs.filter((ref) => missing.data.includes(ref.content)).map((ref) => ref.id))
+    ? ok(refs.filter((ref) => missing.data.includes(bodyOf(ref))).map((ref) => ref.id))
     : fail('retryable', 'hub_busy', '现在读不到知识库，没法核对固定的那几页，请稍后再试')
-}
-
-/** 同上，另把每一页真的读一遍：文件夹还在、里面的文件没了的也算。 */
-export async function lostPinnedPages(
-  home: string,
-  refs: readonly PinnedRef[],
-): Promise<Result<string[]>> {
-  const gone = await gonePinnedPages(home, refs)
-  if (!gone.ok) return gone
-  const read = await Promise.all(
-    refs.map((ref) => getPinnedEntry(home, [ref], ref.id, { kind: 'user' })),
-  )
-  return ok(refs.filter((_, i) => !read[i]?.ok).map((ref) => ref.id))
 }
 
 /** 文件开头 `---` 之间的原始头部文本。 */

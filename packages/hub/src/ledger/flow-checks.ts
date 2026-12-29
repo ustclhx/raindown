@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   DOC_FIELD_MAX_BYTES,
   EVERY_KEY_PREFIX,
@@ -9,9 +10,11 @@ import {
   type FlowInput,
   type FlowMissing,
   fail,
+  flowVersionOf,
   isFlowEventType,
   type LedgerEventDraft,
   type LegacyFlowDefinition,
+  plannedExists,
   type Result,
   roleActor,
   type SqlValue,
@@ -93,10 +96,19 @@ function keyProblem(p: Extract<EventPayload<'flow.started'>, { by: unknown }>): 
     by.kind === 'every'
       ? key === everyKey(flow_id, by.planned)
       : by.kind === 'entry'
-        ? key.startsWith(taskKeyPrefix(roleActor(by.role), null))
+        ? key.startsWith(taskKeyPrefix(roleActor(by.role), 'relayed'))
         : !isReservedIdempotencyKey(key) && !key.startsWith(EVERY_KEY_PREFIX)
   return right ? null : invalid('重发号的开头和开始它的人对不上')
 }
+
+/** 固定的和定义里交给 bot 的步骤一一对应，编号就是这份定义的。 */
+function wholeProblem(p: Extract<EventPayload<'flow.started'>, { pinned: unknown }>): Failure {
+  const works = p.definition.steps.filter((s) => s.by !== FLOW_OWNER).map((s) => s.id)
+  if (!isDeepStrictEqual(works.sort(), Object.keys(p.pinned.steps).sort()))
+    return invalid('定义里的每一步都要写固定了哪几页、哪几条规范，不多也不少')
+  return p.version === flowVersionOf(p.definition) ? null : invalid('编号不是这份定义的摘要')
+}
+const noTime = () => invalid('计划时刻不对：没有这个时刻')
 
 export function createFlowChecks(q: {
   get: <T>(sql: string, ...params: SqlValue[]) => T | undefined
@@ -114,10 +126,12 @@ export function createFlowChecks(q: {
     const p = draft.payload
     if (draft.type === 'flow.started') {
       if (!('pinned' in draft.payload)) return invalid('开始一次运行要带固定下来的做法、页和规范')
-      const wrong = keyProblem(draft.payload)
+      const wrong = keyProblem(draft.payload) ?? wholeProblem(draft.payload)
       if (wrong !== null) return wrong
       if (draft.payload.by.kind !== 'every') return null
-    } else if (draft.payload.key !== everyKey(draft.payload.page, draft.payload.planned))
+      if (!plannedExists(draft.payload.by.planned)) return noTime()
+    } else if (!plannedExists(draft.payload.planned)) return noTime()
+    else if (draft.payload.key !== everyKey(draft.payload.page, draft.payload.planned))
       return invalid('没开成的号要写哪一页、哪个计划时刻')
     // 开始和没开成合计：同一页的一个计划时刻只记一次。
     return q.get(

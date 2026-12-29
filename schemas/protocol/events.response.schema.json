@@ -11640,7 +11640,7 @@
                 "seen": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{16}$",
-                  "description": "你看到的是哪一版（做法、必读页和用到的岗位）；和此刻的不一样就不开"
+                  "description": "你看到的是哪一版（做法、必读页、适用的规范和用到的岗位）；和此刻的不一样就不开"
                 }
               },
               "required": [
@@ -12466,6 +12466,11 @@
                   "minimum": 1,
                   "maximum": 8,
                   "description": "这一步的第几个位置，从 1 数"
+                },
+                "lost_page": {
+                  "description": "开始时固定的这一页在知识库历史里已经没有，谁都做不了",
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -12617,6 +12622,11 @@
                   "minimum": 1,
                   "maximum": 8,
                   "description": "这一步的第几个位置，从 1 数"
+                },
+                "lost_page": {
+                  "description": "开始时固定的这一页在知识库历史里已经没有，谁都做不了",
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
