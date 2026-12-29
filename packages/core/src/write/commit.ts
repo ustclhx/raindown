@@ -17,6 +17,7 @@ import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { datasetProblems } from '../kb/dataset.ts'
+import { headerWorkspace } from '../kb/diff.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
 import { entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import {
@@ -34,7 +35,6 @@ import {
   measureSourceWords,
 } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { workspaceRef } from '../schema/common.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
 import {
@@ -352,10 +352,10 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     const before = headerOf(headText)
     if (before === null) continue
     const transfer = ctx.ownerChange && file.tier === 'internal' && header.type === 'resource'
-    const was = workspaceOf(path, before)
-    const fixing =
-      ctx.fixWorkspace === true && was !== undefined && !workspaceRef.safeParse(was).success
-    if (was !== ws && !transfer && !fixing) {
+    const was = headerWorkspace(before, path.startsWith('skills/'))
+    const same = was.kind === 'at' ? was.ref === ws : was.kind === 'none' && ws === undefined
+    const fixing = ctx.fixWorkspace === true && was.kind === 'unreadable'
+    if (!same && !transfer && !fixing) {
       at(
         path,
         'workspace',

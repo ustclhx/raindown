@@ -38,6 +38,7 @@ import {
   rankKnowledge,
   readKbFacts,
   sanitizeExternal,
+  skillMetadata,
   supersededById,
   type TrustedEntry,
   trustedEntryOf,
@@ -1125,8 +1126,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         /** 项目写坏了：修改时也要能重选。 */
         workspace_open: boolean
       }
-    /** 303：在网页上改不了，回条目页看哪里坏了。409：别处都好，只有版本号加不上去。 */
-    | { ok: false; status: number }
+    /** 303：在网页上改不了，回条目页看哪里坏了。409：有一项要先到文件夹里改好，`fix` 说明怎么改。 */
+    | { ok: false; status: number; fix?: PageError }
   > => {
     const tier = formTierOf(id)
     if (tier === null) return { ok: false, status: 404 }
@@ -1152,7 +1153,9 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (broken?.editable === false) return { ok: false, status: 303 }
     if (!parsed.ok) return { ok: false, status: 404 }
     if (tier === 'norm' && nextNormVersion(parsed.data.data.version) === null)
-      return { ok: false, status: 409 }
+      return { ok: false, status: 409, fix: inFolder.version(id) }
+    if (tier === 'skill' && skillMetadata(parsed.data.data) === null)
+      return { ok: false, status: 409, fix: inFolder.metadata(id) }
     const form = kbFormOf(tier, parsed.data.data, parsed.data.body, today())
     const workspace_open = form.workspace === WORKSPACE_BROKEN
     const problems = new Map(
@@ -1187,21 +1190,32 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     message: `这条${tier === 'norm' ? '规范' : '知识'}现在用不了，任务不会带上它。请把下面标红的几项改好再保存。`,
     problems: [],
   })
+  /** 网页上改不了、要到文件夹里改的几项。 */
+  const inFolder = {
+    version: (id: string): PageError => ({
+      code: 'version_broken',
+      message: `版本号写坏了，没法往上加。请到知识库文件夹里打开 ${entryIdToPath(id)}，把 version 改成从 1 开始的整数，改完提交，再回来改。`,
+      problems: [],
+    }),
+    metadata: (id: string): PageError => ({
+      code: 'metadata_broken',
+      message: `附加信息写坏了，看不出这个技能属于哪个项目。请到知识库文件夹里打开 ${entryIdToPath(id)}，把 metadata 改成一行一项的写法，例如下面缩进一行写 workspace: ws/项目名，改完提交，再回来改。`,
+      problems: [],
+    }),
+  }
   /** 修改页打不开：为什么，去哪里改。 */
-  const notOpened = (c: Context, id: string, status: number): Response | Promise<Response> => {
+  const notOpened = (
+    c: Context,
+    id: string,
+    { status, fix }: { status: number; fix?: PageError },
+  ): Response | Promise<Response> => {
     if (status === 303) return c.redirect(kbEntryHref(id), 303)
     if (status === 404) return notFound(c)
     return messagePage(
       c,
       status,
       '没有打开修改页',
-      status === 409
-        ? {
-            code: 'version_broken',
-            message: `版本号写坏了，没法往上加。请到知识库文件夹里打开 ${entryIdToPath(id)}，把 version 改成从 1 开始的整数，改完提交，再回来改。`,
-            problems: [],
-          }
-        : { code: 'git_failed', message: '现在读不到知识库，请稍后刷新再试。', problems: [] },
+      fix ?? { code: 'git_failed', message: '现在读不到知识库，请稍后刷新再试。', problems: [] },
     )
   }
 
@@ -1503,7 +1517,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const { id, edit } = target
     if (edit) {
       const m = await editModel(id)
-      if (!m.ok) return notOpened(c, id, m.status)
+      if (!m.ok) return notOpened(c, id, m)
       return renderForm(c, {
         mode: 'edit',
         tier: m.tier,
@@ -1695,7 +1709,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (tier === 'internal') values.type = from.type
     }
     const pre = await editModel(id)
-    if (!pre.ok) return notOpened(c, id, pre.status)
+    if (!pre.ok) return notOpened(c, id, pre)
     const open = pre.workspace_open
     fixed(pre.values, open)
     const base = formValue(form, '_base') ?? ''
@@ -1760,7 +1774,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (r.error.code === 'entry_changed' && fresh !== null) {
       // 打开编辑页之后这条又改过：不保存，换成最新内容让人重新改。
       const m = await editModel(id)
-      if (!m.ok) return notOpened(c, id, m.status)
+      if (!m.ok) return notOpened(c, id, m)
       return renderForm(
         c,
         {

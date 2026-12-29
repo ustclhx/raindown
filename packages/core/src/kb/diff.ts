@@ -19,14 +19,18 @@ export type HeaderWorkspace =
 
 const UNREADABLE: HeaderWorkspace = { kind: 'unreadable' }
 
+/** 技能的附加信息：没写是空的；写了但不是一项一项的（文字、列表、空着）为 null。 */
+export function skillMetadata(header: Record<string, unknown>): Record<string, unknown> | null {
+  const { metadata = {} } = header
+  return metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+    ? (metadata as Record<string, unknown>)
+    : null
+}
+
 /** 规范、内部知识取 `workspace`，技能入口取 `metadata.workspace`。 */
 export function headerWorkspace(header: Record<string, unknown>, skill: boolean): HeaderWorkspace {
-  let from = header
-  if (skill) {
-    const { metadata = {} } = from
-    if (metadata === null || typeof metadata !== 'object') return UNREADABLE
-    from = metadata as Record<string, unknown>
-  }
+  const from = skill ? skillMetadata(header) : header
+  if (from === null) return UNREADABLE
   if (from.workspace === undefined) return { kind: 'none' }
   const ref = workspaceRef.safeParse(from.workspace)
   return ref.success ? { kind: 'at', ref: ref.data } : UNREADABLE

@@ -738,9 +738,33 @@ describe('写坏的规范', () => {
         expect(readBrain(e.e, file)).not.toContain('workspace')
       })
 
-  test('版本号写坏了：不预填，写明到知识库文件夹里改；直接交上来也存不进', async () => {
-    const big = Number.MAX_SAFE_INTEGER
-    for (const version of ['.inf', '.nan', '-3', '1.5', '"1.5"', 'abc', `${big}`, `${big + 1}`]) {
+  for (const metadata of ['坏了', `[{ workspace: ${WS} }]`, ''])
+    test(`技能的附加信息整块写坏（${metadata || '空着'}）：修改页不打开，写明到知识库文件夹里改；直接交上来文件也不变`, async () => {
+      const at = '/ui/knowledge/entry/skills/bad/edit'
+      const text = `---\nname: bad\ndescription: 甲\nmetadata: ${metadata}\n---\n正文\n`
+      const e = await setup()
+      const fine = text.replace(/metadata:.*\n/, '')
+      put(e.e, 'skills/bad/SKILL.md', fine)
+      await commitBrain(e.e)
+      const values = formFields((await e.get(at)).html)
+      put(e.e, 'skills/bad/SKILL.md', text)
+      await commitBrain(e.e)
+      const edit = await e.get(at)
+      expect([metadata, edit.status]).toEqual([metadata, 409])
+      expect(visible(edit.html)).toContain('附加信息写坏了')
+      expect(visible(edit.html)).toContain('skills/bad/SKILL.md')
+      const sent = await e.post(
+        at,
+        { ...values, aliases: '怎么打招呼', workspace: WS },
+        { handmade: true },
+      )
+      expect([metadata, sent.status]).toEqual([metadata, 409])
+      expect(readBrain(e.e, 'skills/bad/SKILL.md')).toBe(text)
+    })
+
+  const big = Number.MAX_SAFE_INTEGER
+  for (const version of ['.inf', '.nan', '-3', '1.5', '"1.5"', 'abc', `${big}`, `${big + 1}`])
+    test(`版本号写坏了（${version}）：不预填，写明到知识库文件夹里改；直接交上来也存不进`, async () => {
       const e = await broken(lines({ version }))
       const text = readBrain(e.e, 'norms/bad.md')
       const edit = await e.get(`${href}/edit`)
@@ -762,8 +786,7 @@ describe('写坏的规范', () => {
       )
       expect(JSON.stringify(r)).toContain('原来的 version 写坏了')
       expect(readBrain(e.e, 'norms/bad.md')).toBe(text)
-    }
-  })
+    })
 
   test('网页上改不了的：写明去知识库文件夹里改哪个文件，修改页跳回来', async () => {
     for (const [text, says] of [

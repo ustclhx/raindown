@@ -66,6 +66,29 @@ const CASES: [string, string, Record<string, string | Buffer>, (ws?: string) => 
     skill,
   ],
   [
+    '技能的附加信息写成列表',
+    'skills/hello',
+    {
+      'skills/hello/SKILL.md': doc(
+        { ...skillHeaderOf('hello'), metadata: [{ workspace: OTHER }] },
+        '打招呼\n',
+      ),
+    },
+    skill,
+  ],
+  [
+    '技能里的文件，入口的附加信息写成列表',
+    'skills/hello/list.md',
+    {
+      'skills/hello/SKILL.md': doc(
+        { ...skillHeaderOf('hello'), metadata: [{ workspace: OTHER }] },
+        '打招呼\n',
+      ),
+      'skills/hello/list.md': '清单\n',
+    },
+    () => '新清单\n',
+  ],
+  [
     '技能里的文件，入口读不出',
     'skills/hello/list.md',
     { 'skills/hello/SKILL.md': UNPARSED, 'skills/hello/list.md': '清单\n' },
@@ -123,7 +146,8 @@ test.each(CASES)('%s：角色填进出处，和填一个不存在的同一个回
 })
 
 test('本人仍能把读不出的改好', async () => {
-  for (const [, id, files, text] of CASES.slice(0, 4)) {
+  // 技能里的文件自己没有头部，要改的是入口。
+  for (const [, id, files, text] of CASES.filter(([, id]) => !id.endsWith('.md'))) {
     if (Object.values(files).includes(NOT_TEXT)) continue
     const { e } = await start(files)
     e.must(await writeKnowledge(e.home, { id, content: text(WS) }, { actor: 'user' }))
