@@ -754,7 +754,7 @@ function hiddenFailure<T>(r: Result<T>, registered: RegisteredSecrets): Result<T
   }
 }
 
-/** 回执：不含提交键与摘要。规范还没核完的也写 evidence：和等中枢查完一样，交的人不用做什么。 */
+/** 回执：不含提交键与摘要。 */
 function receiptOf(
   sub: SubmissionView | SubmissionRecord,
   status: TaskView['status'],
@@ -768,7 +768,7 @@ function receiptOf(
     sub.state !== 'pending'
       ? null
       : settlement?.outcome === 'evidence' || settlement?.outcome === 'review'
-        ? 'evidence'
+        ? settlement.outcome
         : 'owner'
   return {
     task_id: sub.task_id,
@@ -958,7 +958,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
   const roleNow = (id: string) => loadPrincipalSync(o.home, id)
   const writeExpiry = (task: TaskView, claim: ClaimView, at: number) =>
-    writeClaimExpiry(ledger, roleNow, task, claim, at)
+    writeClaimExpiry(ledger, task, claim, at)
 
   /** 到的时候还没到期、写下时已经过了的，事件里另记到达的时刻（add-conversation D2）；没跨过的不记。 */
   const lateBy = (claim: ClaimView, arrived: number, at: number): { arrived_at?: string } =>
@@ -2501,17 +2501,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             : ok([])
         if (!next.ok) return next
         const own = [...resume, draft]
-        const after =
-          draft.type === 'task.failed'
-            ? afterReview(ledger, roleNow, id, {
-                how: 'failed',
-                message: draft.payload.message ?? '',
-                external: draft.payload.provenance !== undefined,
-              })
-            : []
-        const written = ledger.appendMany([...own, ...after, ...next.data], {
+        const written = ledger.appendMany([...own, ...next.data], {
           actor,
-          actors: [...own.map(() => actor), ...[...after, ...next.data].map(() => 'hub')],
+          actors: [...own.map(() => actor), ...next.data.map(() => 'hub')],
           at,
         })
         return written.ok
@@ -2706,8 +2698,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         ...trialFinishDrafts(task, submitted, at),
         ...reviewCloseDrafts(task, submissionId, target.review_submitter != null),
         ...reviews.drafts,
-        ...afterReview(ledger, roleNow, id, {
-          how: 'submitted',
+        ...afterReview({
+          ledger,
+          roleNow,
+          registeredSecrets,
+          review: id,
           fields: normalized.sheet.fields,
           external: provenance !== undefined,
         }),

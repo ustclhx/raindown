@@ -28,10 +28,13 @@ const taskSummary = (task: TaskView) =>
 
 /** 阶段的补充说明（例如"通知后没人来领""等它来取"），没有时为空。 */
 const stageNoteSuffix = (
-  task: Pick<TaskView, 'status' | 'claim'> & { stage?: TaskStage | null | undefined },
+  task: Pick<TaskView, 'status' | 'claim'> & {
+    stage?: TaskStage | null | undefined
+    reviewers?: string[] | undefined
+  },
   events: ShowTaskData['events'] = [],
 ) => {
-  const note = taskStageNote(task, task.stage, events)
+  const note = taskStageNote(task, task.stage, events, task.reviewers ?? [])
   return note === null ? '' : `（${note}）`
 }
 

@@ -29,7 +29,6 @@ import {
   type ListTasksData,
   layoutTaskBrief,
   listTasksQuery,
-  loadPrincipalSync,
   loadWorkspaces,
   mustRead,
   ok,
@@ -77,7 +76,7 @@ import {
 } from '@raindown/core'
 import { awaitPickupFallback, awaitPickupOf } from '../delivery/await-pickup.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
-import { afterReview, dropReviews } from '../delivery/norm-review.ts'
+import { dropReviews } from '../delivery/norm-review.ts'
 import { fixedRoleOnly, rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
@@ -95,7 +94,13 @@ import { observationBriefInput, type SampleAccess } from './observation-brief.ts
 import { knowledgeIn } from './page-reads.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
-import { autoAcceptedMark, readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
+import {
+  autoAcceptedMark,
+  readTaskStage,
+  reviewersMark,
+  stageEvidence,
+  stageFromEvents,
+} from './task-stage.ts'
 import { hiddenFromUnbound, unboundEvent, withoutHiddenParent } from './unbound.ts'
 
 /**
@@ -297,6 +302,8 @@ export async function roleBriefOf(
   ledger: Pick<
     LedgerStore,
     | 'taskEvents'
+    | 'pendingSubmission'
+    | 'submissionSettlement'
     | 'taskObservation'
     | 'taskObservations'
     | 'taskObservationCount'
@@ -473,6 +480,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         task: {
           ...task,
           stage: stageFromEvents(task, all, stageEvidence(ledger, task)),
+          ...reviewersMark(ledger, task),
           ...autoAcceptedMark(ledger, task),
         },
         events,
@@ -674,9 +682,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const shown = <T extends TaskView>(tasks: T[]) =>
         own ? tasks : tasks.map((task) => withoutHiddenParent(ledger, task))
       // 未结束的候选：每个任务只读一次事件派生阶段；终态任务没有阶段，不读事件。
-      const open = ledger
-        .listTasks({ ...filters, open_only: true, limit: -1 })
-        .map((task) => ({ ...task, stage: readTaskStage(ledger, task) }))
+      const open = ledger.listTasks({ ...filters, open_only: true, limit: -1 }).map((task) => ({
+        ...task,
+        stage: readTaskStage(ledger, task),
+        ...reviewersMark(ledger, task),
+      }))
       if (stage !== undefined) {
         // 按阶段过滤：offset 作用于过滤后的结果，不能交给 SQL。
         const tasks = open
@@ -708,6 +718,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
                   ? (stages.get(task.id) ?? null)
                   : readTaskStage(ledger, task),
                 ...autoAcceptedMark(ledger, task),
+                ...reviewersMark(ledger, task),
               }))
       return ok({ tasks: shown([...head, ...rest]) })
     },
@@ -841,16 +852,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           },
         )
       }
-      // 取消的是规范复核，接着看原任务；取消的是原任务，把它没结束的复核一起收掉（add-playbook-pages P7）。
-      const roleNow = (role: string) => loadPrincipalSync(o.home, role)
-      const more = [
-        ...afterReview(ledger, roleNow, id, { how: 'cancelled' }),
-        ...dropReviews(ledger, task),
-      ]
-      const r = ledger.appendMany([{ ...base, type: 'task.cancelled', payload: reason }, ...more], {
-        actor: opts.actor,
-        actors: [opts.actor, ...more.map(() => 'hub')],
-      })
+      // 它没结束的规范复核一起收掉（add-playbook-pages P7）。
+      const drops = dropReviews(ledger, task)
+      const r = ledger.appendMany(
+        [{ ...base, type: 'task.cancelled', payload: reason }, ...drops],
+        { actor: opts.actor, actors: [opts.actor, ...drops.map(() => 'hub')] },
+      )
       if (!r.ok) return r
       const after = ledger.getTask(id)
       return after ? ok({ task: after }) : notFound(id)

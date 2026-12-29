@@ -1,6 +1,6 @@
 import { ok, wakePlanOf } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
-import { lapseReview, NO_ROLE_FILES, type ReviewLedger, type RoleNow } from './norm-review.ts'
+import { lapseReview, type ReviewLapse } from './norm-review.ts'
 
 /**
  * 这一轮到 `now` 为止等了多久（add-bot-connect D16），毫秒：只算角色名额有空的时间，占满时停表。
@@ -27,10 +27,9 @@ const sinceEvent: WaitedMs = (_role, round, now) => now - Date.parse(round.ts)
  * 由 `delivery/expiry.ts` 的定时清扫在领取到期检查之后调用（启动时一次、之后每 30 秒）。返回写了几条。
  */
 export function sweepPickupOverdue(
-  ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'> & ReviewLedger,
+  ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'> & ReviewLapse,
   logger?: { warn(message: string, detail?: unknown): void },
   waited: WaitedMs = sinceEvent,
-  roleNow: RoleNow = NO_ROLE_FILES,
 ): number {
   let written = 0
   for (const id of ledger.pickupOverdueCandidates()) {
@@ -52,7 +51,7 @@ export function sweepPickupOverdue(
             workspace: task.workspace,
             payload: { queued_seq: queued.seq, role: plan.role },
           },
-          ...lapseReview(ledger, roleNow, task, 'overdue'),
+          ...lapseReview(ledger, task, 'overdue'),
         ],
         { actor: 'hub' },
       )
@@ -74,10 +73,9 @@ export function sweepPickupOverdue(
  */
 export function sweepAwaitPickup(
   ledger: Pick<LedgerStore, 'awaitPickupCandidates' | 'taskRound' | 'withTaskSnapshot'> &
-    ReviewLedger,
+    ReviewLapse,
   logger?: { warn(message: string, detail?: unknown): void },
   waited: WaitedMs = sinceEvent,
-  roleNow: RoleNow = NO_ROLE_FILES,
 ): number {
   let written = 0
   for (const id of ledger.awaitPickupCandidates()) {
@@ -98,7 +96,7 @@ export function sweepAwaitPickup(
             workspace: task.workspace,
             payload: { queued_seq: round.seq, role: wait.role, claim_id: task.claim.claim_id },
           },
-          ...lapseReview(ledger, roleNow, task, 'overdue'),
+          ...lapseReview(ledger, task, 'overdue'),
         ],
         { actor: 'hub' },
       )

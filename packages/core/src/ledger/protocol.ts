@@ -1216,6 +1216,10 @@ const stagedTaskView = taskView.extend({
     .boolean()
     .optional()
     .meta({ description: '已完成的交付任务：检查都通过后自动完成的为 true，没有经过使用者确认' }),
+  reviewers: z
+    .array(z.string())
+    .optional()
+    .meta({ description: '还没核完规范的角色；没有在等规范复核的不写' }),
 })
 export const listTasksData = z
   .object({ tasks: z.array(stagedTaskView) })

@@ -112,8 +112,13 @@ export function createBasisChecks(q: {
     p: EventPayload<'task.created'>,
     basis: Extract<TaskBasis, { kind: 'norm_review' }>,
   ): Failure {
-    const row = q.get<{ workspace: string; external: string | null; payload_json: string }>(
-      `SELECT t.workspace, t.external, e.payload_json
+    const row = q.get<{
+      workspace: string
+      external: string | null
+      payload_json: string
+      submitted_by: string
+    }>(
+      `SELECT t.workspace, t.external, e.payload_json, s.submitted_by
          FROM tasks t JOIN events e ON e.seq = t.created_seq
          JOIN task_submissions s ON s.task_id = t.id AND s.state = 'pending'
         WHERE t.id = ? AND t.status = 'verifying' AND s.submission_id = ?`,
@@ -131,6 +136,8 @@ export function createBasisChecks(q: {
       .map((n) => n.pin)
     if (assignee === undefined || wanted.length === 0)
       return invalid('规范复核要指给原任务的规范里写的角色')
+    if (parseRoleActor(row.submitted_by) === assignee)
+      return invalid('规范复核不能指给交这份结果的角色自己')
     if (canonicalJson(p.knowledge?.norms) !== canonicalJson(wanted))
       return invalid('规范复核要带、也只带要这个角色核的那几条规范')
     return q.reviews.opened(basis.task, basis.submission_id, assignee)

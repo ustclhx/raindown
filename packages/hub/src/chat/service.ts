@@ -312,7 +312,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         stage_note:
           asking === 'approval' && block_seq === null
             ? '它已经断开，这一次不用点了。可以换人或停'
-            : taskStageNote(task, stage, events),
+            : taskStageNote(task, stage, events, ledger.taskObservation(task.id)?.reviewers),
         from: [...by].map(([turn_id, msgs]) => ({ turn_id, msgs })),
         block_seq,
         submission: ledger.pendingSubmission(task.id),
