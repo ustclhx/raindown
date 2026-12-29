@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { writeKnowledge } from '@raindown/core'
 import { getEntry } from '../../core/src/search/index-db.ts'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { DATASET_BODY, PLAYBOOK_BODY } from '../src/ui/knowledge-form.ts'
@@ -644,13 +645,6 @@ describe('写坏的规范', () => {
       saved: 'effective_on: 20',
     },
     {
-      name: '版本写成小数',
-      over: { version: '1.5' },
-      says: '版本',
-      raw: '1.5',
-      saved: 'version: 2\n',
-    },
-    {
       name: '版本写成文字',
       over: { version: '"3"' },
       says: '版本',
@@ -694,17 +688,82 @@ describe('写坏的规范', () => {
       }
       if (t.at) expect(field(form.html, t.at)).toContain(`原来写的是：`)
       if (t.over.workspace) {
-        expect(values.workspace).toBe('website')
-        // 没重选就存：不能悄悄变成所有项目。
-        const kept = await e.post(`${href}/edit`, values)
-        expect(kept.status).toBe(400)
-        expect(formFields(kept.html).workspace).toBe('website')
+        expect(values.workspace).toBe('invalid')
+        expect(field(form.html, 'workspace')).toContain('原来写的项目不对，请重新选')
       }
       const r = await e.post(`${href}/edit`, { ...values, ...t.fix })
       expect([t.name, r.status]).toEqual([t.name, 303])
       expect(readBrain(e.e, 'norms/bad.md')).toContain(t.saved)
       expect((await open(e, href)).text).not.toContain('现在用不了')
     })
+
+  // 每种写坏的项目 × 每一级：没重选就存不进、填过的还在；重选了才存。
+  const wrong: [string, string][] = [
+    ['空白', '"  "'],
+    ['留空', ''],
+    ['写法不对', 'website'],
+    ['头尾带空格', `" ${WS} "`],
+    ['一组', `[${WS}]`],
+  ]
+  const others = {
+    'internal/bad': (ws: string) =>
+      `---\ntype: note\ntitle: 甲\nsummary: 乙\nworkspace: ${ws}\n---\n正文\n`,
+    'skills/bad': (ws: string) =>
+      `---\nname: bad\ndescription: 甲\nmetadata:\n  workspace: ${ws}\n---\n正文\n`,
+    'norms/bad': (ws: string) => lines({ workspace: ws }),
+  }
+  for (const [name, ws] of wrong)
+    for (const [id, text] of Object.entries(others))
+      test(`项目${name}（${id}）：只改别的存不进，文件不变、填的还在；明确选了才存`, async () => {
+        const file = id.startsWith('skills/') ? `${id}/SKILL.md` : `${id}.md`
+        const at = `/ui/knowledge/entry/${id}/edit`
+        const word = id.startsWith('skills/') ? 'description' : 'summary'
+        const e = await setup()
+        put(e.e, file, text(ws))
+        await commitBrain(e.e)
+        // 页面引了文件里原来写的项目，不查用词。
+        const form = await e.get(at)
+        const values = formFields(form.html)
+        expect(field(form.html, 'workspace')).toContain('原来写的项目不对，请重新选')
+        const { workspace: _, ...without } = values
+        for (const sent of [values, without]) {
+          const kept = await e.post(at, { ...sent, [word]: '换个说法' }, { handmade: true })
+          expect(kept.status).toBe(400)
+          expect(field(kept.html, 'workspace')).toContain('原来写的项目不对，请重新选')
+          expect(formFields(kept.html)[word]).toBe('换个说法')
+          expect(readBrain(e.e, file)).toBe(text(ws))
+        }
+        const all = await e.post(at, { ...values, workspace: '' })
+        expect(all.status).toBe(303)
+        expect(readBrain(e.e, file)).not.toContain('workspace')
+      })
+
+  test('版本号写坏了：不预填，写明到知识库文件夹里改；直接交上来也存不进', async () => {
+    const big = Number.MAX_SAFE_INTEGER
+    for (const version of ['.inf', '.nan', '-3', '1.5', '"1.5"', 'abc', `${big}`, `${big + 1}`]) {
+      const e = await broken(lines({ version }))
+      const text = readBrain(e.e, 'norms/bad.md')
+      const edit = await e.get(`${href}/edit`)
+      if (version === `${big}`) {
+        expect([version, edit.status]).toEqual([version, 409])
+        expect(visible(edit.html)).toContain('版本号写坏了')
+        expect(visible(edit.html)).toContain('知识库文件夹')
+      } else {
+        expect([version, edit.status]).toEqual([version, 303])
+        const page = await open(e, href)
+        expect(page.html).not.toContain(`href="${href}/edit"`)
+        expect(page.text).toContain('版本')
+        expect(page.text).toContain('知识库文件夹里改')
+      }
+      const r = await writeKnowledge(
+        e.e.home,
+        { id: 'norms/bad', content: lines({ version: '4' }) },
+        { actor: 'user' },
+      )
+      expect(JSON.stringify(r)).toContain('原来的 version 写坏了')
+      expect(readBrain(e.e, 'norms/bad.md')).toBe(text)
+    }
+  })
 
   test('网页上改不了的：写明去知识库文件夹里改哪个文件，修改页跳回来', async () => {
     for (const [text, says] of [

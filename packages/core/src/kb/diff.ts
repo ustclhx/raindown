@@ -1,4 +1,5 @@
 import { parseFrontmatter } from '../frontmatter.ts'
+import { workspaceRef } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { classifyEntryId, entryIdToPath, SKILL_ENTRY, skillRootOf } from './paths.ts'
 
@@ -7,31 +8,49 @@ import { classifyEntryId, entryIdToPath, SKILL_ENTRY, skillRootOf } from './path
  * 读 git、写文件都不在这里。
  */
 
-const written = (ws: unknown): string | null =>
-  ws === undefined ? null : typeof ws === 'string' ? ws : ''
+/**
+ * 头部里写的项目。`unreadable`：头部解析不了，或者写了但不是合格的项目标识。它不是全局：当成全局的话，能进全局的
+ * 角色会从回答里知道有这一条。
+ */
+export type HeaderWorkspace =
+  | { kind: 'at'; ref: string }
+  | { kind: 'none' }
+  | { kind: 'unreadable' }
 
-/** 头部里写的项目：规范、内部知识取 `workspace`，技能入口取 `metadata.workspace`。没写、读不出为 null；写了但不是文字为空字符串。 */
-function headerWorkspace(path: string, text: string | null): string | null {
-  if (text === null) return null
-  const parsed = parseFrontmatter(text)
-  if (!parsed.ok) return null
-  const header = parsed.data.data as Record<string, unknown>
-  const p = classifyEntryId(path)
-  if (p?.kind === 'skill') {
-    const meta = header.metadata
-    const ws =
-      meta !== null && typeof meta === 'object'
-        ? (meta as Record<string, unknown>).workspace
-        : undefined
-    return written(ws)
+const UNREADABLE: HeaderWorkspace = { kind: 'unreadable' }
+
+/** 规范、内部知识取 `workspace`，技能入口取 `metadata.workspace`。 */
+export function headerWorkspace(header: Record<string, unknown>, skill: boolean): HeaderWorkspace {
+  let from = header
+  if (skill) {
+    const { metadata = {} } = from
+    if (metadata === null || typeof metadata !== 'object') return UNREADABLE
+    from = metadata as Record<string, unknown>
   }
-  const ws = header.workspace
-  return written(ws)
+  if (from.workspace === undefined) return { kind: 'none' }
+  const ref = workspaceRef.safeParse(from.workspace)
+  return ref.success ? { kind: 'at', ref: ref.data } : UNREADABLE
+}
+
+/** 一份已有文件属于哪个项目：没写的是全局，读不出为 null。`id` 是条目标识。 */
+export function workspaceOfText(id: string, text: string): string | null {
+  const parsed = parseFrontmatter(text)
+  const ws = parsed.ok
+    ? headerWorkspace(parsed.data.data, classifyEntryId(id)?.kind === 'skill')
+    : UNREADABLE
+  switch (ws.kind) {
+    case 'at':
+      return ws.ref
+    case 'none':
+      return GLOBAL_WORKSPACE_REF
+    case 'unreadable':
+      return null
+  }
 }
 
 /**
  * 差异目标所属的项目（D5）：已有条目取当前提交里的头部；新建取 `after` 的头部；技能里的其他文件取技能根
- * `SKILL.md` 当前提交里的 `metadata.workspace`。都没写的是全局（`ws/global`）。
+ * `SKILL.md` 当前提交里的 `metadata.workspace`。没写的是全局（`ws/global`）；已有的读不出为 null。
  *
  * - `current`：当前提交里这份文件的全文，没有为 null；
  * - `root`：技能根 `SKILL.md` 当前提交里的全文（只对技能里的其他文件有用），没有为 null。
@@ -41,15 +60,15 @@ export function kbDiffWorkspace(
   after: string | null,
   current: string | null,
   root: string | null,
-): string {
-  const p = classifyEntryId(path)
-  if (p?.kind === 'skill_file') {
-    const rootId = skillRootOf(path) as string
-    return headerWorkspace(rootId, root) ?? GLOBAL_WORKSPACE_REF
-  }
-  // 已有条目的项目写坏了，不当成全局：否则管全局的角色会从回答里知道有这一条。
-  if (current !== null) return headerWorkspace(path, current) ?? GLOBAL_WORKSPACE_REF
-  return headerWorkspace(path, after) || GLOBAL_WORKSPACE_REF
+): string | null {
+  const attached = classifyEntryId(path)?.kind === 'skill_file'
+  const existing = attached ? root : current
+  // 文件在、技能入口不在：同样判不出来。
+  if (attached && root === null && current !== null) return null
+  if (existing !== null)
+    return workspaceOfText(attached ? (skillRootOf(path) as string) : path, existing)
+  // 新建的读不出，是交上来的全文自己不对：照全局往下走，由校验说明哪里不对。
+  return (attached || after === null ? null : workspaceOfText(path, after)) ?? GLOBAL_WORKSPACE_REF
 }
 
 /** 技能里的文件对应的技能根入口文件路径（`skills/<名>/SKILL.md`）；不是技能为 null。 */

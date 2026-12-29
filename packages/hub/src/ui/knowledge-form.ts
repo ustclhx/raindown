@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
   DATASET_SECTIONS,
+  headerWorkspace,
   measureSchema,
   type NormHeader,
+  nextNormVersion,
   normCheckRule,
   normHeader,
   PLAYBOOK_FENCE,
@@ -192,6 +194,10 @@ export const emptyKbForm = (): KbFormValues => ({
   judge_on: '',
 })
 
+/** 原来的项目写坏了，表单上的占位：认不出是哪个，要本人重选，不能当成全局。 */
+export const WORKSPACE_BROKEN = 'invalid'
+export const WORKSPACE_BROKEN_TEXT = '原来写的项目不对，请重新选'
+
 /** 表单认得的项（其余一律按不认识的表单拒绝）。 */
 export const KB_FORM_FIELDS = new Set<string>(['_base', ...Object.keys(emptyKbForm())])
 /** 勾选的几项。 */
@@ -220,7 +226,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined
 
 /** 文件里写着、表单认不出的一项，照原样写成一行；键写了、后面没写内容的也要看得出来。 */
 export const rawText = (v: unknown): string =>
-  v === null || v === ''
+  v === null || (typeof v === 'string' && v.trim() === '')
     ? '（空着）'
     : typeof v === 'object'
       ? stringify(v, { collectionStyle: 'flow', lineWidth: 0 }).trim()
@@ -254,6 +260,8 @@ export function kbFormOf(
   today: string,
 ): KbFormValues {
   const v = emptyKbForm()
+  const at = headerWorkspace(header, tier === 'skill')
+  v.workspace = at.kind === 'at' ? at.ref : at.kind === 'none' ? '' : WORKSPACE_BROKEN
   v.title = str(header.title)
   v.summary = str(header.summary)
   v.body = body
@@ -261,12 +269,9 @@ export function kbFormOf(
   if (tier === 'norm') {
     v.title = scalar(header.title)
     v.summary = scalar(header.summary)
-    // 写成 1.5 的接着写 2：保存时要比原来的大。
-    const version = Math.floor(Number(scalar(header.version))) + 1
-    v.version = String(Number.isSafeInteger(version) && version > 1 ? version : 1)
+    // 接不下去的空着：修改页不打开，见 `nextNormVersion`。
+    v.version = String(nextNormVersion(header.version) ?? '')
     v.effective_on = today
-    // 写坏的项目原样留着、保存时拦下：不能当成没写，那是所有项目。
-    v.workspace = brokenNormItems(header).get('workspace') ?? str(header.workspace)
     v.deliverables = [header.deliverables ?? []].flat().map((d) => scalar(d) || rawText(d))
     const check = normCheckRule.safeParse(header.check)
     if (!check.success) v.check = ''
@@ -282,7 +287,6 @@ export function kbFormOf(
     v.type = Object.hasOwn(INTERNAL_TYPE_TEXT, str(header.type))
       ? (str(header.type) as InternalTypeName)
       : ''
-    v.workspace = str(header.workspace)
     v.sources = Array.isArray(header.sources) ? header.sources.map(str).join('\n') : ''
     v.verified_on = header.verified_on === null ? '' : str(header.verified_on)
     v.superseded_by = str(header.superseded_by)
@@ -309,8 +313,6 @@ export function kbFormOf(
     v.description = str(header.description)
     v.license = str(header.license)
     v.compatibility = str(header.compatibility)
-    const meta = (header.metadata ?? {}) as Record<string, unknown>
-    v.workspace = str(meta.workspace)
   }
   return v
 }
@@ -474,6 +476,10 @@ function keepUntouched(
   }
 }
 
+/** 选了的照写，空串是全局、不写；还停在占位上的照留文件里的原样，由写入拦下。 */
+const workspaceTo = (v: KbFormValues, written: unknown): unknown =>
+  v.workspace === WORKSPACE_BROKEN ? written : v.workspace || undefined
+
 /** 没选的写成空串：写入时按“怎么核”没写对来报。 */
 function normCheckOf(v: KbFormValues): NormHeader['check'] | '' {
   if (v.check === 'fields') return { checker: 'required_fields', fields: v.check_fields }
@@ -505,7 +511,7 @@ export function kbFileOf(
       version: versionOf(v.version),
       effective_on: v.effective_on.trim(),
       owner: 'user',
-      workspace: opt(v.workspace),
+      workspace: workspaceTo(v, current?.workspace),
       deliverables: v.deliverables.length > 0 ? v.deliverables : undefined,
       check: normCheckOf(v),
       // 旧写法，已经不起作用：存新的一版时去掉。
@@ -519,7 +525,7 @@ export function kbFileOf(
       type,
       title: v.title.trim(),
       summary: v.summary.trim(),
-      workspace: opt(v.workspace),
+      workspace: workspaceTo(v, current?.workspace),
       sources: note && sources.length === 0 ? undefined : sources,
       // 笔记以外必须有这个键：空表示从未核实。
       verified_on: opt(v.verified_on) ?? (note ? undefined : null),
@@ -543,7 +549,7 @@ export function kbFileOf(
     // 技能：附加信息里只管项目与常见问法，其余原样保留。
     const old = isRecord(current?.metadata) ? current.metadata : {}
     const ours: Record<string, unknown> = {
-      workspace: opt(v.workspace),
+      workspace: workspaceTo(v, old.workspace),
       aliases: asked.length > 0 ? asked.join('、') : undefined,
     }
     if (before) keepUntouched(ours, old, META_FIELDS_OF, v, before)

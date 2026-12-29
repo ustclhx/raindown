@@ -126,8 +126,8 @@ export interface KbFacts {
   mode: string | null
   /** 全文的 sha256（基线）；不在为 null。 */
   base: string | null
-  /** 推导出的项目（D5）：全局是 `ws/global`。 */
-  workspace: string
+  /** 推导出的项目（D5）：全局是 `ws/global`；已有的头部读不出为 null，对角色一律按看不见处理。 */
+  workspace: string | null
   /** 技能根的树编号（技能入口与技能里的文件）；不是技能或技能根不在为 null。 */
   skillRoot: string | null
 }
@@ -221,7 +221,8 @@ export const kbDiffFingerprint = (
     digest: s.digest,
     tier: s.kb_diff.tier,
     path: s.kb_diff.path,
-    workspace: facts.workspace,
+    // 以前读不出的按全局算过指纹，历史提交里的标记要对得上。
+    workspace: facts.workspace ?? GLOBAL_WORKSPACE_REF,
     base: facts.base,
     after_digest: s.kb_diff.after_digest,
     skill_root: facts.skillRoot,
@@ -644,8 +645,7 @@ export async function kbRefsProblem(
     if (reader.kind !== 'user') {
       const ws = facts.data.workspace
       const scope = reader.kind === 'role' ? reader.principal.workspaces : []
-      if (ws !== GLOBAL_WORKSPACE_REF ? !scope.includes(ws) : !scope.includes(GLOBAL_WORKSPACE_REF))
-        return missing()
+      if (ws === null || !scope.includes(ws)) return missing()
     }
   }
   return ok(null)

@@ -23,6 +23,8 @@ import {
   checkSkillFolderSize,
   type KbIssue,
   NORM_CHECK_TEXT,
+  nextNormVersion,
+  VERSION_BROKEN_TEXT,
   validateKbFile,
 } from '../kb/schema.ts'
 import { supersededProblem } from '../kb/superseded.ts'
@@ -362,10 +364,10 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       )
     }
     if (file.tier === 'norm' && headText !== p.after) {
-      const old = before.version
-      if (typeof old === 'number' && !(file.header.version > old)) {
+      const next = nextNormVersion(before.version)
+      if (next === null) at(path, 'version', 'version_broken', VERSION_BROKEN_TEXT)
+      else if (file.header.version < next)
         at(path, 'version', 'version_not_increased', '规范改了内容要把 version 加 1')
-      }
     }
   }
   return issues

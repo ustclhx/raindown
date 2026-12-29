@@ -1,8 +1,7 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseFrontmatter } from '../frontmatter.ts'
 import { raindownPaths } from '../home.ts'
-import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
+import { workspaceOfText } from './diff.ts'
 import type { TaskKnowledge } from './knowledge.ts'
 import { entryIdToPath } from './paths.ts'
 import { TRUSTED_FILE_MAX_BYTES } from './schema.ts'
@@ -47,17 +46,6 @@ export interface PageNeeds {
   needs: readonly string[] | null
 }
 
-/** 头部写的所属项目，没写是全局；读不出来为 null。 */
-function workspaceOfHeader(id: string, text: string): string | null {
-  const parsed = parseFrontmatter(text)
-  if (!parsed.ok) return null
-  const { workspace, metadata = {} } = parsed.data.data
-  if (typeof metadata !== 'object' || metadata === null) return null
-  const ws = id.startsWith('skills/') ? (metadata as { workspace?: unknown }).workspace : workspace
-  if (ws === undefined) return GLOBAL_WORKSPACE_REF
-  return typeof ws === 'string' ? ws : null
-}
-
 /** 页面现在所属的项目。只有确实不在了才是 `gone`；在、但读不出来（太长、头部坏了、不是普通文件、读失败）为 null。 */
 function currentWorkspace(home: string, id: string): { ws: string } | 'gone' | null {
   const path = entryIdToPath(id)
@@ -66,7 +54,7 @@ function currentWorkspace(home: string, id: string): { ws: string } | 'gone' | n
   try {
     const st = lstatSync(abs)
     if (!st.isFile() || st.size > TRUSTED_FILE_MAX_BYTES) return null
-    const ws = workspaceOfHeader(id, readFileSync(abs, 'utf8'))
+    const ws = workspaceOfText(id, readFileSync(abs, 'utf8'))
     return ws === null ? null : { ws }
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : null

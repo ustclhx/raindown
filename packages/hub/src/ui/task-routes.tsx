@@ -7,6 +7,7 @@ import {
   EVIDENCE_ACK_TEXT,
   type EvidenceAck,
   evidenceOutcomeText,
+  fixedRoleOnly,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
   type HandoffMode,
@@ -52,7 +53,6 @@ import {
 import { awaitAdvice } from '../delivery/claim-again.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import { talkOf } from '../delivery/notes.ts'
-import { fixedRoleOnly } from '../delivery/run-page.ts'
 import {
   type DeliveryService,
   deliveryDetail,
@@ -61,6 +61,7 @@ import {
   type RejectionLog,
 } from '../delivery/service.ts'
 import type { FlowService } from '../flows/types.ts'
+import { shownOf } from '../ledger/norm-reviews.ts'
 import { knowledgeIn } from '../ledger/page-reads.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -794,7 +795,7 @@ export function mountTaskPages(
     // 建单事件（D14）：自动开出的规则、由哪条建议批出。
     const created = events.find((e) => e.type === 'task.created')
     const clean = <T,>(value: T): T =>
-      permitTask.external ? redactDeep(value, sanitizeExternal) : value
+      permitTask.external ? redactDeep(value, sanitizeExternal) : shownOf(task)(value)
     const reply = extra.reply?.text ?? ''
     const replyOpen =
       !isTrial &&

@@ -5,6 +5,8 @@ import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
 import {
   AUTO_ACCEPTED_TEXT,
+  AWAITING_EVIDENCE_TEXT,
+  AWAITING_REVIEW_TEXT,
   autoProgressText,
   expectsOwner,
   isSelfClosing,
@@ -51,6 +53,7 @@ import {
 } from '../ledger/protocol.ts'
 import type { TaskStage } from '../ledger/stage.ts'
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
+import { rulesOf } from '../ledger/task-rules.ts'
 import { principalId } from '../principals/types.ts'
 import { fail, type Result } from '../result.ts'
 import { roleSessionOf } from './binding.ts'
@@ -643,6 +646,21 @@ function describeConversation(
   return lines
 }
 
+const onRunPage = (task: TaskView) => rulesOf(task).managed_by === 'run'
+const RUN_PAGE_TEXT = '这张任务是工作流里的一步，要到那次运行的页面去处理。'
+
+/** 中枢还在查：查通过以后会怎样。照中枢给的阶段说，不在这里另算。 */
+const afterEvidence = (task: ShowTaskData['task']): string => {
+  switch (autoProgressText(task)) {
+    case AWAITING_EVIDENCE_TEXT:
+      return '通过就自动完成，不用你签收。'
+    case AWAITING_REVIEW_TEXT:
+      return '指定的角色还在核规范，查通过了也要等核完再看下一步。'
+    default:
+      return '通过了也不会自动完成，要你签收。'
+  }
+}
+
 /**
  * 中枢取证（add-observations-and-triage D22）：当前结果单的状态；没通过时照抄签收要加的三项。
  * 签收时确认过的，记成"签收时中枢取证：没通过（已确认）"。命令行不替人读状态，第几次与状态都照这里填。
@@ -650,7 +668,7 @@ function describeConversation(
 function describeEvidence(
   delivery: TaskDeliveryDetail,
   events: ShowTaskData['events'],
-  task: TaskView,
+  task: ShowTaskData['task'],
 ): string[] {
   const lines: string[] = []
   const e = delivery.evidence
@@ -659,7 +677,6 @@ function describeEvidence(
       ?.params.source
     if (typeof source === 'string') lines.push(`中枢检查的是数据源 ${source} 登记的地址。`)
     const outcome = e.state === 'running' ? 'pending' : e.state
-    const autoAccepts = signOffReason(task.contract, task.deliverable) === null
     lines.push(
       `中枢取证（结果单 ${e.submission_id}）：${evidenceOutcomeText({ outcome, code: e.code ?? null })}（第 ${e.attempt} 次）`,
     )
@@ -667,12 +684,14 @@ function describeEvidence(
       (s) => s.submission_id === e.submission_id && s.state === 'pending',
     )
     if (pending && outcome !== 'pass') {
-      if (autoAccepts && outcome === 'pending') lines.push('    通过就自动完成，不用你签收。')
-      lines.push(
-        '    签收后任务就会完成，即使之后检查没通过也不会自动重开。',
-        `    让中枢再查一次：raindown task evidence ${task.id}`,
-        `    仍要签收：raindown task accept ${task.id} --submission-id ${e.submission_id} --accept-unverified --evidence-attempt ${e.attempt} --evidence-outcome ${outcome}`,
-      )
+      if (outcome === 'pending') lines.push(`    ${afterEvidence(task)}`)
+      lines.push(`    让中枢再查一次：raindown task evidence ${task.id}`)
+      if (onRunPage(task)) lines.push(`    ${RUN_PAGE_TEXT}`)
+      else
+        lines.push(
+          '    签收后任务就会完成，即使之后检查没通过也不会自动重开。',
+          `    仍要签收：raindown task accept ${task.id} --submission-id ${e.submission_id} --accept-unverified --evidence-attempt ${e.attempt} --evidence-outcome ${outcome}`,
+        )
     }
   }
   for (const ev of events) {
@@ -772,7 +791,11 @@ function describeRecord(
   return [
     ...(auto_accepted && auto
       ? [
-          `自动完成：通过了${passedCheckLabels(auto.checks).join('、')}，没有经过你确认。不对就退回：raindown task return ${auto.task_id} <原因> --submission-id ${auto.submission_id}`,
+          `自动完成：通过了${passedCheckLabels(auto.checks).join('、')}，没有经过你确认。${
+            onRunPage(task)
+              ? RUN_PAGE_TEXT
+              : `不对就退回：raindown task return ${auto.task_id} <原因> --submission-id ${auto.submission_id}`
+          }`,
         ]
       : []),
     ...(accepted && platform !== undefined
@@ -813,8 +836,8 @@ function describeRecord(
 /**
  * 换手要用的编号与提示（只有本人读到 `handoff`）：最近一次领取编号给 `--seen-claim`、
  * 当前结果单编号给 `--seen-submission`，需要确认停手时提示 `--confirm-stopped`；
- * 换手或到期后旧领取还在来写、被拒的次数。试单和已结束的任务不能换手：只保留编号和拒收统计，
- * 不再引导换手（只看任务状态，不判断调用方）。
+ * 换手或到期后旧领取还在来写、被拒的次数。试单、已结束的、只能由指定角色做的和工作流里的不能在这里换手：只保留编号和拒收统计，
+ * 不再引导换手（只看任务自己，不判断调用方）。
  */
 function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[] {
   const { handoff, rejected, record } = delivery
@@ -822,9 +845,18 @@ function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[]
   const isTrial = isTrialTask(task)
   const ended = isTerminalStatus(task.status)
   const claimText = handoff?.latest_claim_id ?? '无（从没被领过，写 none）'
-  if (handoff && (isTrial || ended)) {
+  const refused = isTrial
+    ? '练习任务不能换手，需要再试请重跑试一试'
+    : ended
+      ? '任务已经结束，不能换手'
+      : rulesOf(task).fixed_role
+        ? '这张任务只能由指定的角色来做，不能换手。你可以取消它，或直接处理原任务'
+        : onRunPage(task)
+          ? RUN_PAGE_TEXT
+          : null
+  if (handoff && refused !== null) {
     lines.push(`最近一次领取编号 ${handoff.latest_claim_id ?? '无'}`)
-    lines.push(isTrial ? '练习任务不能换手，需要再试请重跑试一试' : '任务已经结束，不能换手')
+    lines.push(refused)
   } else if (handoff) {
     lines.push(`换手用：最近一次领取编号 ${claimText}（raindown task handoff 的 --seen-claim）`)
     if (handoff.pending_submission_id)

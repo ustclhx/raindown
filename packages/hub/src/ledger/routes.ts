@@ -40,6 +40,7 @@ import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { HubLogger } from '../server/maintenance.ts'
+import { shownOf } from './norm-reviews.ts'
 import type { LedgerStore } from './store.ts'
 import { fieldIssues, type TaskService } from './tasks.ts'
 
@@ -293,10 +294,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       return respond(c, usage('事件序号必须为正整数', parsed.error.issues), eventGetData)
     const { seq } = parsed.data
     const found = ledger.eventsAfter(seq - 1, undefined, 1)[0]
+    const task = found?.task_id == null ? null : ledger.getTask(found.task_id)
+    const shown = task === null ? <T>(said: T) => said : shownOf(task)
     const event =
       found?.seq === seq
         ? toEventOut(
-            { ...found, payload: redactDeep(found.payload, redactSecrets) } as LedgerEvent,
+            { ...found, payload: shown(redactDeep(found.payload, redactSecrets)) } as LedgerEvent,
             exitReaderFrom(c),
           )
         : null

@@ -170,6 +170,17 @@ export const normCheckRule = z
   })
 export type NormCheckRule = z.infer<typeof normCheckRule>
 
+/** 原来的版本号写坏了时的说法。 */
+export const VERSION_BROKEN_TEXT =
+  '原来的 version 写坏了，没法往上加。请到知识库文件夹里把它改成从 1 开始的整数，改完提交，再来改这条规范'
+/** 规范的下一版从几算起：原来没写的是 1；原来写的不是整数、是负数，或大到加不了一，为 null。 */
+export function nextNormVersion(old: unknown): number | null {
+  if (old === undefined || old === null) return 1
+  const n = typeof old === 'string' && /^\d+$/.test(old.trim()) ? Number(old) : old
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return null
+  return n < Number.MAX_SAFE_INTEGER ? n + 1 : null
+}
+
 export const normHeader = z
   .strictObject({
     title,

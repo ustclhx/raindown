@@ -71,9 +71,11 @@ export const KB_WORKSPACE_HIDDEN_TEXT = '没有这个项目，或者它不在你
 const workspaceHidden = (): Result<never> =>
   fail('failure', 'unknown_workspace', KB_WORKSPACE_HIDDEN_TEXT)
 
-/** 角色此刻能不能往这个项目提（全局要求范围里有 `ws/global`）。 */
-export const roleCoversWorkspace = (p: Pick<Principal, 'workspaces'>, workspace: string) =>
-  p.workspaces.includes(workspace)
+/** 角色此刻能不能往这个项目提（全局要求范围里有 `ws/global`；判不出是哪个项目的不能）。 */
+export const roleCoversWorkspace = (
+  p: Pick<Principal, 'workspaces'>,
+  workspace: string | null,
+): workspace is string => workspace !== null && p.workspaces.includes(workspace)
 
 /** 提差异时读到的一切（异步部分）；之后的同步段按它与重新认定的角色写账。 */
 export interface KbProposalFacts {
@@ -107,7 +109,8 @@ export async function checkKbProposalFor(
     ...git,
     ...(from === undefined ? {} : { commit: from }),
   })
-  if (!pre.ok) return pre
+  // 已有的文件读不成文字，也判不出它属于哪个项目。
+  if (!pre.ok) return pre.error.code === 'git_failed' ? pre : workspaceHidden()
   // 往下都按同一个提交核：中途有人提交，也不会拿旧原文配新基线。
   const opts = { ...git, commit: pre.data.commit }
   if (!roleCoversWorkspace(me, pre.data.workspace)) return workspaceHidden()

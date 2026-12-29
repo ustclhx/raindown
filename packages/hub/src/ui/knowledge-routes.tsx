@@ -21,6 +21,7 @@ import {
   listDeliverables,
   listPrincipals,
   localDate,
+  nextNormVersion,
   normHeader,
   PATROL_KINDS,
   type PatrolKind,
@@ -69,6 +70,8 @@ import {
   NORM_CHECK_CHOICES,
   PLAYBOOK_BODY,
   RESOURCE_KIND_TEXT,
+  WORKSPACE_BROKEN,
+  WORKSPACE_BROKEN_TEXT,
 } from './knowledge-form.ts'
 import { type KbFormModel, KbFormPage, type KbReplacement } from './knowledge-form-views.tsx'
 import {
@@ -1122,7 +1125,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         /** 项目写坏了：修改时也要能重选。 */
         workspace_open: boolean
       }
-    /** 303：在网页上改不了，回条目页看哪里坏了。 */
+    /** 303：在网页上改不了，回条目页看哪里坏了。409：别处都好，只有版本号加不上去。 */
     | { ok: false; status: number }
   > => {
     const tier = formTierOf(id)
@@ -1148,7 +1151,22 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const parsed = parseFrontmatter(current)
     if (broken?.editable === false) return { ok: false, status: 303 }
     if (!parsed.ok) return { ok: false, status: 404 }
+    if (tier === 'norm' && nextNormVersion(parsed.data.data.version) === null)
+      return { ok: false, status: 409 }
     const form = kbFormOf(tier, parsed.data.data, parsed.data.body, today())
+    const workspace_open = form.workspace === WORKSPACE_BROKEN
+    const problems = new Map(
+      (broken?.items ?? [])
+        .filter((i) => !REFILLED.has(i.key))
+        .map((i) => [
+          i.key,
+          [i.key === 'check' ? '请选一种核法。' : `${i.say}。`, i.raw && wasWritten(i.raw)]
+            .filter(Boolean)
+            .map(hide),
+        ]),
+    )
+    if (workspace_open && !problems.has('workspace'))
+      problems.set('workspace', [`${NORM_ITEM_SAYS.workspace}。`])
     // 还没写度量的决策：度量各项先按缺省填好（指标空着就不写，保存时不会带上）。
     const values =
       form.type === 'decision' && form.m_metric === ''
@@ -1159,24 +1177,32 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       tier,
       values,
       base: facts.data.base,
-      problems: new Map(
-        (broken?.items ?? [])
-          .filter((i) => !REFILLED.has(i.key))
-          .map((i) => [
-            i.key,
-            [i.key === 'check' ? '请选一种核法。' : `${i.say}。`, i.raw && wasWritten(i.raw)]
-              .filter(Boolean)
-              .map(hide),
-          ]),
-      ),
-      workspace_open: broken?.items.some((i) => i.key === 'workspace') === true,
+      problems,
+      workspace_open,
     }
   }
   /** 打开修改页时说一句：这条现在用不了。 */
-  const NORM_BROKEN: PageError = {
+  const brokenError = (tier: KbFormTier): PageError => ({
     code: 'norm_broken',
-    message: '这条规范现在用不了，任务不会带上它。请把下面标红的几项改好再保存。',
+    message: `这条${tier === 'norm' ? '规范' : '知识'}现在用不了，任务不会带上它。请把下面标红的几项改好再保存。`,
     problems: [],
+  })
+  /** 修改页打不开：为什么，去哪里改。 */
+  const notOpened = (c: Context, id: string, status: number): Response | Promise<Response> => {
+    if (status === 303) return c.redirect(kbEntryHref(id), 303)
+    if (status === 404) return notFound(c)
+    return messagePage(
+      c,
+      status,
+      '没有打开修改页',
+      status === 409
+        ? {
+            code: 'version_broken',
+            message: `版本号写坏了，没法往上加。请到知识库文件夹里打开 ${entryIdToPath(id)}，把 version 改成从 1 开始的整数，改完提交，再回来改。`,
+            problems: [],
+          }
+        : { code: 'git_failed', message: '现在读不到知识库，请稍后刷新再试。', problems: [] },
+    )
   }
 
   /** 一条写坏的规范：哪几项坏了、网页上改不改得了。 */
@@ -1193,7 +1219,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const raws = brokenNormItems(header)
     const unknown = Object.keys(header).filter((k) => !Object.hasOwn(normHeader.shape, k))
     return {
-      editable: unknown.length === 0,
+      editable: unknown.length === 0 && nextNormVersion(header.version) !== null,
       items: [
         ...unknown.map((k) => ({ key: '', say: `不认识“${k}”这一项，请删掉`, raw: '' })),
         ...[...raws].map(([key, raw]) => ({
@@ -1477,15 +1503,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const { id, edit } = target
     if (edit) {
       const m = await editModel(id)
-      if (!m.ok && m.status === 303) return c.redirect(kbEntryHref(id), 303)
-      if (!m.ok)
-        return m.status === 404
-          ? notFound(c)
-          : messagePage(c, 503, '没有打开修改页', {
-              code: 'git_failed',
-              message: '现在读不到知识库，请稍后刷新再试。',
-              problems: [],
-            })
+      if (!m.ok) return notOpened(c, id, m.status)
       return renderForm(c, {
         mode: 'edit',
         tier: m.tier,
@@ -1494,7 +1512,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         values: m.values,
         problems: m.problems,
         workspace_open: m.workspace_open,
-        error: m.problems.size > 0 ? NORM_BROKEN : null,
+        error: m.problems.size > 0 ? brokenError(m.tier) : null,
         choose_type: false,
         carry: '',
       })
@@ -1677,12 +1695,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (tier === 'internal') values.type = from.type
     }
     const pre = await editModel(id)
-    const open = pre.ok && pre.workspace_open
-    if (pre.ok) fixed(pre.values, open)
+    if (!pre.ok) return notOpened(c, id, pre.status)
+    const open = pre.workspace_open
+    fixed(pre.values, open)
     const base = formValue(form, '_base') ?? ''
+    const same = pre.base === base
     // 打开之后又被改过的，照下面的冲突走。
-    const denied =
-      tier === 'norm' && pre.ok && pre.base === base ? await roleProblem(values, pre.values) : null
     const refused = (status: number, f: { error: PageError; problems: Map<string, string[]> }) =>
       renderForm(
         c,
@@ -1700,6 +1718,16 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         },
         status,
       )
+    if (same && values.workspace === WORKSPACE_BROKEN)
+      return refused(400, {
+        error: {
+          code: 'validation_failed',
+          message: kbErrorText('save', 'validation_failed'),
+          problems: [],
+        },
+        problems: new Map([['workspace', [`${WORKSPACE_BROKEN_TEXT}。`]]]),
+      })
+    const denied = tier === 'norm' && same ? await roleProblem(values, pre.values) : null
     if (denied !== null) return refused(400, roleFailure(denied))
     const sourceKind = measureSourceKind(await internalSources(deps.home), values.m_source)
     let fresh: string | null = null
@@ -1732,7 +1760,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (r.error.code === 'entry_changed' && fresh !== null) {
       // 打开编辑页之后这条又改过：不保存，换成最新内容让人重新改。
       const m = await editModel(id)
-      if (!m.ok) return notFound(c)
+      if (!m.ok) return notOpened(c, id, m.status)
       return renderForm(
         c,
         {

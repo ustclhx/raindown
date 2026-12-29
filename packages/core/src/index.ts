@@ -83,6 +83,7 @@ export {
   isCurrent,
   type KbIssue,
   type NormHeader,
+  nextNormVersion,
   normCheckRule,
   normHeader,
   RESOURCE_KINDS,

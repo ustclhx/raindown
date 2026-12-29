@@ -38,6 +38,8 @@ import {
   type KbFormValues,
   NORM_CHECK_CHOICES,
   RESOURCE_KIND_TEXT,
+  WORKSPACE_BROKEN,
+  WORKSPACE_BROKEN_TEXT,
 } from './knowledge-form.ts'
 import { KbShell, kbTierHref, RowText, TIER_TEXT, workspaceText } from './knowledge-views.tsx'
 import type { MeasureFormInfo } from './measure-form.ts'
@@ -275,7 +277,10 @@ const Choice: FC<{
   const known = options.some((o) => o.value === value)
   const current = {
     value,
-    label: `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`,
+    label:
+      name === 'workspace' && value === WORKSPACE_BROKEN
+        ? WORKSPACE_BROKEN_TEXT
+        : `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`,
   }
   return (
     <div data-field={name}>

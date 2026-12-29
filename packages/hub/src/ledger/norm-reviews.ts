@@ -4,12 +4,16 @@ import {
   type NormalizedField,
   type NormVerdict,
   parseRoleActor,
+  redactSecrets,
   type SqlValue,
+  sanitizeExternal,
   type TaskKnowledge,
   type TaskStatus,
+  type TaskView,
   TERMINAL_STATUSES,
   type UncheckedNorm,
 } from '@raindown/core'
+import { redactDeep } from '../secrets/redactor.ts'
 
 /**
  * 规范复核的结论（add-playbook-pages P7）：不另存，都从固定的规范和复核任务的状态、结果推出来。写入核对、
@@ -18,6 +22,15 @@ import {
 
 /** 每条规范选哪一个。 */
 export const REVIEW_CHOICES = ['做到了', '没做到', '核不了'] as const
+/** 复核的角色写的字，给人看之前都过这里：清洗之后再遮密钥（被拆开的清洗完又连上了）；账本留原文。 */
+const cleanReview = <T>(said: T): T =>
+  redactDeep(said, (text) => redactSecrets(sanitizeExternal(text)))
+/** 一张任务里存的东西读出来给人看：是复核任务的先清洗，别的原样。 */
+export const shownOf =
+  (task: Pick<TaskView, 'basis'>) =>
+  <T>(said: T): T =>
+    task.basis?.kind === 'norm_review' ? cleanReview(said) : said
+
 /** 复核结果单里第 n 条（从 1 数）的两个字段。 */
 export const reviewFields = (n: number) => ({ result: `n${n}_result`, reason: `n${n}_reason` })
 
@@ -27,7 +40,7 @@ export interface CheckedNorm {
   /** 由哪个角色核。 */
   role: string
   verdict: NormVerdict
-  /** 它写的理由，或为什么没核成；还没核完为 null。 */
+  /** 它写的理由（已清洗），或为什么没核成；还没核完为 null。 */
   why: string | null
   /** 理由是能读外部内容的角色写的。 */
   external: boolean
@@ -82,7 +95,11 @@ const NOT_DONE: Readonly<Record<'expired' | 'overdue' | 'cancelled', string>> = 
 /** 它核的第 `n` 条（从 1 数）得出什么。 */
 function verdictOf(end: ReviewEnd, n: number): Pick<CheckedNorm, 'verdict' | 'why' | 'external'> {
   if (end.how === 'failed')
-    return { verdict: 'unknown', why: `报了失败：${end.message}`, external: end.external }
+    return {
+      verdict: 'unknown',
+      why: `报了失败：${cleanReview(end.message)}`,
+      external: end.external,
+    }
   if (end.how !== 'submitted')
     return { verdict: 'unknown', why: NOT_DONE[end.how], external: false }
   const names = reviewFields(n)
@@ -94,7 +111,7 @@ function verdictOf(end: ReviewEnd, n: number): Pick<CheckedNorm, 'verdict' | 'wh
   const chosen = value(names.result)
   return {
     verdict: chosen === met ? 'met' : chosen === unmet ? 'unmet' : 'unknown',
-    why: value(names.reason) ?? null,
+    why: cleanReview(value(names.reason) ?? null),
     external: end.external,
   }
 }

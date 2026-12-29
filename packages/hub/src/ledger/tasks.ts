@@ -17,6 +17,7 @@ import {
   exitSubmission,
   exitTaskView,
   fail,
+  fixedRoleOnly,
   formatZodIssues,
   historyCursorFromQuery,
   type InboxVia,
@@ -57,6 +58,7 @@ import {
   roleListTasksRequest,
   rolePast,
   roleShowTaskQuery,
+  rulesOf,
   type ShowTaskData,
   type ShowTaskQuery,
   selectExperience,
@@ -77,7 +79,7 @@ import {
 import { awaitPickupFallback, awaitPickupOf } from '../delivery/await-pickup.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
 import { dropReviews } from '../delivery/norm-review.ts'
-import { fixedRoleOnly, rulesOf, runPageOnly } from '../delivery/run-page.ts'
+import { runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
@@ -90,6 +92,7 @@ import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CatalogueReader } from './catalogue-brief.ts'
+import { shownOf } from './norm-reviews.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import { knowledgeIn } from './page-reads.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
@@ -339,7 +342,8 @@ export async function roleBriefOf(
   // 没在做它的只看读得到的几页，不告诉它还有读不到的。
   const lost = mine && shown.length < pages.length
   const book = shown.length === 0 && !lost ? {} : { playbook: briefPlaybook(shown, lost) }
-  return layoutTaskBrief({ ...task, stage }, events, principal, {
+  const briefed = { ...task, stage, ...reviewersMark(ledger, task) }
+  return layoutTaskBrief(briefed, events, principal, {
     facts,
     external: ledger.taskObservation(task.id)?.external != null,
     ...(observation === undefined ? {} : { observation }),
@@ -458,15 +462,18 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const rawTask = keys ? found : withoutHiddenParent(ledger, found)
     // 出口（D12）：任务带外部内容时，无资格读者看到的卡住说明与结果单都换成固定提示。
     const external = ledger.taskObservation(id)?.external ?? null
-    const task = exitTaskView(reader, rawTask, external)
+    const shown = shownOf(found)
+    const task = shown(exitTaskView(reader, rawTask, external))
     if (section === 'summary') return ok({ task, section })
     const all = ledger.taskEvents(id)
     // 先过出口再截页：只给本人的事件（收件箱条目……）对别的身份不出现，总数与分页也不算它们。
-    const events = toEventsOut(
-      all.flatMap((event) =>
-        isKnownEventType(event.type) ? ((keys ? event : unboundEvent(ledger, event)) ?? []) : [],
+    const events = shown(
+      toEventsOut(
+        all.flatMap((event) =>
+          isKnownEventType(event.type) ? ((keys ? event : unboundEvent(ledger, event)) ?? []) : [],
+        ),
+        reader,
       ),
-      reader,
     )
     if (section === undefined) {
       const delivery = deliveryDetail(ledger, task, {

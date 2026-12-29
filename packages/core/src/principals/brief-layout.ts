@@ -161,6 +161,7 @@ const SIGNED_BY = {
   no_sign_off: NO_SIGN_OFF,
   no_submission: '使用者（还没有结果单要签收）',
   checking: '还在等中枢查完，通过就自动完成',
+  reviewing: '指定的角色还在核规范，核完再定',
   waiting: '使用者（还没签收）',
   returned: '使用者（退回了这份结果单）',
   auto: '自动完成，没有经过使用者确认',
@@ -273,7 +274,9 @@ function recordOf(
       ? selfClosing
         ? SIGNED_BY.self_closing
         : task.stage === 'working'
-          ? SIGNED_BY.checking
+          ? task.reviewers?.length
+            ? SIGNED_BY.reviewing
+            : SIGNED_BY.checking
           : SIGNED_BY.waiting
       : decided.type === 'task.returned' || decided.type === 'task.requeued'
         ? SIGNED_BY.returned

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { renderDailyReport, taskShowOp } from '@raindown/core'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { WS } from './delivery-fixtures.ts'
 import { DOER, EDITOR, LEGAL, type NormBench, normBench, SCOUT } from './norm-review-fixtures.ts'
@@ -251,4 +252,56 @@ test('日报：等复核的不算等你；没核成的算', async () => {
   w.must(await w.judge(EDITOR, w.open(task).editor as string, [['核不了', '看不到原文']]))
   w.e.clock.advance(86_400_000)
   expect(await waiting()).toBe(1)
+})
+
+describe('复核的角色写的字里夹了看不见的字符：给人看的地方都没有，账本留原文', () => {
+  const HIDDEN = /[\u202e\u200b]/
+  // 用看不见的字符拆开的密钥，清洗完会重新连上：之后还要再遮一遍。
+  const [head, tail] = [['ghp', '_'].join(''), 'a1B2'.repeat(9)]
+  const said = `第三段\u202e有问\u200b题 ${head}\u200b${tail}`
+  const clean = '第三段有问题'
+  test.each([
+    ['内部', EDITOR, 'editor', 'reason'],
+    ['能读外部内容', SCOUT, 'scout', 'reason'],
+    ['内部，报了失败', EDITOR, 'editor', 'failed'],
+    ['能读外部内容，报了失败', SCOUT, 'scout', 'failed'],
+  ] as const)('%s', async (_, n, role, how) => {
+    const w = await web({ 'cite-source': role })
+    const { task } = await w.sent()
+    const review = w.open(task)[role] as string
+    if (how === 'failed')
+      w.must(
+        await w.report(n, review, await w.claim(n, review), {
+          status: 'failed',
+          summary: '没核成',
+          reason: said,
+        }),
+      )
+    else w.must(await w.judge(n, review, [['核不了', said]]))
+    const raw = w.e.events(review)
+    expect(HIDDEN.test(JSON.stringify(raw))).toBe(true)
+
+    const api = async (path: string) => w.must(await w.e.call('GET', path))
+    const shows = [await w.e.show(task), await w.e.show(review)]
+    const outs: Record<string, string> = {
+      结论: JSON.stringify(w.settle(task)),
+      原任务页: (await w.task(task)).html,
+      复核任务页: (await w.task(review)).html,
+      看板: (await w.page('/ui/board')).html,
+      收件箱: JSON.stringify(await w.inbox()),
+      收件箱页: (await w.page('/ui/inbox')).html,
+      详情: JSON.stringify(shows),
+      事件段: JSON.stringify(await api(`/v1/tasks/${review}?section=events&limit=50`)),
+      单条事件: JSON.stringify(await Promise.all(raw.map((ev) => api(`/v1/events/${ev.seq}`)))),
+      命令行: shows.map((s) => taskShowOp.human?.(s as never)).join('\n'),
+    }
+    w.e.clock.advance(24 * 3_600_000)
+    expect(await w.e.reports.fire(w.e.clock.peek())).toBe(true)
+    const report = w.e.reports.latest()
+    outs.日报 = report ? renderDailyReport(report) : ''
+    expect(Object.keys(outs).filter((k) => HIDDEN.test(outs[k] as string))).toEqual([])
+    expect(Object.keys(outs).filter((k) => outs[k]?.includes(head + tail))).toEqual([])
+    for (const k of ['结论', '原任务页', '详情', '命令行', '事件段'])
+      expect([k, outs[k]?.includes(clean)]).toEqual([k, true])
+  })
 })

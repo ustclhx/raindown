@@ -1,5 +1,6 @@
 import {
   type DeliverableSpec,
+  rulesOf,
   type SubmissionView,
   submissionStateText,
   type TaskView,
@@ -7,7 +8,6 @@ import {
 } from '@raindown/core'
 import { cn, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { rulesOf } from '../delivery/run-page.ts'
 import type { TaskRun } from './flow-words.ts'
 import { AbsoluteTime, kbEntryHref } from './page.tsx'
 import { type NormOutcome, outcomeKey, outcomeText, type PinNow } from './task-knowledge.ts'

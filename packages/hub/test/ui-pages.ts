@@ -474,6 +474,12 @@ export async function pageWorld(port?: number) {
   )
   // 一条格式不对的：列表和搜索上面写明没算进来。
   put(o, 'internal/half-written.md', '还没写好\n')
+  // 项目写坏的：修改页要重选。
+  put(
+    o,
+    'internal/opening-hours.md',
+    doc(internalHeaderOf('note', { title: '客服时间', summary: '几点有人回', workspace: '  ' })),
+  )
   put(
     o,
     `${KB_SKILL}/SKILL.md`,
@@ -1214,6 +1220,11 @@ export const PAGES: UiPage[] = [
       page((i) => `/ui/knowledge/entry/${i.researchId}`),
     ],
     ['knowledge-edit', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}/edit`)],
+    [
+      'knowledge-edit-wrong-project',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/internal/opening-hours/edit#kb-workspace'),
+    ],
     [
       'knowledge-edit-check-role',
       'GET /ui/knowledge/entry/*',

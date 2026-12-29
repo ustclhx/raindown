@@ -361,11 +361,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/outcome-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/routes.ts': [
-    '角色读详情先过 canSeeTask，读完再过一次，列表走 roleListTasks；没有绑定角色的由任务服务按 canUnboundSeeTask 挡',
+    '角色读详情先过 canSeeTask，读完再过一次，列表走 roleListTasks；没有绑定角色的由任务服务按 canUnboundSeeTask 挡；读单条事件只给本人，读任务是看它是不是规范复核',
     {
       activeClaim: 1,
       eventsAfter: 1,
-      getTask: 1,
+      getTask: 2,
       listTasks: 1,
       roleTaskLookup: 2,
       taskObservation: 2,
