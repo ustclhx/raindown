@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 巡检做法能不能用
-巡检 SHALL 用 `playbook_broken` 报"怎么跑"写法不对、必读页不存在或已被取代、由程序核的规范要的字段没列为必填，target 写是哪一处，并写明怎么改。
+巡检 SHALL 用 `playbook_broken` 报"怎么跑"写法不对、必读页不存在或已被取代、由程序核的规范要的字段没列为必填，target 写是哪一处，并写明怎么改。规范的 `deliverables` 写做法页的 `kind` 算登记过，不报断链。升级前的日报没有这一类的计数，MUST 照样读得进。
 
 #### Scenario: 做法的必读页被取代
 - **WHEN** 做法 `skills/weekly-report` 的必读页 `internal/report-terms` 写了 `superseded_by: internal/report-terms-2`
