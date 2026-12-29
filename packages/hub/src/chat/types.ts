@@ -8,6 +8,7 @@ import type {
   ChatRequeue,
   EntryAction,
   EntryPack,
+  KnowledgeSnapshot,
   Result,
   SubmissionView,
   TaskStage,
@@ -312,10 +313,11 @@ export interface RouteOutcome {
 
 export interface EntryService {
   /**
-   * 此刻能用的总入口是谁、从对话起的任务用哪份约定；没设、暂停、不合格都是 null。同步现读：领取时写不写成
-   * 总入口的一轮、默认发给谁，都要和写入在同一段里判。
+   * 此刻能用的总入口是谁、派出的活按哪一页做法；没设、暂停、不合格都是 null。同步现读：领取时写不写成
+   * 总入口的一轮、默认发给谁，都要和写入在同一段里判。`page` 为 null 是自带的通用约定；写着的那一样用不了时
+   * 是失败，角色仍是总入口，只是派不了活。
    */
-  usable(workspace: string): { role: string; deliverable: string } | null
+  usable(workspace: string): { role: string; page: Result<string | null> } | null
   /** 没设返回 null；不合格的照样返回，`problem` 写原因。 */
   setting(workspace: string): Promise<EntrySetting | null>
   /**
@@ -350,15 +352,20 @@ export interface EntryService {
     actions: EntryAction[],
   ): Promise<Result<(at: number) => Result<RouteOutcome>>>
   /**
-   * 口头建单，三步按这个次序，都在写入那个同步段里：
-   * 1. `mayCreate`：此刻是不是总入口、在不在名单、对方接不接得了（`checkAssignee`）；通过时给出要用的约定；
-   * 2. 按整个请求认重发号：相同的返回原来那张，不同的是 `idempotency_conflict`；
-   * 3. 真要新建了才 `quotaLeft`：今天到数了是 `dispatch_limit`。所以到数以后，原样重发仍拿得回原来那张。
+   * 口头建单，按这个次序，都在写入那个同步段里（`mayOpen` 要读历史，在那之前）：
+   * 1. `mayCreate`：此刻是不是总入口；指给了人的，在不在名单、对方接不接得了（`checkAssignee`）。通过时给出
+   *    没写做法时按哪一页，和 `usable` 的 `page` 一样；
+   * 2. 按整个请求认重发号：相同的返回原来那次，不同的是 `idempotency_conflict`；
+   * 3. 填了做法的：`mayOpen` 这一页有没有指定给它用，没指定的和不存在的同一句；`mayGive` 用到的人（含候补）
+   *    是不是都在名单里；
+   * 4. 真要新建了才 `quotaLeft`：今天到数了是 `dispatch_limit`。所以到数以后，原样重发仍拿得回原来那次。
    */
   mayCreate(
     caller: RoleCaller,
     workspace: string,
-    assignee: string,
-  ): Result<{ deliverable: string }>
+    assignee: string | null,
+  ): Result<{ page: Result<string | null> }>
+  mayOpen(snapshot: KnowledgeSnapshot, workspace: string, page: string): Promise<Result<null>>
+  mayGive(role: string, workspace: string, people: readonly string[]): Result<null>
   quotaLeft(workspace: string, at: number): Result<null>
 }

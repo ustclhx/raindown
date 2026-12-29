@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CHAT_CLAIM_MINUTES,
   CHAT_PACK_MAX_BYTES,
-  deliverablesDir,
   type EntryPack,
+  ok,
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
@@ -664,7 +664,7 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
     )
   })
 
-  test('备料以后约定改了：自己起任务、转成任务都退回重试，什么都没写；再来一次用新的', async () => {
+  test('备料以后换了做法：自己起任务、转成任务都退回重试，什么都没写；再来一次用新的', async () => {
     const base = entryStub()
     let reads = -1
     const s = await start({
@@ -672,21 +672,17 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
         ...base,
         usable(ws) {
           const now = base.usable(ws)
-          // 第一次读到的是旧约定，之后都是新的。
+          // 第一次读到的是没选，之后都是选了一页。
           return now === null || reads < 0
             ? now
-            : { ...now, deliverable: reads++ ? 'general' : 'old' }
+            : { ...now, page: ok(reads++ === 0 ? null : 'weekly-report') }
         },
       },
     })
     must(await s.save('demo-bot'))
-    // 总入口的约定也管别的 bot 自己起的任务。
+    // 总入口选的做法也管别的 bot 自己起的任务。
     const { chat_id } = await s.say('aa', '核对退款')
     const pack = await s.next('aa')
-    writeFileSync(
-      join(deliverablesDir(s.env.home), 'old.yaml'),
-      readFileSync(join(deliverablesDir(s.env.home), 'general.yaml'), 'utf8'),
-    )
     const seq = s.env.store.seq()
     reads = 0
     const started = await s.report('aa', pack, { status: 'start', summary: '核对' })
@@ -696,40 +692,8 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
     const made = await s.chat.toTask({ ...input, key: 'a' })
     expect(made.ok ? '' : made.error.code).toBe('hub_busy')
     expect(s.env.store.seq()).toBe(seq)
-    reads = 1
+    reads = -1
     must(await s.chat.toTask({ ...input, key: 'a' }))
-  })
-})
-
-describe('备料的时候改了同名约定的内容', () => {
-  /** 发出去、还没做完时改约定文件。 */
-  async function during<T>(home: string, run: () => Promise<T>): Promise<T> {
-    const path = join(deliverablesDir(home), 'general.yaml')
-    const doing = run()
-    writeFileSync(path, readFileSync(path, 'utf8').replace(/max_length: \d+/, 'max_length: 1900'))
-    return await doing
-  }
-  test.each(['start', '转成任务'])('%s：退回重试，什么都没写；再来一次用新的', async (what) => {
-    const s = await start()
-    const { chat_id } = await s.say('aa', '核对退款')
-    const pack = await s.next('aa')
-    const run = async () => {
-      if (what === 'start')
-        return s.chat.report(s.bot.caller('aa'), {
-          turn_id: pack.id,
-          at: s.now(),
-          body: { claim_id: pack.claim_id, status: 'start', summary: '核对' },
-        })
-      const { seen } = s.view(chat_id)
-      return s.chat.toTask({ chat_id, msgs: [1], to: 'aa', seen, key: 't' })
-    }
-    const seq = s.env.store.seq()
-    const r = await during(s.env.home, run)
-    expect(r.ok ? 'ok' : r.error.code).toBe('hub_busy')
-    expect(s.env.store.seq()).toBe(seq)
-    must<unknown>(await run())
-    const task = s.env.store.listTasks({ limit: -1 })[0]
-    expect(JSON.stringify(s.env.store.taskEvents(task?.id as string)[0])).toContain('1900')
   })
 })
 

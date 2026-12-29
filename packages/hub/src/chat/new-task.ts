@@ -1,5 +1,6 @@
 import {
   ASSIGNEE_FIX,
+  builtinDeliverable,
   CHAT_MSGS_MAX,
   CHECKERS,
   type CheckerRegistry,
@@ -9,13 +10,14 @@ import {
   fail,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
-  loadDeliverable,
   localDate,
   matchPolicyRules,
   ok,
   type Principal,
   type Provenance,
+  pageNeeds,
   parseRoleActor,
+  pinnedRefs,
   planWake,
   policiesAtCreate,
   type RegisteredSecrets,
@@ -29,14 +31,15 @@ import {
 } from '@raindown/core'
 import { goalRoom } from '../delivery/goal-room.ts'
 import type { DeliveryHooks, RoleCaller } from '../delivery/hooks.ts'
-import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
 import { createDeliveryQueue } from '../delivery/queue.ts'
-import { generateClaimId, permitRoleOf } from '../delivery/service.ts'
+import { generateClaimId, permitRoleOf, pinnedSpec } from '../delivery/service.ts'
+import { playbookRoom } from '../ledger/brief-room.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { taskKeyPrefix } from '../ledger/task-rules.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
 import { credentialSnapshot } from '../principals/caller.ts'
 import { refuse } from './context.ts'
+import { pageForEntry } from './entry-page.ts'
 import type { EntryService } from './types.ts'
 
 /**
@@ -70,7 +73,7 @@ export interface NewTaskDeps {
   now: () => number
   knowledge?: KnowledgeSnapshots | undefined
   registry?: CheckerRegistry | undefined
-  /** 约定从总入口的设置来；没有总入口时用默认的。 */
+  /** 按哪一页做法从总入口的设置来；没有总入口时用自带的通用约定。 */
   entry: Pick<EntryService, 'usable'> | null
 }
 
@@ -92,51 +95,48 @@ export function createTaskMaker(d: NewTaskDeps) {
   const knowledge = d.knowledge ?? knowledgeSnapshots(raindownPaths(d.home).brain)
   const load = { registry: d.registry ?? CHECKERS, registeredSecrets: d.registeredSecrets }
 
-  const deliverableNow = (workspace: string) =>
-    d.entry?.usable(workspace)?.deliverable ?? DEFAULT_DELIVERABLE_NAME
-  const changed = () => fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
+  const pageNow = (workspace: string) => d.entry?.usable(workspace)?.page ?? ok(null)
 
   return async (workspace: string): Promise<Result<MakeTask>> => {
-    const deliverable = deliverableNow(workspace)
-    const before = loadDeliverable(d.home, deliverable, load)
-    if (!before.ok) return before
-    const [snapshot, probe] = await Promise.all([
-      knowledge.take(),
-      hubProbeSnapshot(d.home, deliverable, workspace, load),
-    ])
-    if (!probe.ok) return probe
+    const written = pageNow(workspace)
+    if (!written.ok) return written
+    const snapshot = await knowledge.take()
+    const book =
+      written.data === null ? ok(undefined) : pageForEntry(snapshot, written.data, workspace)
+    if (!book.ok) return book
+    const pinned =
+      book.data === undefined
+        ? ok(builtinDeliverable(DEFAULT_DELIVERABLE_NAME))
+        : pinnedSpec(book.data.deliverable, load)
+    if (!pinned.ok) return pinned
     return ok((i) => {
-      // 备料以后换了约定（总入口暂停、换人、改了设置），或同名的改了内容：重新来一次，使用者先看到变化再建。
-      if (deliverableNow(workspace) !== deliverable) return changed()
+      // 备料以后换了做法（总入口暂停、换人、改了设置）：重新来一次，使用者先看到变化再建。
+      const current = pageNow(workspace)
+      if (!current.ok || current.data !== written.data)
+        return fail('retryable', 'hub_busy', '总入口的设置刚被改过，请重试一次')
       const who = i.assignee
       const readonly = i.readonly === true
-      const code = checkAssignee(permitRoleOf(who), {
-        workspace,
-        readonly,
-        external: i.provenance !== undefined,
-        trial: null,
-        review_submitter: null,
-        pages: [],
-      })
-      if (code !== null)
-        return fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee', role: who.id })
-      const goal = goalOf(i.texts)
-      if (!goal.ok) return goal
-      const pinned = loadDeliverable(d.home, deliverable, load)
-      if (!pinned.ok) return pinned
-      if (
-        pinned.data.version !== before.data.version ||
-        hubProbeSourceOf(pinned.data) !== (probe.data?.id ?? null)
-      )
-        return changed()
       const creator = parseRoleActor(i.actor)
       const fixed = taskKnowledgeOf(snapshot, {
         workspace,
         deliverable: pinned.data,
         today: localDate(new Date(d.now())),
         creator: creator === null ? { kind: 'user' } : { kind: 'role', workspaces: who.workspaces },
+        ...(book.data === undefined ? {} : { book: book.data }),
       })
       if (!fixed.ok) return fixed
+      const code = checkAssignee(permitRoleOf(who), {
+        workspace,
+        readonly,
+        external: i.provenance !== undefined,
+        trial: null,
+        review_submitter: null,
+        pages: pageNeeds(d.home, pinnedRefs(fixed.data)),
+      })
+      if (code !== null)
+        return fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee', role: who.id })
+      const goal = goalOf(i.texts)
+      if (!goal.ok) return goal
 
       let task_id = generateTaskId(d.now())
       for (let n = 0; d.ledger.getTask(task_id) !== null; n++) {
@@ -153,6 +153,7 @@ export function createTaskMaker(d: NewTaskDeps) {
         contract: { goal: goal.data },
         readonly,
         title_note,
+        playbook: playbookRoom(fixed.data),
       })
       if (!room.ok) return room
 
@@ -173,7 +174,8 @@ export function createTaskMaker(d: NewTaskDeps) {
             goal: goal.data,
             workspace,
             owner: 'user',
-            deliverable,
+            deliverable: pinned.data.name,
+            ...(written.data === null ? {} : { playbook: written.data }),
             assignee: who.id,
             owner_sign_off: i.sign_off === true,
             ...(i.title === undefined ? {} : { title: i.title }),
@@ -194,7 +196,6 @@ export function createTaskMaker(d: NewTaskDeps) {
           deliverable: pinned.data,
           knowledge: fixed.data,
           basis: i.basis,
-          ...(probe.data ? { probe_snapshot: probe.data } : {}),
           ...(readonly ? { readonly: true } : {}),
           ...(i.provenance === undefined ? {} : { provenance: i.provenance }),
           ...(wake_plan ? { wake_plan } : {}),

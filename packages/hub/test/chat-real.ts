@@ -71,7 +71,7 @@ export function entryStub(): EntryService {
   const settings = new Map<string, EntrySetting>()
   const usable: EntryService['usable'] = (workspace) => {
     const s = settings.get(workspace)
-    return s === undefined || s.paused ? null : { role: s.role, deliverable: 'general' }
+    return s === undefined || s.paused ? null : { role: s.role, page: ok(null) }
   }
   const later = () => fail('failure', 'internal_error', '第 4 块接上真的总入口以后才有')
   return {
@@ -121,6 +121,8 @@ export function entryStub(): EntryService {
       })
     },
     mayCreate: later,
+    mayOpen: async () => later(),
+    mayGive: later,
     quotaLeft: later,
   }
 }

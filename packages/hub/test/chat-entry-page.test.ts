@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { playbookText } from '../../core/test/flow-def.ts'
 import { writeText } from '../../core/test/helpers.ts'
-import { entryRig, HERE } from './entry-rig.ts'
+import { codeIn, entryRig, HERE, send } from './entry-rig.ts'
 import { must } from './ledger-helpers.ts'
 import { bookText, commitAll } from './playbook-fixtures.ts'
 
@@ -98,5 +98,84 @@ describe('设置', () => {
     expect(await why()).toEqual(said('会开成一次运行'))
     s.written('  can_send_to: [aa]\n  playbook: gone\n')
     expect(await why()).toEqual(said('gone 不在了'))
+  })
+})
+
+describe('派活', () => {
+  type Rig = Awaited<ReturnType<typeof start>>
+  /** aa 读得到全局的页。 */
+  const ready = async () => {
+    const s = await start()
+    await s.weekly()
+    s.role('aa', { workspaces: [HERE, 'ws/global'] })
+    return s
+  }
+  /** 对话里派一张、替使用者建一张，都只指给 aa；返回两张各自固定的约定和做法，没建成的是原因。 */
+  async function both(s: Rig) {
+    const { pack } = await s.taken('写这周的周报')
+    const out = []
+    for (const run of [() => s.route(pack, [send([1])]), () => s.relay()]) {
+      const seq = s.store.seq()
+      const r = await run()
+      const created = s.store.eventsAfter(seq, {}, 10).find((e) => e.type === 'task.created')
+      if (created?.type !== 'task.created') out.push(r.body.error?.message)
+      else {
+        const { contract, deliverable, knowledge } = created.payload
+        out.push([
+          contract.assignee,
+          deliverable?.name,
+          knowledge && 'playbook' in knowledge ? knowledge.playbook?.id : undefined,
+        ])
+      }
+    }
+    // 没派成的那一轮回掉，不然下一次领不了新的。
+    if (typeof out[0] === 'string') await s.report(pack, { status: 'reply', summary: '派不了' })
+    return out
+  }
+
+  test('没选、写着自带的名字：用自带的通用约定；选了一页：两种都按那一页，指给谁不变', async () => {
+    const s = await ready()
+    expect(await both(s)).toEqual([
+      ['aa', 'general', undefined],
+      ['aa', 'general', undefined],
+    ])
+    s.written('  deliverable: review\n')
+    expect((await both(s))[1]).toEqual(['aa', 'general', undefined])
+    must(await s.save({ playbook: 'weekly-report' }))
+    expect(await both(s)).toEqual([
+      ['aa', 'weekly-report', 'skills/weekly-report'],
+      ['aa', 'weekly-report', 'skills/weekly-report'],
+    ])
+  })
+
+  test('写着自定义的、选的页删了、变成会开运行的：停在那里写明原因，不改用自带的；仍是总入口', async () => {
+    const s = await ready()
+    must(await s.save({ playbook: 'weekly-report' }))
+    const first = { idempotency_key: 'k-old' }
+    const old = (await s.relay(first)).body.data
+    const stopped = async (says: string) => {
+      const n = s.count()
+      for (const said of await both(s)) expect(said).toContain(says)
+      expect(s.count()).toBe(n)
+      expect(s.entry.usable(HERE)?.role).toBe('demo-bot')
+      // 以前建成的那张，原样重发仍拿得回来。
+      expect((await s.relay(first)).body).toEqual({ ok: true, data: { ...old, created: false } })
+    }
+    await s.page('weekly-report', RUNS)
+    await stopped('会开成一次运行')
+    rmSync(join(s.env.home, 'brain', 'skills', 'weekly-report'), { recursive: true })
+    await commitAll(s.env.home)
+    await stopped('不在了')
+    s.written('  deliverable: design-review\n')
+    await stopped('design-review 没有了')
+  })
+
+  test('接活的读不到那一页：不建，写明原因', async () => {
+    const s = await start()
+    await s.weekly()
+    must(await s.save({ playbook: 'weekly-report' }))
+    s.role('aa', { workspaces: [HERE] })
+    const r = await s.nothing(() => s.relay())
+    expect(codeIn(r)).toBe('pages_unreadable')
   })
 })

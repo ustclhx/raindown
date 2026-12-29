@@ -118,13 +118,12 @@ export const taskCreateDeliveryOp = defineOperation({
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
   // 要亲自看：`--sign-off`（add-auto-accept D2）。
   cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
-  // 角色里只有总入口能建，替使用者交代给名单里的某一个（add-conversation D9）：约定一律是缺省那份，
-  // 指给谁、重发号都必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
+  // 角色里只有总入口能建，替使用者交代的（add-conversation D9、add-playbook-flows F7）：指给名单里的某一个，
+  // 或者按指定给它的一页做法开工，两样写一样（中枢核）；约定由中枢填，重发号必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
   roleInput: taskCreateInput
-    .omit({ readonly: true, owner: true, deliverable: true, playbook: true, seen: true })
+    .omit({ readonly: true, owner: true, deliverable: true, seen: true })
     .extend({
       owner_sign_off: z.literal(true).optional(),
-      assignee: principalId,
       idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
     }),
   roleParams: {
@@ -134,7 +133,8 @@ export const taskCreateDeliveryOp = defineOperation({
     parent: '父任务编号',
     idempotency_key: '重发用同一个',
     skills: '',
-    assignee: '指给哪个 bot',
+    assignee: '和 playbook 只写一样',
+    playbook: '',
   },
   // 角色会话按角色的响应模式解码（不含授权依据，幂等键是原键，add-role-claims D6、D9）。
   run: (

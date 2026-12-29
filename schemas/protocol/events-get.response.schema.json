@@ -80,7 +80,7 @@
                               "description": "交付约定名；副本与版本由中枢固定进任务"
                             },
                             "playbook": {
-                              "description": "按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选",
+                              "description": "按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；使用者本人能选，总入口只能选指定给它的",
                               "type": "string",
                               "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                             },
@@ -681,6 +681,11 @@
                                   "type": "string",
                                   "pattern": "^[a-z][a-z0-9-]{1,23}$",
                                   "description": "说本人在别处交代了的那个总入口；中枢核实不了"
+                                },
+                                "by_page": {
+                                  "description": "它填的是做法，由谁做是岗位定的；没有就是它指给人的",
+                                  "type": "boolean",
+                                  "const": true
                                 }
                               },
                               "required": [

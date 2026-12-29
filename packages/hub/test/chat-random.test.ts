@@ -1,12 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   CHAT_CLAIM_MINUTES,
   type ChatPack,
   type ChatReportData,
   canSeeTask,
-  deliverablesDir,
   type EntryPack,
   type EventOf,
   type LedgerEvent,
@@ -33,7 +31,7 @@ import { type RoundRole, roundRig } from './wake-round-fixtures.ts'
 /**
  * 对话后端的随机操作（add-conversation 3.8）：真实账本、真实的对话和通知服务、本机接收端，两个 bot 在两个项目里。
  * 使用者发话、改发、停、再问、转成任务、删，bot 领、接手、回、起任务、翻前文，中间随时离开项目又回来、暂停和换
- * 总入口、开关通知、密钥时有时无、接收端出错或连不上、过时间、重启，任务转给别人、转完再重发，备料时改了约定，处理一个请求花掉一段
+ * 总入口、开关通知、密钥时有时无、接收端出错或连不上、过时间、重启，任务转给别人、转完再重发，处理一个请求花掉一段
  * 时间。每走一步核对五条：
  *
  * 1. 每句话恰好一个去向；
@@ -336,8 +334,6 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
     first: Extract<ChatReportData, { task_id: string }>
   }[] = []
   let wrong: string | null = null
-  const spec = join(deliverablesDir(rig.home), 'general.yaml')
-  let limit = 1000
 
   const acts: [weight: number, what: string, act: () => unknown][] = [
     [
@@ -419,19 +415,7 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
         }
         const me = caller(bot)
         const i = { turn_id: pack.id, at: await arrive(), body }
-        const tasks = store.listTasks({ limit: -1 }).length
-        const doing = chat.report(me, i)
-        // 发出去、还没做完时，约定的内容改了。
-        const edited = body.status === 'start' && chance(0.3)
-        if (edited)
-          writeFileSync(
-            spec,
-            readFileSync(spec, 'utf8').replace(/max_length: \d+/, `max_length: ${++limit}`),
-          )
-        const r = heard(bot, [i, pack], await doing)
-        if (edited && store.listTasks({ limit: -1 }).length > tasks)
-          wrong ??= '约定改了，还是照建了任务'
-        if (edited && !r.ok && r.error.code === 'hub_busy') cover('备料时改了约定')
+        const r = heard(bot, [i, pack], await chat.report(me, i))
         if (!r.ok) return
         if ('task_id' in r.data) starts.push({ bot, i, first: r.data })
         cover(`${pack.kind} ${body.status}`)
@@ -660,8 +644,6 @@ test(`${SEEDS} 个种子各走 ${STEPS} 步，几条都成立`, async () => {
     '错误 claim_limit',
     '错误 claim_inactive',
     '错误 not_found',
-    '错误 hub_busy',
-    '备料时改了约定',
     '还归它的重发',
     '转走以后重发',
     '补发',

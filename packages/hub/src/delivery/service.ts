@@ -78,6 +78,7 @@ import {
   type PinnedPage,
   type PinnedPlaybook,
   type PlatformAnswer,
+  type Posts,
   PROTOCOL_ERRORS,
   type Principal,
   type Provenance,
@@ -98,6 +99,7 @@ import {
   type RoleCreatedTask,
   raindownPaths,
   readableEntryIds,
+  readWorkspaceItemsSync,
   returnTaskRequest,
   roleActor,
   roleToolInput,
@@ -131,6 +133,7 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
+import { pageForEntry } from '../chat/entry-page.ts'
 import type { EntryService } from '../chat/types.ts'
 import { sameStart } from '../flows/again.ts'
 import { flowBasisOf } from '../flows/basis.ts'
@@ -225,6 +228,7 @@ export type DeliveryLedger = Pick<
   | 'normReviewTarget'
   | 'openNormReviews'
   | 'listInboxItems'
+  | 'eventsByPayload'
 >
 
 /**
@@ -297,7 +301,7 @@ export interface DeliveryServiceOptions {
    * 总入口（add-conversation D9、D10）：角色建单只有这个项目此刻的总入口能建，算使用者在别处交代的。
    * 必须写明：null 是没有总入口，角色一律不能建。
    */
-  entry: Pick<EntryService, 'mayCreate' | 'quotaLeft'> | null
+  entry: Pick<EntryService, 'mayCreate' | 'mayOpen' | 'mayGive' | 'quotaLeft'> | null
   /** 按几步的做法开工时开的是一次运行（add-playbook-flows F7）；不给就开不了。 */
   runs?: Pick<FlowRuntime, 'startRun' | 'startedWith'>
   /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
@@ -502,6 +506,11 @@ function idempotencyHit(
 
 const deliverableChanged = () => fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
 
+const noPost = (message: string): Result<never> =>
+  fail('usage', 'invalid_arguments', message, [
+    { field: 'playbook', code: 'invalid_field', message },
+  ])
+
 /** 别处交代的，要求超过任务的字数上限；没超为 null。 */
 function overlong(body: unknown): Result<never> | null {
   const goal = (body as { goal?: unknown } | null)?.goal
@@ -511,11 +520,16 @@ function overlong(body: unknown): Result<never> | null {
       })
     : null
 }
-/** 别处交代的同一个重发号，整个请求都相同才是原来那张；约定由中枢填，不算（D9）。 */
+/** 别处交代的同一个重发号，整个请求都相同才是原来那张；约定由中枢填、按做法的由谁做也是，不算（D9）。 */
 function sameRelay(hit: TaskView | null, want: DeliveryContract): Result<TaskView | null> {
   if (hit === null) return ok(null)
-  const sent = (c: object) => canonicalJson({ ...c, deliverable: null })
-  return sent(hit.contract) === sent(want)
+  const { basis } = hit
+  const byPage = basis?.kind === 'relayed' && basis.by_page === true
+  const { deliverable: _d, ...made } = hit.contract as DeliveryContract
+  const { deliverable: _w, ...asked } = want
+  // 它填的是哪一样，只比那一样；另一样是中枢填的。
+  const { [byPage ? 'assignee' : 'playbook']: _filled, ...sent } = made
+  return canonicalJson(sent) === canonicalJson(asked)
     ? ok(hit)
     : fail(
         'failure',
@@ -863,7 +877,7 @@ interface PagesToCheck {
 }
 
 /** 做法编出的交付要求固定进任务；保存以后才登记的密钥在这里拦。 */
-function pinnedSpec(
+export function pinnedSpec(
   made: PinnedPlaybook['deliverable'],
   options: DeliverableLoadOptions,
 ): Result<PinnedDeliverable> {
@@ -930,13 +944,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       allowed,
     })
 
-  /** 别处交代的，请求怎么写和角色清单里的工具一样：必须写指给谁和重发号，不能自己选约定、负责人（D9）。 */
+  /**
+   * 别处交代的，请求怎么写和角色清单里的工具一样：必须写重发号，指给谁和按哪一页做法只写一样，不能自己选约定、
+   * 负责人（D9）。
+   */
   function relayForm(body: unknown): Result<unknown> {
     const input = roleToolInput(taskCreateDeliveryOp)
     const parsed = input.safeParse(body)
-    return parsed.success
-      ? ok(null)
-      : invalidArguments('建任务请求', parsed.error.issues, body, Object.keys(input.shape))
+    if (!parsed.success)
+      return invalidArguments('建任务请求', parsed.error.issues, body, Object.keys(input.shape))
+    const { assignee, playbook } = parsed.data as { assignee?: string; playbook?: string }
+    if ((assignee === undefined) !== (playbook === undefined)) return ok(null)
+    const message = 'assignee 和 playbook 必须写一样，也只能写一样：按做法做的，由岗位决定谁做'
+    return fail('usage', 'invalid_arguments', message, [
+      { field: 'assignee', code: 'invalid_field', message },
+    ])
   }
 
   /**
@@ -1588,19 +1610,18 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     contract: DeliveryContract,
     /** 请求的写法对不对；不是总入口的先说不是。 */
     form: Result<unknown> = ok(null),
-  ): Result<{ deliverable: string }> {
+  ): Result<{ page: Result<string | null> }> {
     const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
     if (!who.ok) return who
     if (!caller.principal.workspaces.includes(contract.workspace)) {
       return unknownWorkspace(contract.workspace)
     }
     const may =
-      o.entry?.mayCreate(caller, contract.workspace, contract.assignee ?? '') ??
+      o.entry?.mayCreate(caller, contract.workspace, contract.assignee ?? null) ??
       fail('failure', 'not_entry', NOT_ENTRY)
     if (!may.ok) return may.error.code === 'not_entry' || form.ok ? may : form
     if (!form.ok) return form
-    const allowed = ok({ deliverable: may.data.deliverable })
-    if (contract.parent === undefined) return allowed
+    if (contract.parent === undefined) return may
     const parent = ledger.roleTaskLookup(contract.parent)
     if (!parent || !canSeeTask(caller.principal, parent.task)) {
       return parentNotFound(contract.parent)
@@ -1609,7 +1630,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return parentMismatch(contract.parent, parent.task.workspace, contract.workspace)
     }
     if (parent.task.trial_run !== null || parent.task.trial_part !== null) return trialParent()
-    return allowed
+    return may
+  }
+
+  /** 从异步读完到写入那一刻，这个角色还能不能在这里建：凭据、角色、总入口、父任务都按此刻的再核一次。 */
+  function roleStillMay(
+    caller: Extract<Caller, { kind: 'role' }>,
+    contract: DeliveryContract,
+  ): Result<{ caller: Extract<Caller, { kind: 'role' }>; page: Result<string | null> }> {
+    const current = o.credentials?.active(caller.credential.id) ?? null
+    if (!current?.role || current.role.id !== caller.principal.id)
+      return fail('failure', 'unauthorized', '未授权')
+    const fresh = callerNow(caller, '任务没有建')
+    if (!fresh.ok) return fresh
+    const scope = roleCreateScope(fresh.data, contract)
+    return scope.ok ? ok({ caller: fresh.data, page: scope.data.page }) : scope
   }
 
   const unknownWorkspace = (workspace: string, owner = false) =>
@@ -1836,7 +1871,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const { readonly: _readonly, seen, ...contractInput } = request
       // 新任务永远写明要不要亲自看：没有这一项的只会是旧任务，旧任务一律等本人签收。
-      let contract: DeliveryContract = {
+      const contract: DeliveryContract = {
         kind: 'delivery',
         ...contractInput,
         deliverable: request.deliverable ?? DEFAULT_DELIVERABLE_NAME,
@@ -1861,12 +1896,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           hits.map(([field]) => ({ field, code: 'secret_suspected' })),
         )
       }
-      // 角色：能力、项目、父任务在查键之前（D6）。
+      // 角色：能力、项目、父任务在查键之前（D6）。没写做法的，按总入口设置里的那一页。
+      let entryPage: Result<string | null> = ok(null)
       if (caller.kind === 'role') {
-        const scope = roleCreateScope(caller, contract, relayed ? relayForm(short) : ok(null))
+        const scope = roleCreateScope(caller, contract, relayForm(short))
         if (!scope.ok) return scope
         if (long !== null) return long
-        contract = { ...contract, deliverable: scope.data.deliverable }
+        if (contract.playbook === undefined) entryPage = scope.data.page
       }
       const original = contract.idempotency_key
       if (
@@ -1900,13 +1936,23 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       /** 同一个号开过一次运行：一样的就是那一次，不一样的不建。 */
       const startedRun = (): Result<CreateTaskData> | null => {
         const prior =
-          relayed || original === undefined
-            ? null
-            : (o.runs?.startedWith(contract.workspace, original) ?? null)
-        if (prior === null) return null
-        // 运行做不到的先说，不因为开过就当成功。
-        const cannot = contract.playbook === prior.page ? runCannot(contract) : null
-        return cannot ?? sameStart(prior, { page: contract.playbook, ask: contract.goal, seen })
+          key === undefined ? null : (o.runs?.startedWith(contract.workspace, key) ?? null)
+        if (prior !== null) {
+          // 运行做不到的先说，不因为开过就当成功。
+          const cannot = contract.playbook === prior.page ? runCannot(contract) : null
+          return cannot ?? sameStart(prior, { page: contract.playbook, ask: contract.goal, seen })
+        }
+        // 总入口的号不分项目：在别的项目开过的也算用过。
+        return relayed &&
+          key !== undefined &&
+          ledger.eventsByPayload('flow.started', 'key', key).length > 0
+          ? fail(
+              'failure',
+              'idempotency_conflict',
+              '这个重发号在别的项目开过一次运行，没有开；请换一个号',
+              { field: 'idempotency_key' },
+            )
+          : null
       }
       const run = startedRun()
       if (run !== null) return run
@@ -1926,19 +1972,47 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 授权依据：命中的策略规则与版本固定进任务。
       const policy = policiesAtCreate(o.home)
+      if (!entryPage.ok) return entryPage
+      if (caller.kind === 'role' && contract.playbook !== undefined) {
+        const opened = await o.entry?.mayOpen(snapshot, contract.workspace, contract.playbook)
+        if (opened?.ok === false) return opened
+      }
       const book =
-        contract.playbook === undefined
-          ? ok(undefined)
-          : playbookOf(snapshot, contract.playbook, contract.workspace)
+        contract.playbook !== undefined
+          ? playbookOf(snapshot, contract.playbook, contract.workspace)
+          : entryPage.data !== null
+            ? pageForEntry(snapshot, entryPage.data, contract.workspace)
+            : ok(undefined)
       if (early.data && seen === undefined && !(book.ok && book.data?.opens === 'run'))
         return ok({ task: early.data, created: false })
       if (!book.ok) return book
       const page = book.data
       if (page?.opens === 'run') {
-        if (caller.kind !== 'user' || opts.suggestion !== undefined || o.runs === undefined)
-          return fail('failure', 'user_only', '按几步的做法开工，现在只有使用者本人能用')
+        if (opts.suggestion !== undefined || o.runs === undefined)
+          return fail('failure', 'user_only', '按几步的做法开工，不能从建议里开')
         const cannot = runCannot(contract)
         if (cannot !== null) return cannot
+        if (caller.kind === 'role') {
+          const asking = caller
+          return o.runs.startRun({
+            workspace: contract.workspace,
+            page: page.graph.id,
+            by: { kind: 'entry', role: caller.principal.id },
+            ask: contract.goal,
+            key: original as string,
+            allow: (people) => {
+              const still = roleStillMay(asking, contract)
+              if (!still.ok) return still
+              const given = o.entry?.mayGive(
+                still.data.caller.principal.id,
+                contract.workspace,
+                people,
+              )
+              if (given?.ok === false) return given
+              return o.entry?.quotaLeft(contract.workspace, now()) ?? ok(null)
+            },
+          })
+        }
         return o.runs.startRun({
           workspace: contract.workspace,
           page: page.graph.id,
@@ -1989,16 +2063,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 期间可能被撤销；不换成同一角色的别张凭据），再按 Caller 与最新账本把能力、项目、父任务再核一次，
       // 再核幂等键与父任务，读约定、写入。
       if (caller.kind === 'role') {
-        const current = o.credentials?.active(caller.credential.id) ?? null
-        if (!current?.role || current.role.id !== caller.principal.id) {
-          return fail('failure', 'unauthorized', '未授权')
+        const still = roleStillMay(caller, contract)
+        if (!still.ok) return still
+        caller = still.data.caller
+        if (contract.playbook === undefined) {
+          const { page: current } = still.data
+          if (!current.ok || current.data !== entryPage.data) return deliverableChanged()
         }
-        const fresh = callerNow(caller, '任务没有建')
-        if (!fresh.ok) return fresh
-        caller = fresh.data
-        const scope = roleCreateScope(fresh.data, contract)
-        if (!scope.ok) return scope
-        if (scope.data.deliverable !== contract.deliverable) return deliverableChanged()
       }
       const late = dedupe()
       if (!late.ok) return late
@@ -2041,16 +2112,36 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         ...(page === undefined ? {} : { book: page }),
       })
       if (!fixed.ok) return fixed
+      const target: PermitTask = {
+        workspace: contract.workspace,
+        readonly,
+        external: false,
+        trial: null,
+        review_submitter: null,
+        pages: pageNeeds(o.home, pinnedRefs(fixed.data)),
+      }
+      // 总入口填了做法的，由岗位决定谁做：从前往后第一个做得了的。
+      if (caller.kind === 'role' && contract.playbook !== undefined && page !== undefined) {
+        const { post } = page
+        if (post === null)
+          return noPost(
+            `做法 ${contract.playbook} 没写由哪个岗位做，开不了工。请使用者在做法页写上 post`,
+          )
+        const posts: Posts = readWorkspaceItemsSync(o.home, contract.workspace)?.posts ?? {}
+        const people = Object.hasOwn(posts, post) ? (posts[post] ?? []) : []
+        if (people.length === 0)
+          return noPost(`岗位 ${post} 还没有人，开不了工。请使用者在项目页的岗位里填上`)
+        const given = o.entry?.mayGive(caller.principal.id, contract.workspace, people)
+        if (given?.ok === false) return given
+        const able = people.flatMap((id) => {
+          const role = loadPrincipalSync(o.home, id)
+          return role.ok ? [role.data] : []
+        })
+        assigned =
+          able.find((p) => checkAssignee(permitRoleOf(p), target) === null) ?? able[0] ?? null
+      }
       // 指派时就按领取规则检查（D11），不等到领取才失败。
       if (assigned !== null) {
-        const target: PermitTask = {
-          workspace: contract.workspace,
-          readonly,
-          external: false,
-          trial: null,
-          review_submitter: null,
-          pages: pageNeeds(o.home, pinnedRefs(fixed.data)),
-        }
         const role = permitRoleOf(assigned)
         const code = checkAssignee(role, target)
         if (code !== null) return assigneeFailure(code, role, target)
@@ -2090,7 +2181,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const wakePlan = planWake(
         { type: 'task.created' },
         caller.kind,
-        { assignee: contract.assignee ?? null, trial_part: null, sourced: relayed },
+        { assignee: assigned?.id ?? null, trial_part: null, sourced: relayed },
         assigned,
       )
       if (relayed) {
@@ -2111,7 +2202,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         task_id: id,
         workspace: contract.workspace,
         payload: {
-          contract: { ...stored, deliverable: pinned.data.name },
+          contract: {
+            ...stored,
+            deliverable: pinned.data.name,
+            ...(assigned === null ? {} : { assignee: assigned.id }),
+            ...(entryPage.data === null ? {} : { playbook: entryPage.data }),
+          },
           mandate: {
             created_by: actor,
             origin: actor,
@@ -2126,7 +2222,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           knowledge: fixed.data,
           ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
           ...(caller.kind === 'role'
-            ? { basis: { kind: 'relayed' as const, entry: caller.principal.id } }
+            ? {
+                basis: {
+                  kind: 'relayed' as const,
+                  entry: caller.principal.id,
+                  ...(contract.playbook === undefined ? {} : { by_page: true as const }),
+                },
+              }
             : {}),
           ...(readonly ? { readonly: true } : {}),
           ...(approval ? { suggestion: approval.mark } : {}),

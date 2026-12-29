@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   ENTRY_DAILY_CHAT_MAX,
   fail,
+  ok,
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
@@ -234,7 +235,7 @@ const cases: Record<
       ...stub,
       usable: (ws) => {
         const now = stub.usable(ws)
-        return now && { ...now, deliverable: reads++ === 0 ? 'general' : 'other' }
+        return now && { ...now, page: ok(reads++ === 0 ? null : 'weekly-report') }
       },
     },
     async run(s) {

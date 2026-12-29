@@ -3,7 +3,6 @@ import {
   CHAT_EXTERNAL_HIDDEN,
   type CheckerRegistry,
   checkAssignee,
-  DEFAULT_DELIVERABLE_NAME,
   ENTRY_DAILY_RELAYED_MAX,
   ENTRY_NO_NOTICE,
   ENTRY_ROSTER_MAX,
@@ -19,6 +18,7 @@ import {
   knowledgeSnapshots,
   layoutChatPack,
   ok,
+  PLAYBOOK_UNAVAILABLE_MESSAGE,
   type Principal,
   type PrincipalRead,
   parseRoleActor,
@@ -26,11 +26,14 @@ import {
   type RegisteredSecrets,
   type Result,
   raindownPaths,
+  readAddedAt,
   readPrincipalSync,
   readPrincipalsForAutomation,
   readWorkspaceEntrySync,
+  readWorkspaceItemsSync,
   roleActor,
   saveWorkspaceEntry,
+  switchedOn,
   TASK_STAGE_LABELS,
   type TaskView,
   UNRECORDED_CHECK,
@@ -99,6 +102,9 @@ export const NOT_ENTRY =
 export const ENTRY_PAUSED = '使用者把总入口暂停了，现在不能派活，也不能建任务'
 export const RELAYED_FULL = '今天在别处交代的已经到数了，请使用者直接派'
 export const NOT_IN_ROSTER = '不能派给它：它不在你能派的名单里'
+/** 没指定给它的和不存在的同一句，不让它试出有哪几页。 */
+const notOpened = (page: string) =>
+  `做法 ${page} 没有指定给你用。换成用 assignee 指给人，或请使用者在项目页让你用这一页`
 const RELAYED_TO_SELF = '别处交代的活要指给别的 bot。你自己转交的不用建任务'
 
 const HOUR = 60 * 60_000
@@ -168,9 +174,18 @@ export function createEntryService(d: EntryDeps): EntryService {
           ? [e.payload.basis]
           : [],
       )
+    const runs = ledger
+      .eventsBetween('flow.started', from, day.toISOString(), Number.MAX_SAFE_INTEGER)
+      .filter(
+        (e) =>
+          e.type === 'flow.started' &&
+          e.workspace === workspace &&
+          'by' in e.payload &&
+          e.payload.by.kind === 'entry',
+      )
     return {
       chat: made.filter((b) => b.kind === 'chat' && b.via === 'entry').length,
-      relayed: made.filter((b) => b.kind === 'relayed').length,
+      relayed: made.filter((b) => b.kind === 'relayed').length + runs.length,
     }
   }
 
@@ -204,7 +219,7 @@ export function createEntryService(d: EntryDeps): EntryService {
 
   const usable: EntryService['usable'] = (workspace) => {
     const s = usableNow(workspace)
-    return s && { role: s.role, deliverable: s.deliverable ?? DEFAULT_DELIVERABLE_NAME }
+    return s && { role: s.role, page: writtenPage(s) }
   }
   const context: EntryContext = { ...d, usable, targets, sentBy, today }
 
@@ -328,6 +343,8 @@ export function createEntryService(d: EntryDeps): EntryService {
       if (s.paused === true) return refuse('not_entry', ENTRY_PAUSED)
       const problem = problemOf(workspace, s)
       if (problem !== null) return refuse('not_entry', problem.message)
+      const page = ok({ page: writtenPage(s) })
+      if (assignee === null) return page
       if (assignee === me) return bad(RELAYED_TO_SELF)
       const to = targets(workspace, me).find((r) => r.id === assignee)
       if (to === undefined) return bad(NOT_IN_ROSTER)
@@ -339,9 +356,27 @@ export function createEntryService(d: EntryDeps): EntryService {
         review_submitter: null,
         pages: [],
       })
-      return code === null
-        ? ok({ deliverable: s.deliverable ?? DEFAULT_DELIVERABLE_NAME })
-        : fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee' })
+      return code === null ? page : fail('failure', code, ASSIGNEE_FIX[code], { field: 'assignee' })
+    },
+
+    async mayOpen(snapshot, workspace, page) {
+      if (snapshot.state !== 'ok')
+        return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
+      const at = readWorkspaceItemsSync(home, workspace)?.playbooks[page]?.entry
+      const { commit } = snapshot
+      if (at === undefined || commit === null || !snapshot.skills.has(page))
+        return bad(notOpened(page))
+      const added = await readAddedAt(raindownPaths(home).brain, commit, `skills/${page}/SKILL.md`)
+      if (!added.ok) return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
+      return switchedOn(at, added.data) ? ok(null) : bad(notOpened(page))
+    },
+
+    mayGive(role, workspace, people) {
+      const names = targets(workspace, role).map((r) => r.id)
+      const out = people.filter((id) => !names.includes(id))
+      return out.length === 0
+        ? ok(null)
+        : bad(`没有开始：这一页要用到的 ${out.join('、')} 不在你能派的人里。请使用者改名单或岗位`)
     },
 
     quotaLeft: (workspace, at) =>

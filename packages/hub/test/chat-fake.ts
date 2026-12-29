@@ -985,7 +985,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   const entry: EntryService = {
     usable: (workspace) => {
       const s = usableEntry(workspace)
-      return s && { role: s.role, deliverable: 'general' }
+      return s && { role: s.role, page: ok(null) }
     },
     setting: async (workspace) => settingOf(workspace),
     leftover: async (workspace) => leftovers.get(workspace) ?? null,
@@ -1060,11 +1060,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     mayCreate(caller, workspace, assignee) {
       const s = usableEntry(workspace)
       if (s?.role !== caller.principal.id) return notEntry()
+      if (assignee === null) return ok({ page: ok(null) })
       if (!canSendTo(workspace, s).some((r) => r.id === assignee))
         return bad(`不能派给 ${nameOf(assignee)}`)
       const fits = assignable(workspace, assignee)
-      return fits.ok ? ok({ deliverable: 'general' }) : fits
+      return fits.ok ? ok({ page: ok(null) }) : fits
     },
+    mayOpen: async (_snapshot, _workspace, page) => bad(`做法 ${page} 没有指定给你用`),
+    mayGive: () => ok(null),
     quotaLeft: (workspace) =>
       today(workspace).relayed >= ENTRY_DAILY_RELAYED_MAX
         ? no('dispatch_limit', '今天在别处交代的已经到数了，请使用者直接派')
@@ -1922,7 +1925,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         by: roleActor(who),
         basis: { kind: 'relayed', entry: who },
         chat: null,
-        deliverable: may.data.deliverable,
+        deliverable: 'general',
       })
       keys.set(slot, { body, data: t.view.id })
       return ok(structuredClone(t.view))
