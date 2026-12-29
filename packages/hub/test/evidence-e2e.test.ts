@@ -23,7 +23,7 @@ import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 
 useIsolatedEnv({ home: true })
 
-const WS = 'ws/global'
+const WS = 'ws/demo-app'
 const SOURCE = 'demo-site'
 const DELIVERABLE = 'probe-check'
 const quiet = { info() {}, warn() {}, error() {} } as never
@@ -58,6 +58,11 @@ async function freshHome(): Promise<string> {
   const init = await runCli(['init', '--json'], commands)
   expect(init.exitCode).toBe(0)
   mkdirSync(join(raindownPaths(home).config, 'sources'), { recursive: true })
+  // 由中枢取证的做法只能写在项目里。
+  writeFileSync(
+    join(raindownPaths(home).workspaces, 'demo-app.yaml'),
+    'id: demo-app\nkind: product\nname: demo-app\ndescription: 测试\nrepos: []\n',
+  )
   return home
 }
 
@@ -157,7 +162,7 @@ async function verifying(summary = '整理好了', output = '见共享文档第�
     // 查到通过就自动完成；这里要看"查完仍等本人签收"，显式要求亲自看。
     '--sign-off',
   )
-  expect(created.exit).toBe(0)
+  if (created.exit !== 0) throw new Error(created.stdout)
   const id = created.doc.data.task.id as string
   const claimed = await cli('task', 'claim', id)
   expect(claimed.exit).toBe(0)
