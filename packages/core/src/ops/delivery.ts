@@ -78,11 +78,12 @@ export const TASK_STATUS_LABEL: Record<TaskView['status'], string> = {
   cancelled: '已取消',
 }
 
-/** 状态的说法：自动完成与本人签收分开写；不用你看、只在等中枢查完的不写"等验收"。列表与详情共用。 */
+/** 状态的说法：自动完成与本人签收分开写；还在核规范、只在等中枢查完的不写"等验收"。列表与详情共用。 */
 export const taskStatusText = (task: {
   status: TaskView['status']
   stage?: TaskStage | null | undefined
   auto_accepted?: boolean | undefined
+  reviewers?: readonly string[] | undefined
 }): string =>
   autoProgressText(task) ??
   (task.status === 'verifying' && task.stage ? '等验收' : TASK_STATUS_LABEL[task.status])
@@ -404,10 +405,14 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   auto_closed: '交了就自动结束，无需签收',
   auto_accepted: AUTO_ACCEPTED_TEXT,
 }
-/** 结果单状态的说法：当前这份只在等中枢查完时跟任务写同一句，不写"待验收"。命令行与网页共用。 */
+/** 结果单状态的说法：当前这份还在核规范、只在等中枢查完时跟任务写同一句，不写"待验收"。命令行与网页共用。 */
 export const submissionStateText = (
   state: SubmissionView['state'],
-  task: { status: TaskView['status']; stage?: TaskStage | null | undefined },
+  task: {
+    status: TaskView['status']
+    stage?: TaskStage | null | undefined
+    reviewers?: readonly string[] | undefined
+  },
 ): string => (state === 'pending' ? autoProgressText(task) : null) ?? SUBMISSION_STATE_LABEL[state]
 const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   done: '任务已完成',

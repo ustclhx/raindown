@@ -42,18 +42,22 @@ export const AUTO_ACCEPTED_TEXT = '自动完成，没有经过你确认'
 
 /** 不用你看、只在等中枢查完时的状态说法：不写"等验收"。 */
 export const AWAITING_EVIDENCE_TEXT = '自动检查中'
+/** 在等指定的角色核规范；等的是谁由阶段说明写。 */
+export const AWAITING_REVIEW_TEXT = '在核规范'
 
 /**
- * 任务与结果单都可能要换的两种说法：自动完成的、只在等中枢查完的；其余返回 null，照各自的状态写。
+ * 任务与结果单都可能要换的几种说法：自动完成的、在等规范复核的、只在等中枢查完的；其余返回 null，照各自的状态写。
  * 命令行与网页的任务状态、结果单状态都从这里判断，不各写一遍。
  */
 export function autoProgressText(task: {
   status: TaskView['status']
   stage?: TaskStage | null | undefined
   auto_accepted?: boolean | undefined
+  reviewers?: readonly string[] | undefined
 }): string | null {
   if (task.status === 'done' && task.auto_accepted === true) return AUTO_ACCEPTED_TEXT
-  return task.status === 'verifying' && task.stage === 'working' ? AWAITING_EVIDENCE_TEXT : null
+  if (task.status !== 'verifying' || task.stage !== 'working') return null
+  return task.reviewers?.length ? AWAITING_REVIEW_TEXT : AWAITING_EVIDENCE_TEXT
 }
 
 /** 试单、自动化开的审查、规范复核交了就由中枢结束：交前交后都这样写，不出现要人确认的提示。 */
@@ -143,11 +147,13 @@ export function submissionOutcome(input: {
  * 没要求的，只有检查没全过、停在等你签收时才是。已经交了的只看此刻等不等你。结束了的照旧写没有签收。
  */
 export function expectsOwner(
-  task: Pick<TaskView, 'contract' | 'deliverable' | 'status'>,
+  task: Pick<TaskView, 'contract' | 'deliverable' | 'status'> & {
+    reviewers?: readonly string[] | undefined
+  },
   stage: TaskStage | null | undefined,
 ): boolean {
-  // 都点过头的那一份，要求亲自看也不再等你（add-conversation D12）。
-  if (task.status === 'verifying' && stage === 'working') return false
+  // 都点过头的那一份，要求亲自看也不再等你（add-conversation D12）；还在核规范的，核完照样要看。
+  if (task.status === 'verifying' && stage === 'working' && !task.reviewers?.length) return false
   return (
     isTerminalStatus(task.status) ||
     stage === 'waiting-human-review' ||

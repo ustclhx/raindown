@@ -245,7 +245,9 @@ const NORM_STATUS: Partial<Record<string, Status>> = {
   pending: 'pending',
 }
 const normStatus = (o: NormOutcome | null): Status =>
-  (o?.kind === 'review' ? NORM_STATUS[o.state] : undefined) ?? 'unchecked'
+  o?.kind === 'remind'
+    ? 'only_reminds'
+    : ((o?.kind === 'review' ? NORM_STATUS[o.state] : undefined) ?? 'unchecked')
 
 const HELD_TEXT = {
   unchecked: '有规范没核过，要你看一下。',

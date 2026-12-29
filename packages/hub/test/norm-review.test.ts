@@ -143,6 +143,20 @@ test('两个角色核完一个：列表、详情和命令行都只写还在等�
   expect(await seen()).toEqual([undefined, undefined, undefined, undefined])
 })
 
+test('命令行：等复核时不写成自动检查；要亲自看的，核完还要签收', async () => {
+  const b = await normBench({ tidy: 'editor' })
+  const own = await b.sent({ owner_sign_off: true })
+  const plain = await b.sent()
+  const text = async (id: string) => taskShowOp.human?.((await b.e.show(id)) as never) ?? ''
+  const [mine, other] = [await text(own.task), await text(plain.task)]
+  for (const t of [mine, other]) {
+    expect(t).toContain('在核规范')
+    expect(t).not.toContain('自动检查中')
+  }
+  expect(mine).toContain('谁签收：还没有签收')
+  expect(other).not.toContain('谁签收：还没有签收')
+})
+
 test('结论和理由都必填：缺一样就不收', async () => {
   const b = await normBench({ tidy: 'editor' })
   const { task } = await b.sent()
