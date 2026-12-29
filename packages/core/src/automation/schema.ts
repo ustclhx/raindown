@@ -62,7 +62,7 @@ const whenDelivered = z.strictObject({
 const whenSchedule = z
   .strictObject({
     on: z.literal('schedule').meta({ description: '定时' }),
-    workspace: workspaceRef.meta({ description: '在哪个项目里开任务；必须写，主人要能进' }),
+    workspace: workspaceRef.meta({ description: '在哪个项目里建任务；必须写，主人要能进' }),
     every_minutes: z
       .number()
       .int()
@@ -227,7 +227,7 @@ export const ruleThen = z
       description: '交付约定名；缺省分诊 triage、审查 review、定时 general',
     }),
   })
-  .meta({ description: '做什么：开一张只读任务' })
+  .meta({ description: '做什么：建一张只读任务' })
 export type RuleThen = z.infer<typeof ruleThen>
 
 /** 三种合法组合（D9）。 */
@@ -253,7 +253,7 @@ export const automationRule = z
       .max(PER_DAY_MAX, `每天最多 ${PER_DAY_MAX} 张`)
       .default(PER_DAY_DEFAULT)
       .meta({
-        description: `每天最多开几张，${PER_DAY_MIN}–${PER_DAY_MAX}，缺省 ${PER_DAY_DEFAULT}`,
+        description: `每天最多建几张，${PER_DAY_MIN}–${PER_DAY_MAX}，缺省 ${PER_DAY_DEFAULT}`,
       }),
   })
   .superRefine((r, ctx) => {

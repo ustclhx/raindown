@@ -208,13 +208,13 @@ function blockedText(
   switch (reason) {
     case 'limit_reached':
       return {
-        title: '今天开的任务到上限了',
-        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限。${o.rule.when.on === 'delivered' ? '今天后续的交付不再开审查任务' : '今天再出现同样的情况，不再开任务，也不记成新的故障'}；明天零点起恢复，不改也可以。\n${o.rule.per_day >= PER_DAY_MAX ? `每天 ${PER_DAY_MAX} 张已经是能设的最大值，不能再调高。` : `想每天多开几张：在写着这个角色全部规则的文件里，把 per_day（每天最多开几张，最高 ${PER_DAY_MAX}）调大，再在电脑上运行 raindown role edit ${o.role} --automation-file <规则文件>。文件里的规则会替换整组规则，没写进去的会被删掉。`}`,
+        title: '今天建的任务到上限了',
+        body: `${name}今天已经建了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限。${o.rule.when.on === 'delivered' ? '今天后续的交付不再建审查任务' : '今天再出现同样的情况，不再建任务，也不记成新的故障'}；明天零点起恢复，不改也可以。\n${o.rule.per_day >= PER_DAY_MAX ? `每天 ${PER_DAY_MAX} 张已经是能设的最大值，不能再调高。` : `想每天多建几张：在写着这个角色全部规则的文件里，把 per_day（每天最多建几张，最高 ${PER_DAY_MAX}）调大，再在电脑上运行 raindown role edit ${o.role} --automation-file <规则文件>。文件里的规则会替换整组规则，没写进去的会被删掉。`}`,
       }
     case 'misconfigured':
       return {
         title: '配置有问题',
-        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请到角色页为它签发有效凭据并交给它' : '请检查角色和相关设置，可在电脑上运行 raindown doctor 排查'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
+        body: `${name}今天曾因配置有问题没建任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请到角色页为它签发有效凭据并交给它' : '请检查角色和相关设置，可在电脑上运行 raindown doctor 排查'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
       }
     case 'observation_limit':
       return {

@@ -145,7 +145,7 @@ export const taskKnowledgeSchema = z
       norms: z.array(normPinSchema),
       norms_omitted: z.number().int().min(0).meta({ description: '放不下而整条省略的规范条数' }),
       skills: z.array(skillPinSchema),
-      playbook: pinnedPageSchema.optional().meta({ description: '按哪一页做法开的单' }),
+      playbook: pinnedPageSchema.optional().meta({ description: '按哪一页做法建的任务' }),
       reads: z
         .array(pinnedPageSchema)
         .min(1)
@@ -161,7 +161,7 @@ export const taskKnowledgeSchema = z
         )
         .min(1)
         .optional()
-        .meta({ description: '适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有' }),
+        .meta({ description: '适用这张任务、但文件写坏了没带上的规范；只有中枢自动建的任务会有' }),
     }),
     z.strictObject({
       state: z.literal('unavailable'),
@@ -544,11 +544,12 @@ export function playbookOf(
   if (!skill?.pin) return badPlaybook(skillMissingMessage(name))
   if (skill.workspace !== null && skill.workspace !== workspace)
     return badPlaybook(`做法 ${name} 属于别的项目，这个项目不能用`)
-  if (skill.run === null) return badPlaybook(`技能 ${name} 里没有“怎么跑”，只能查阅，不能用来开单`)
+  if (skill.run === null)
+    return badPlaybook(`技能 ${name} 里没有“怎么跑”，只供参考，不能用来建任务`)
   const { deliverable, reads, problems } = skill.run
   if (deliverable === null || problems.length > 0)
     return badPlaybook(
-      `做法 ${name} 现在不能用来开单，请先改好：${problems.map(playbookProblemText).join('；')}`,
+      `做法 ${name} 现在不能用来建任务，请先改好：${problems.map(playbookProblemText).join('；')}`,
     )
   const pin = (id: string): PinnedPage => {
     const note = snap.notes.get(id)

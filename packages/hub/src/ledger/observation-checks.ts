@@ -333,7 +333,7 @@ export function createObservationChecks(q: {
       if (a.group !== expected) return invalid('自动化任务的分组与规则、条件或审查对象对不上')
       if (c.assignee !== a.role) return invalid('自动化任务要指派给规则的主人')
       if (a.signals !== undefined && a.open !== 'task') {
-        return invalid('只有定时规则开的任务能带知识线索')
+        return invalid('只有定时规则建的任务能带知识线索')
       }
     }
     if (p.review_of !== undefined) {
@@ -481,7 +481,7 @@ export function createObservationChecks(q: {
             batch !== null &&
             !batch.some((e) => e.type === 'task.created' && e.task_id === p.task)
           ) {
-            return invalid('opened 的越线要与它开的任务同批写入，并写在任务之后')
+            return invalid('opened 的越线要与它建的任务同批写入，并写在任务之后')
           }
         }
         return null
@@ -599,7 +599,7 @@ export function createObservationChecks(q: {
             batch !== null &&
             !batch.some((e) => e.type === 'task.created' && e.task_id === p.task)
           ) {
-            return invalid('opened 要与它开的任务同批写入，并写在任务之后')
+            return invalid('opened 要与它建的任务同批写入，并写在任务之后')
           }
         }
         return null

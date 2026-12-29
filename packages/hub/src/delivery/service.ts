@@ -839,7 +839,7 @@ function pinnedSpec(
   const checked = checkDeliverableSpec(made.spec, options)
   if (checked.ok)
     return ok({ name: made.name, version: deliverableVersion(checked.spec), spec: checked.spec })
-  const message = `这页做法现在不能用来开单：${checked.problems.map((p) => p.message).join('；')}`
+  const message = `这页做法现在不能用来建任务：${checked.problems.map((p) => p.message).join('；')}`
   return fail('usage', 'invalid_arguments', message, [
     { field: 'playbook', code: 'invalid_field', message },
   ])

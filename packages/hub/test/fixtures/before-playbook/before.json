@@ -145,14 +145,9 @@
       "done": 2,
       "auto_accepted": {
         "count": 2,
-        "tasks": [
-          "t-20261220-140000-5a9054",
-          "t-20261220-140000-ef5424"
-        ]
+        "tasks": ["t-20261220-140000-5a9054", "t-20261220-140000-ef5424"]
       },
-      "failed": [
-        "t-20261220-140000-0a62e4"
-      ]
+      "failed": ["t-20261220-140000-0a62e4"]
     },
     "waiting": {
       "verifying": 1,
@@ -166,9 +161,7 @@
       "decide_items": 5
     },
     "attention": true,
-    "attention_reasons": [
-      "task_failed"
-    ],
+    "attention_reasons": ["task_failed"],
     "insufficient": true,
     "knowledge": {
       "counts": {
@@ -185,8 +178,6 @@
       "truncated": false,
       "new": []
     },
-    "basis_kinds": [
-      "flow"
-    ]
+    "basis_kinds": ["flow"]
   }
 }

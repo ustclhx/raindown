@@ -218,7 +218,7 @@ export const normHeader = z
         { error: 'enforced_by 只能写 {checker: <检查器>}' },
       )
       .meta({
-        description: '由哪个检查器拦住：{checker: <检查器登记名>}；不写表示需要人核对',
+        description: '旧文件才有，不起作用，只作提醒；要拦的改写 check',
       })
       .optional(),
   })

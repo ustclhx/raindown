@@ -689,8 +689,8 @@ function headline(r: DailyReport, when: string): { text: string; reasons: string
     return {
       text:
         r.sources.length === 0
-          ? `${when}${inside}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。${elsewhere}`
-          : `${when}${inside}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。${elsewhere}`,
+          ? `${when}${inside}一切正常：没有在监测的数据源；自动化没有建任务；没有在等你的事。${elsewhere}`
+          : `${when}${inside}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有建任务；没有在等你的事。${elsewhere}`,
       reasons: [],
     }
   }
@@ -752,12 +752,12 @@ export function reportTailLines(
   }
   if (a.observations > 0) auto.push(`往已有任务上加了 ${a.observations} 条监测记录`)
   if (a.limit_reached.length > 0)
-    auto.push(`到了每天的上限、没再开任务：${ruleList(a.limit_reached)}`)
+    auto.push(`到了每天的上限、没再建任务：${ruleList(a.limit_reached)}`)
   if (a.misconfigured.length > 0) auto.push(`配置有问题、没执行：${ruleList(a.misconfigured)}`)
   if (a.observation_limit.length > 0) {
     auto.push(`来回变化太频繁、暂停了记录：${ruleList(a.observation_limit)}`)
   }
-  lines.push(auto.length > 0 ? `自动化：${auto.join('；')}。` : '自动化：没有开任务。')
+  lines.push(auto.length > 0 ? `自动化：${auto.join('；')}。` : '自动化：没有建任务。')
   const t = r.tasks
   const counts = [
     t.created > 0 ? `新建 ${t.created} 个` : '',

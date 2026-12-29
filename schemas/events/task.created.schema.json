@@ -1204,7 +1204,7 @@
                   }
                 },
                 "playbook": {
-                  "description": "按哪一页做法开的单",
+                  "description": "按哪一页做法建的任务",
                   "type": "object",
                   "properties": {
                     "id": {
@@ -1290,7 +1290,7 @@
                   }
                 },
                 "norms_broken": {
-                  "description": "适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有",
+                  "description": "适用这张任务、但文件写坏了没带上的规范；只有中枢自动建的任务会有",
                   "minItems": 1,
                   "type": "array",
                   "items": {

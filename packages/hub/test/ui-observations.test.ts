@@ -606,7 +606,7 @@ describe('角色', () => {
       第几条: role.html.includes('规则 <code>down</code>'),
       什么时候: rule.includes('数据源 nosuch 收到新数据时'),
       满足什么: rule.includes('连续失败 3 次'),
-      做什么: rule.includes('开一张只读的分诊任务'),
+      做什么: rule.includes('建一张只读的分诊任务'),
       每天最多: rule.includes('2 张'),
       今天: role.html.includes('data-rule-today="0"'),
       哪一项: role.text.includes('什么时候：数据源 nosuch 不存在'),

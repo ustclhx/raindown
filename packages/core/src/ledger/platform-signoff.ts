@@ -61,7 +61,7 @@ export function signOffPrompt(t: {
   const { unchecked = 0 } = t
   const norms =
     unchecked === null
-      ? '，开单时读不到知识库，规范没核过'
+      ? '，建任务时读不到知识库，规范没核过'
       : unchecked === 0
         ? ''
         : `，有 ${unchecked} 条规范没核过`

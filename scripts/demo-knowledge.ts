@@ -136,7 +136,7 @@ const SKILL_SCRIPT_TEXT = [
   '',
 ].join('\n')
 
-/** `librarian` 的规则：每天早上看一次，有新的知识线索才开一张只读的整理任务；写法按 `automation/schema.ts` 的实际模式。 */
+/** `librarian` 的规则：每天早上看一次，有新的知识线索才建一张只读的整理任务；写法按 `automation/schema.ts` 的实际模式。 */
 export const LIBRARIAN_RULES = `- id: tidy
   when: { on: schedule, daily_at: "09:00", workspace: ws/demo }
   if: { check: knowledge_signals }

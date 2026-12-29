@@ -142,7 +142,7 @@
                                     "workspace": {
                                       "type": "string",
                                       "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                                      "description": "在哪个项目里开任务；必须写，主人要能进"
+                                      "description": "在哪个项目里建任务；必须写，主人要能进"
                                     },
                                     "every_minutes": {
                                       "type": "integer",
@@ -341,11 +341,11 @@
                                 "goal"
                               ],
                               "additionalProperties": false,
-                              "description": "做什么：开一张只读任务"
+                              "description": "做什么：建一张只读任务"
                             },
                             "per_day": {
                               "default": 3,
-                              "description": "每天最多开几张，1–20，缺省 3",
+                              "description": "每天最多建几张，1–20，缺省 3",
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 20

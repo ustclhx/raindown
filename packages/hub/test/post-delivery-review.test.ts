@@ -1001,9 +1001,9 @@ test('自动开出的审查任务（9B）：任务页标只读、写明由谁的
     自动化区: role.html.includes('data-section="automation"'),
     什么时候: rule.includes('有人交了结果单时'),
     满足什么: rule.includes('交付约定是 ') && !rule.includes('之一') && !rule.includes('general'),
-    做什么: rule.includes('开一张只读的审查任务'),
+    做什么: rule.includes('建一张只读的审查任务'),
     今天开了一张: role.html.includes('data-rule-today="1"') && /1 \/ \d+ 张/.test(rule),
-    固定限额: role.text.includes('同一件事没处理完不会重复开'),
+    固定限额: role.text.includes('同一件事没处理完不会重复建'),
     配置没问题: !role.html.includes('data-rule-problems'),
     网页用语: [page, original, board, role].every((p) => webWordingProblems(p.html).length === 0),
   })

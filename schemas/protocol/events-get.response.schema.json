@@ -1200,7 +1200,7 @@
                                       }
                                     },
                                     "playbook": {
-                                      "description": "按哪一页做法开的单",
+                                      "description": "按哪一页做法建的任务",
                                       "type": "object",
                                       "properties": {
                                         "id": {
@@ -1286,7 +1286,7 @@
                                       }
                                     },
                                     "norms_broken": {
-                                      "description": "适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有",
+                                      "description": "适用这张任务、但文件写坏了没带上的规范；只有中枢自动建的任务会有",
                                       "minItems": 1,
                                       "type": "array",
                                       "items": {
@@ -5881,7 +5881,7 @@
                             "opened",
                             "attached"
                           ],
-                          "description": "opened 同批新开了任务；attached 加到同一分组里没结束的任务上"
+                          "description": "opened 同批新建了任务；attached 加到同一分组里没结束的任务上"
                         },
                         "task": {
                           "type": "string",
@@ -7780,7 +7780,7 @@
                                     "description": "任务 id，由中枢在创建时分配"
                                   },
                                   "subject_key": {
-                                    "description": "数据规则开单时的对象摘要，日报只展示前六位",
+                                    "description": "数据规则建任务时的对象摘要，日报只展示前六位",
                                     "type": "string",
                                     "pattern": "^[0-9a-f]{12}$"
                                   }

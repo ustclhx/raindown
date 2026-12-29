@@ -81,7 +81,7 @@ checks:
 observation: null
 `
 
-/** 分诊助手的规则：演示官网连续 3 次没探通，就自动开一张只读的分诊任务。 */
+/** 分诊助手的规则：演示官网连续 3 次没探通，就自动建一张只读的分诊任务。 */
 const TRIAGE_RULES = `- id: site-down
   when: { on: data, source: ${SITE_SOURCE} }
   if: { check: consecutive_failures, n: 3 }
@@ -89,7 +89,7 @@ const TRIAGE_RULES = `- id: site-down
   per_day: 3
 `
 
-/** 审查助手的规则：有人交了"通用"约定的结果单，就自动开一张只读的审查任务。 */
+/** 审查助手的规则：有人交了"通用"约定的结果单，就自动建一张只读的审查任务。 */
 const REVIEW_RULES = `- id: audit-general
   when: { on: delivered }
   if: { check: deliverable_is, names: [general] }
