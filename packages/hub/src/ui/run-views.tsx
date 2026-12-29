@@ -111,7 +111,14 @@ export const RunRows: FC<{ runs: RunSummary[]; now: number }> = ({ runs, now }) 
         data-run={r.run_id}
         href={runHref(r.run_id)}
         title={headline(r.ask)}
-        status={<StatusBadge status={RUN_BADGE[r.status]} />}
+        status={
+          <>
+            {r.verdict === 'as_expected' || r.verdict === 'differs' ? (
+              <StatusBadge status={r.verdict} />
+            ) : null}
+            <StatusBadge status={RUN_BADGE[r.status]} />
+          </>
+        }
         meta={
           <MetaLine
             who={r.name}

@@ -4,6 +4,7 @@ import {
   MEASURE_METRICS,
   OP_WORDS,
   PLAYBOOK_FENCE,
+  type PlaybookImpact,
 } from '@raindown/core'
 import {
   Alert,
@@ -18,10 +19,12 @@ import {
   type InputProps,
   ItemRow,
   ItemRows,
+  KeyValue,
   type Mark,
   PageBody,
   PageHeader,
   Section,
+  Segmented,
   Select,
   type SelectOption,
   sectionCrumb,
@@ -41,9 +44,12 @@ import {
   WORKSPACE_BROKEN,
   WORKSPACE_BROKEN_TEXT,
 } from './knowledge-form.ts'
+import type { PlaybookView } from './knowledge-pages.ts'
 import { KbShell, kbTierHref, RowText, TIER_TEXT, workspaceText } from './knowledge-views.tsx'
 import type { MeasureFormInfo } from './measure-form.ts'
 import { kbEntryHref } from './page.tsx'
+import { PLAYBOOK_SAMPLES, type PlaybookSampleKey, sampleHref } from './playbook-samples.ts'
+import { Impact, Playbook } from './playbook-views.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
@@ -70,6 +76,12 @@ export interface KbFormModel {
   kind_fixed?: boolean
   /** 修改时项目写坏了，要重选。 */
   workspace_open?: boolean
+  /** 新建做法页照的是哪份样例；不是做法页为 null。 */
+  sample: PlaybookSampleKey | null
+  /** 还没保存的做法会怎么走；没点“先看一眼”、写坏了的为 null。 */
+  preview: PlaybookView | null
+  /** 改这一页会影响哪里；没有哪里在用为 null。 */
+  impact: PlaybookImpact | null
   /** 选种类的链接要带上的参数（项目、出处）。 */
   carry: string
   projects: ProjectNames
@@ -647,14 +659,77 @@ const BodyHelp: FC<{ model: KbFormModel }> = ({ model }) => {
   if (tier !== 'skill' || !values.body.includes(PLAYBOOK_FENCE)) return null
   return (
     <>
-      两行 ``` 之间是建任务的配置，决定要交什么、交了怎么核，照着样例改：kind
-      写这类活的英文名；gives 里每项的 name 用英文，label 写中文名，type 可填
-      doc（长文）、text（短文）、choice（单选，选项写在 options
-      里）、number（数字）、evidence（网址或文件位置），必填的加 required: true。留着 checks:
-      [human_confirm] 会等你签收；删掉的话，必填项交齐、检查通过就自动完成，但至少要有一项必填。
+      两行 ``` 之间决定要交什么、交了怎么核，照着样例改：kind 写这类活的英文名；gives 里每项的 name
+      用英文，label 写中文名，type 可填 doc（长文）、text（短文）、choice（单选，选项写在 options
+      里）、number（数字）、evidence（网址或文件位置），必填的加 required: true。加上 checks:
+      [human_confirm] 就等你看过才算完成。
     </>
   )
 }
+
+const code = (text: string) => <code className="font-mono wrap-anywhere">{text}</code>
+/** 几步的、自己开始的做法多出来的几项怎么写。 */
+const RunHelp: FC = () => (
+  <Disclosure summary="分几步、自己开始怎么写" data-section="run-help">
+    <KeyValue
+      items={[
+        {
+          label: 'steps',
+          value:
+            '分几步做。每步写 id（英文名）、post（哪个岗位做，英文名，由谁担任在项目页里填）、do（做什么）、gives（交什么）。',
+        },
+        { label: 'after', value: '接在哪几步后面。都不写的几步同时做。' },
+        {
+          label: 'copies',
+          value: (
+            <>
+              几个 bot 各做一份，互相看不到。再加 {code('different_models: true')}{' '}
+              就要模型各不相同。接在后面的一步可以写 at_least，到几份就能做。
+            </>
+          ),
+        },
+        { label: 'reads', value: '要读的页。写在最上面，每一步都读；写在一步里，只有那一步读。' },
+        {
+          label: 'not_by、other_model',
+          value: '不能和前面哪一步是同一个 bot、用同一个模型。',
+        },
+        {
+          label: 'back',
+          value: (
+            <>选了哪一项就退回前一步重做，例如 {code('{ when: { verdict: 要改 }, max: 2 }')}。</>
+          ),
+        },
+        { label: 'result', value: '哪一步交的算最后结果。只有一步是最后时可以不写。' },
+        {
+          label: 'every',
+          value: (
+            <>
+              什么时候自己开始，三选一：{code('{ daily_at: 09:00 }')}、
+              {code('{ weekly: { day: mon, at: 09:00 } }')}、{code('{ every_minutes: 60 }')}
+              。保存后还要在项目页里打开。
+            </>
+          ),
+        },
+        {
+          label: 'expect',
+          value: <>最后结果选了哪个才算符合预期，例如 {code('{ state: 正常 }')}。</>,
+        },
+      ]}
+    />
+  </Disclosure>
+)
+
+/** 从哪份样例写起；换一份会换掉下面填的，所以放在最前面。 */
+const Samples: FC<{ now: PlaybookSampleKey | null }> = ({ now }) => (
+  <Segmented
+    label="照哪份样例写"
+    items={(Object.keys(PLAYBOOK_SAMPLES) as PlaybookSampleKey[]).map((key) => ({
+      label: PLAYBOOK_SAMPLES[key].label,
+      href: sampleHref(key),
+      current: key === now,
+    }))}
+  />
+)
 
 /** 一项表单字段。 */
 const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
@@ -692,12 +767,15 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
       )
     case 'body':
       return (
-        <Text
-          model={model}
-          name="body"
-          rows={values.body.includes(PLAYBOOK_FENCE) ? 24 : 12}
-          help={<BodyHelp model={model} />}
-        />
+        <>
+          <Text
+            model={model}
+            name="body"
+            rows={values.body.includes(PLAYBOOK_FENCE) ? 24 : 12}
+            help={<BodyHelp model={model} />}
+          />
+          {tier === 'skill' && values.body.includes(PLAYBOOK_FENCE) ? <RunHelp /> : null}
+        </>
       )
     case 'content':
       return <Text model={model} name="content" rows={16} />
@@ -1123,6 +1201,9 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
   const heading = isNew ? `新建${what}` : `修改“${name}”`
   const chooseProject = isNew && type === 'decision' && !model.values.workspace && !model.error
   const rest = problemsOf(model, '')
+  const action = isNew
+    ? `/ui/knowledge/new${model.kind_fixed ? '?kind=dataset' : ''}`
+    : `/ui/knowledge/entry/${model.id ?? ''}/edit`
   return (
     <KbShell
       title={isNew ? '新建' : '修改'}
@@ -1143,6 +1224,9 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
           </div>
         ) : null}
         {model.draft !== undefined ? <Draft model={model} /> : null}
+        {isNew && playbook && !model.error && model.preview === null ? (
+          <Samples now={model.sample} />
+        ) : null}
         {model.choose_type ? (
           <TypeChooser model={model} />
         ) : chooseProject ? (
@@ -1150,11 +1234,7 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         ) : (
           <form
             method="post"
-            action={
-              isNew
-                ? `/ui/knowledge/new${model.kind_fixed ? '?kind=dataset' : ''}`
-                : `/ui/knowledge/entry/${model.id ?? ''}/edit`
-            }
+            action={action}
             encType="multipart/form-data"
             className="flex flex-col gap-4"
             data-form={`kb-${model.mode}`}
@@ -1164,8 +1244,24 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
             {fieldOrder(model).map((key) => (
               <FormItem key={key} model={model} name={key} />
             ))}
+            {model.preview === null ? null : (
+              <div id="preview" data-preview="" className="flex flex-col gap-6">
+                <Playbook book={model.preview} />
+              </div>
+            )}
+            {model.impact === null ? null : (
+              <>
+                <input type="hidden" name="impact" value={model.impact.seen} />
+                <Impact impact={model.impact} projects={model.projects} />
+              </>
+            )}
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <Button variant="primary">保存</Button>
+              {playbook ? (
+                <Button name="_preview" value="1" formAction={`${action}#preview`}>
+                  先看一眼
+                </Button>
+              ) : null}
               <p className="min-w-0 flex-1 text-note text-muted-foreground">
                 {type === 'decision'
                   ? '保存后立刻更新；成效目标等算日报时才检查。'

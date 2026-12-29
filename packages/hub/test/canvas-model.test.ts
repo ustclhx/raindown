@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { scheduleText } from '@raindown/core'
 import { graphOf, pageGives } from '../../core/test/flow-def.ts'
 import { layoutFlow } from '../../ui/src/raindown/flow-layout.ts'
-import { canvasOfPage, everyText, readText } from '../src/ui/canvas-model.ts'
+import { canvasOfPage, readText } from '../src/ui/canvas-model.ts'
 
 /** 由做法页画出流程（add-playbook-flows playbook-canvas）：先后、份数、退回线、怎么开始，和排版不重叠。 */
 
@@ -23,7 +24,7 @@ const threeSteps = {
 }
 const draw = (run: unknown) =>
   canvasOfPage(graphOf(run), {
-    pages: [{ id: 'internal/outline', version: 7 }],
+    versionOf: (id) => (id === 'internal/outline' ? '第 7 版' : '版本未知'),
     titleOf: (id) => (id === 'internal/outline' ? '方案怎么写' : null),
     normsOf: () => 2,
   })
@@ -84,7 +85,7 @@ describe('由做法页画出流程', () => {
     [{ daily_at: '09:00' }, '每天 09:00'],
     [{ weekly: { day: 'mon', at: '08:30' } }, '每周一 08:30'],
   ] as const)('怎么开始：%j', (every, text) => {
-    expect(everyText(every as Parameters<typeof everyText>[0])).toBe(text)
+    expect(scheduleText(every as Parameters<typeof scheduleText>[0])).toBe(text)
   })
 })
 

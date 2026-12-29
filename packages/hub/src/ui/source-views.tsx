@@ -44,14 +44,14 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import type { RunSummary } from '../flows/types.ts'
 import { type ChatWaitingCard, type RunCard, WaitingRow } from './board-cards.tsx'
 import { type EntryModel, EntrySection } from './entry-views.tsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import { GLOBAL_REF, projectHref, projectId } from './project-names.ts'
+import { PlaybooksSection } from './project-playbook-views.tsx'
+import type { ProjectPlaybooksModel } from './project-playbooks.ts'
 import { textareaValue } from './render.ts'
-import { RunRows } from './run-views.tsx'
 import { SitePage } from './shell.tsx'
 import { errorOf, FirstFew, MissingPage, Quiet, Raw } from './source-parts.tsx'
 import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
@@ -440,8 +440,8 @@ export interface ProjectModel {
   /** 设置写错、读不出属于哪个项目的数据源。 */
   broken: string[]
   suggestions: SuggestionRow[]
-  /** 最近几次运行（add-flows D12）。 */
-  runs: RunSummary[]
+  /** 做法一节（add-playbook-flows F3）；工作流没接上、项目文件读不了为 null。 */
+  playbooks: ProjectPlaybooksModel | null
   /** 决策成效（add-decision-outcomes 第 7 节）；没接上时为 null。 */
   outcomes: ProjectOutcomesModel | null
   /** 最近 7 天里有日报的日期（新的在前）；没接上日报时为 null。 */
@@ -635,11 +635,9 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => {
 
         <WaitingSection model={model} />
         <DoingSection doing={model.tasks?.doing ?? []} now={model.now} />
-        {model.runs.length === 0 ? null : (
-          <Section title="最近几次运行" data-section="runs">
-            <RunRows runs={model.runs} now={model.now} />
-          </Section>
-        )}
+        {model.playbooks ? (
+          <PlaybooksSection project={model.ref} model={model.playbooks} now={model.now} />
+        ) : null}
 
         {model.entry ? <EntrySection model={model.entry} /> : null}
 

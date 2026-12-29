@@ -226,7 +226,7 @@ export async function chatWorld(o: { port?: number } = {}) {
           name: projects.of(ref),
           entry: await mounted.entryModel(ref),
           tasks: { runs: [], chats: [], waiting: [], doing: [] },
-          runs: [],
+          playbooks: null,
           sources: [],
           broken: [],
           suggestions: [],

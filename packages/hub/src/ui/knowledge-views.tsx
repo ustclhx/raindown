@@ -3,7 +3,6 @@ import {
   type AutoApplyStatus,
   autoRecentText,
   autoTrialText,
-  dateWords,
   type TrustedEntry,
 } from '@raindown/core'
 import {
@@ -41,6 +40,8 @@ import {
 } from './knowledge-pages.ts'
 import { entryWorkspace } from './knowledge-read.ts'
 import { AbsoluteTime, KB_PATROL, kbEntryHref, Time } from './page.tsx'
+import type { PlaybookUse } from './playbook-use.ts'
+import { Playbook, PlaybookUses } from './playbook-views.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { SitePage, type SitePageProps } from './shell.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
@@ -772,6 +773,8 @@ export interface KbEntryModel {
   research: { expired: boolean; distill: string } | null
   /** 做法页：交什么、必读什么、怎么核、现在能不能用来建任务；别的知识为 null。 */
   playbook: PlaybookView | null
+  /** 做法在各项目里能不能用、打开了什么；别的知识是空的。 */
+  uses: PlaybookUse[]
   /** 资料库页：查询没有验证过要写明。 */
   dataset: boolean
   /** 最近用过它的任务；技能里的附件和外部调研不会被任务固定，是空的。 */
@@ -845,62 +848,6 @@ const Unusable: FC<{ problems: string[] }> = ({ problems }) => (
       <p>点“修改”改好后保存，就能用了。已经在做的任务不受影响。</p>
     </Alert>
   </div>
-)
-
-/** 做法页：用平常的话写交什么、必读哪几页、怎么核、适用哪几条规范。 */
-const Playbook: FC<{ book: PlaybookView }> = ({ book }) => (
-  <>
-    {book.gives.length > 0 ? (
-      <Section title="要交什么" data-section="gives">
-        <KeyValue
-          items={book.gives.map((g) => ({
-            label: g.label,
-            value: `${g.how}${g.required ? '，必填' : '，可不填'}`,
-          }))}
-        />
-      </Section>
-    ) : null}
-    {book.reads.length > 0 ? (
-      <Section title="必读" count={book.reads.length} data-section="reads">
-        <ItemRows>
-          {book.reads.map((r) => (
-            <ItemRow
-              key={r.id}
-              {...(r.title === null ? {} : { href: kbEntryHref(r.id) })}
-              title={r.title ?? <span className="font-mono">{r.id}</span>}
-            />
-          ))}
-        </ItemRows>
-      </Section>
-    ) : null}
-    {book.checks.length > 0 ? (
-      <Section title="怎么核" data-section="playbook-checks">
-        {book.checks.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </Section>
-    ) : null}
-    {book.norms.length > 0 ? (
-      <Section title="要守的规范" count={book.norms.length} data-section="playbook-norms">
-        <ItemRows>
-          {book.norms.map((n) => {
-            const more = [
-              ...(n.from === null ? [] : [`${dateWords(n.from)}起要守`]),
-              ...(n.only === null ? [] : [`只在项目“${n.only}”里`]),
-            ]
-            return (
-              <ItemRow
-                key={n.id}
-                href={kbEntryHref(n.id)}
-                title={n.title}
-                meta={more.length === 0 ? null : <MetaLine more={more} />}
-              />
-            )
-          })}
-        </ItemRows>
-      </Section>
-    ) : null}
-  </>
 )
 
 /** 最近用过这一页的任务：要停用这一页时，从这里去取消还在做的。 */
@@ -990,10 +937,11 @@ const Body: FC<{ model: KbEntryModel }> = ({ model }) => {
 }
 
 /** `saved` 是刚保存成功的那一句；不是刚保存时为 null。 */
-export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = ({
-  model,
-  saved,
-}) => {
+export const KbEntryPage: FC<{
+  model: KbEntryModel
+  projects: ProjectNames
+  saved?: string | null
+}> = ({ model, projects, saved }) => {
   const { name } = TIER_TEXT[model.slug]
   const { research, state } = model
   // 外部写来的标题不当成这一页的标题：它只出现在"外部内容"的框里。
@@ -1076,6 +1024,9 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
             ) : null}
             {model.lead.length > 0 ? <KeyValue items={fieldItems(model.lead)} /> : null}
             {model.playbook ? <Playbook book={model.playbook} /> : null}
+            {model.uses.length === 0 ? null : (
+              <PlaybookUses uses={model.uses} projects={projects} />
+            )}
             {model.dataset ? <Alert title="查询由你自己的工具执行，Raindown 没有验证过" /> : null}
             <Body model={model} />
           </>

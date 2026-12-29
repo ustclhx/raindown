@@ -19,7 +19,7 @@ import { type FC, Fragment, type ReactNode } from 'react'
 import { deliverableLabels } from './deliverable-label.ts'
 import { type PlaybookChoice, programLine, reviewerLine, SIGN_OFF_LINE } from './knowledge-pages.ts'
 import { kbEntryHref } from './page.tsx'
-import type { ProjectNames } from './project-names.ts'
+import { type ProjectNames, projectHref } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { SitePage } from './shell.tsx'
 import { READONLY_HELP, signOffHelp } from './suggestion-views.tsx'
@@ -28,22 +28,37 @@ import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 /** 新建任务页（`/ui/tasks/new`）。 */
 
+/** 按这一页会开成一次运行（add-playbook-flows F3）。 */
+export interface RunChoice {
+  name: string
+  description: string
+  steps: { id: string; title: string; who: string }[]
+  copies: number
+  /** 走完前给本人看的那一项；没有为 null。 */
+  confirm: string | null
+  /** 能用它的每个项目。`seen` 是此刻这一版的编号，提交时带回去；写坏了算不出为 null。 */
+  at: {
+    workspace: string
+    posts: { post: string; who: string[] }[]
+    missing: string[]
+    seen: string | null
+  }[]
+}
+
 export interface NewTaskModel {
   projects: ProjectNames
   /** 能用来建任务的做法页；读不到知识库时是空的。 */
   playbooks: PlaybookChoice[]
   /** 写坏了、没列出来的做法页。 */
   playbooks_broken: { id: string; title: string }[]
+  /** 会开成一次运行的那几页：每个项目里由谁做、还缺什么。 */
+  runs: RunChoice[]
   /** 角色的名字，写"交了以后谁核"用。 */
   role_names: ReadonlyMap<string, string>
-  /** 合法的约定：名字、标题与版本；要不要你签收（要的话，不勾也等你）。 */
-  deliverables: { name: string; title: string; version: string; human_confirm: boolean }[]
-  /** 列不出来的约定：写错的文件名；整个文件夹读不了时 `all`。 */
-  deliverables_unread: { files: string[]; all: boolean }
   values: {
     workspace: string
     goal: string
-    /** 按什么做：交付约定的名字，或者 `playbook:<做法>`。 */
+    /** 按什么做：`general` 是自带的“通用”，别的是 `playbook:<做法>`。 */
     deliverable: string
     context: string
     parent: string
@@ -122,38 +137,48 @@ const Choice: FC<{
   )
 }
 
-/** "按什么做"里做法的值：和交付约定的名字分得开。 */
+/** "按什么做"里做法的值：和自带的“通用”分得开。 */
 const PLAYBOOK_VALUE = 'playbook:'
 export const playbookValue = (name: string): string => `${PLAYBOOK_VALUE}${name}`
-/** 选的是哪一页做法；选的是交付约定为 null。 */
+/** 选的是哪一页做法；不是做法为 null。 */
 export const playbookIn = (value: string): string | null =>
   value.startsWith(PLAYBOOK_VALUE) ? value.slice(PLAYBOOK_VALUE.length) : null
+export const GENERAL = 'general'
 
-/** 做法和交付约定的叫法：短描述、标题；相同的才带上名字。 */
+const waysIn = (model: NewTaskModel) => [
+  ...model.playbooks.map(({ name, description, workspaces }) => ({
+    name,
+    description,
+    workspaces,
+  })),
+  ...model.runs.map(({ name, description, at }) => ({
+    name,
+    description,
+    workspaces: at.map((a) => a.workspace),
+  })),
+]
+/** 做法的叫法：短描述，相同的才带上名字。 */
 const wayLabels = (model: NewTaskModel) =>
-  deliverableLabels([
-    ...model.playbooks.map((p) => ({ name: playbookValue(p.name), title: p.description })),
-    ...model.deliverables,
-  ])
+  deliverableLabels(waysIn(model).map((p) => ({ name: p.name, title: p.description })))
 
-/** 按什么做：先列所选项目能用的做法，再列交付约定。 */
+/** 按什么做：先列所选项目能用的做法，再列自带的“通用”。 */
 const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }> = ({
   model,
   labels,
 }) => {
   const { deliverable: chosen, workspace } = model.values
-  const label = (value: string) => labels.get(value) ?? value
-  const book = playbookIn(chosen)
+  const book = playbookIn(chosen) ?? chosen
+  const ways = waysIn(model)
   return (
     <Choice
       id="nt-deliverable"
       name="deliverable"
       label="按什么做"
-      ask="选一页做法或交付约定"
-      gone={book === null ? `交付约定「${chosen}」` : `做法「${labels.get(chosen) ?? book}」`}
+      ask="选一页做法"
+      gone={`做法「${labels.get(book) ?? book}」`}
       options={[
         ...model.projects.refs.flatMap((ws) => {
-          const books = model.playbooks.filter((p) => p.workspaces.includes(ws))
+          const books = ways.filter((p) => p.workspaces.includes(ws))
           return books.length === 0
             ? []
             : [
@@ -162,16 +187,13 @@ const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }
                   when: ws,
                   options: books.map((p) => ({
                     value: playbookValue(p.name),
-                    label: label(playbookValue(p.name)),
+                    label: labels.get(p.name) ?? p.name,
                   })),
                 },
               ]
         }),
-        {
-          label: '交付约定：只写明交什么',
-          options: model.deliverables.map((d) => ({ value: d.name, label: label(d.name) })),
-        },
-      ].filter((g) => g.options.length > 0)}
+        { label: '自带的', options: [{ value: GENERAL, label: '通用' }] },
+      ]}
       selected={chosen}
       dependsOn={{ name: 'workspace', value: workspace }}
       submitted={model.submitted === true}
@@ -179,6 +201,76 @@ const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }
     />
   )
 }
+
+/** 选中的这页会开成一次运行：几步、各由谁做、这个项目还缺什么、哪几样带不进去。 */
+const RunNote: FC<{ model: NewTaskModel; run: RunChoice; label: string }> = ({
+  model,
+  run,
+  label,
+}) => (
+  <Chosen of="deliverable" value={playbookValue(run.name)} now={model.values.deliverable}>
+    <div
+      className="flex flex-col gap-1 text-body wrap-anywhere"
+      data-run-note={run.name}
+      role="status"
+    >
+      <p>
+        <TextLink href={kbEntryHref(`skills/${run.name}`)} external>
+          {label}
+        </TextLink>
+        ，一共 {run.steps.length} 步、{run.copies} 份活：
+      </p>
+      <ol className="list-decimal pl-5">
+        {run.steps.map((s) => (
+          <li key={s.id}>
+            {s.title}：{s.who}
+          </li>
+        ))}
+      </ol>
+      <p>
+        {run.confirm === null
+          ? '最后一步交齐就走完，不用你签收。'
+          : `最后一步做完，先给你看“${run.confirm}”，你说可以才算走完。`}
+      </p>
+      {run.at.map(({ workspace, posts, missing }) => (
+        <Chosen
+          key={workspace}
+          of="workspace"
+          value={workspace}
+          now={model.values.workspace}
+          className="flex flex-col gap-1"
+        >
+          <p>
+            项目“{model.projects.of(workspace)}”里：
+            {posts
+              .map(
+                (p) =>
+                  `${p.post} 岗位${p.who.length === 0 ? '还没有人' : `是 ${p.who.join('、')}`}`,
+              )
+              .join('；')}
+          </p>
+          {missing.length === 0 ? null : (
+            <div className="text-destructive" data-run-missing={workspace}>
+              {missing.map((m) => (
+                <p key={m}>{m}</p>
+              ))}
+              <p>
+                现在还不能开始。
+                <TextLink href={`${projectHref(workspace)}#playbooks`} external>
+                  去项目里补上
+                </TextLink>
+                ，再回来提交。
+              </p>
+            </div>
+          )}
+        </Chosen>
+      ))}
+      <p>
+        由谁做看岗位。下面的“指给谁”“我要亲自看”，和“更多设置”里的技能、参考资料、上级任务都带不进去，填了的请去掉。
+      </p>
+    </div>
+  </Chosen>
+)
 
 /** 选中的做法：交哪几项、必读哪几页、交了以后谁核、要不要你看。 */
 const PlaybookNote: FC<{ model: NewTaskModel; book: PlaybookChoice; label: string }> = ({
@@ -275,38 +367,20 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
   )
 }
 
-/** 哪些做法和约定没列出来、怎么恢复；都正常时没有。 */
-const waysUnread = (model: NewTaskModel): ReactNode => {
-  const { files, all } = model.deliverables_unread
-  const broken = model.playbooks_broken
-  const unlisted = model.deliverables.length === 0
-  const none = unlisted && model.playbooks.length === 0
-  if (!all && files.length === 0 && broken.length === 0 && !unlisted) return null
-  return (
-    <span className="text-waiting-text" data-ways-unread={none ? 'all' : 'some'}>
-      {none ? '现在没有能用的做法和交付约定，建不了任务。' : ''}
-      {broken.length > 0 ? (
-        <>
-          以下做法写得有问题，没有列在这里：
-          {broken.map(({ id, title }, i) => (
-            <Fragment key={id}>
-              {i > 0 ? '、' : ''}
-              <TextLink href={kbEntryHref(id)}>{title}</TextLink>
-            </Fragment>
-          ))}
-          。打开能看到哪里不对、怎么改。
-        </>
-      ) : null}
-      {files.length > 0
-        ? `${files.join('、')} 暂时读不出来，没有列在这里。请在电脑的终端里运行 raindown doctor，会写明怎么改，改好再刷新。`
-        : all
-          ? '放交付约定的文件夹读不出来。请在电脑的终端里运行 raindown doctor 查看原因，修好再刷新。'
-          : unlisted
-            ? '在终端运行 raindown init 会补上自带的几份交付约定，再刷新。'
-            : ''}
+/** 写坏了没列出来的做法，和怎么改；都正常时没有。 */
+const waysUnread = ({ playbooks_broken: broken }: NewTaskModel): ReactNode =>
+  broken.length === 0 ? null : (
+    <span className="text-waiting-text" data-ways-unread="">
+      以下做法写得有问题，没有列在这里：
+      {broken.map(({ id, title }, i) => (
+        <Fragment key={id}>
+          {i > 0 ? '、' : ''}
+          <TextLink href={kbEntryHref(id)}>{title}</TextLink>
+        </Fragment>
+      ))}
+      。打开能看到哪里不对、怎么改。
     </span>
   )
-}
 
 /** 选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
 const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
@@ -344,13 +418,19 @@ const moreOpen = ({ values: v, assignees }: NewTaskModel): boolean =>
   v.parent !== '' ||
   assignees.some((g) => g.roles.some((r) => r.id === v.assignee && r.external))
 
+/** 每个项目每页做法看到的是哪一版：选的哪一页提交时才知道，所以都带着。 */
+const seenValue = (workspace: string, page: string, seen: string) => `${workspace} ${page} ${seen}`
+export const seenIn = (all: readonly string[], workspace: string, page: string) => {
+  const head = seenValue(workspace, page, '')
+  return all.find((v) => v.startsWith(head))?.slice(head.length)
+}
+
 export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   const v = model.values
   const labels = wayLabels(model)
-  const confirmed = [
-    ...model.playbooks.map((p) => ({ ...p, name: playbookValue(p.name) })),
-    ...model.deliverables,
-  ].flatMap((d) => (d.human_confirm ? [`“${labels.get(d.name)}”`] : []))
+  const confirmed = model.playbooks.flatMap((p) =>
+    p.human_confirm ? [`“${labels.get(p.name)}”`] : [],
+  )
   return (
     <SitePage current="board" title="新建任务" crumbs={[sectionCrumb('board')]}>
       <PageBody width="form">
@@ -364,6 +444,20 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
           data-form="create"
         >
           <input type="hidden" name="_key" value={model.key} />
+          {model.runs.flatMap((run) =>
+            run.at.flatMap(({ workspace, seen }) =>
+              seen === null
+                ? []
+                : [
+                    <input
+                      key={`${workspace} ${run.name}`}
+                      type="hidden"
+                      name="_seen"
+                      value={seenValue(workspace, run.name, seen)}
+                    />,
+                  ],
+            ),
+          )}
           <Choice
             id="nt-workspace"
             name="workspace"
@@ -392,7 +486,15 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
                 key={book.name}
                 model={model}
                 book={book}
-                label={labels.get(playbookValue(book.name)) ?? book.description}
+                label={labels.get(book.name) ?? book.description}
+              />
+            ))}
+            {model.runs.map((run) => (
+              <RunNote
+                key={run.name}
+                model={model}
+                run={run}
+                label={labels.get(run.name) ?? run.description}
               />
             ))}
           </div>
@@ -417,16 +519,23 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
           </div>
           <Disclosure summary="更多设置" open={moreOpen(model)} openWith="external" id="nt-more">
             <div className="flex flex-col gap-6">
-              <div data-field="readonly">
-                <Checkbox
-                  id="nt-readonly"
-                  name="readonly"
-                  value="yes"
-                  defaultChecked={v.readonly}
-                  label="只读"
-                  help={READONLY_HELP}
-                />
-              </div>
+              {/* 运行里每一步本来就只读。 */}
+              <Chosen
+                of="deliverable"
+                except={model.runs.map((r) => playbookValue(r.name))}
+                now={v.deliverable}
+              >
+                <div data-field="readonly">
+                  <Checkbox
+                    id="nt-readonly"
+                    name="readonly"
+                    value="yes"
+                    defaultChecked={v.readonly}
+                    label="只读"
+                    help={READONLY_HELP}
+                  />
+                </div>
+              </Chosen>
               {model.skills?.length === 0 ? null : <SkillChoice model={model} />}
               <Field
                 id="nt-context"

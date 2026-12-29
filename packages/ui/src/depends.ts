@@ -107,7 +107,7 @@ export function openDisclosures() {
 }
 
 interface Shown {
-  dataset: { chosenOf?: string; chosenValue?: string }
+  dataset: { chosenOf?: string; chosenValue?: string; chosenExcept?: string }
   toggleAttribute(name: string, force: boolean): boolean
   closest(selector: 'form'): Select['form']
 }
@@ -119,7 +119,12 @@ export function showChosen() {
     if (!form) continue
     const sync = () => {
       const chosen = form.elements.namedItem(el.dataset.chosenOf ?? '')?.value
-      el.toggleAttribute('data-on', chosen === el.dataset.chosenValue)
+      const { chosenValue, chosenExcept } = el.dataset
+      const on =
+        chosenExcept === undefined
+          ? chosen === chosenValue
+          : !chosenExcept.split(' ').includes(String(chosen))
+      el.toggleAttribute('data-on', on)
     }
     // 别的下拉跟着变时（`dependsOn`）不发 change，等它们变完再看。
     const later = () => setTimeout(sync)

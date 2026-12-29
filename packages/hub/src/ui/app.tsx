@@ -52,6 +52,7 @@ import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes
 import { LoginPage } from './login-view.tsx'
 import { normLinks } from './norm-links.ts'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
+import type { EveryStateOf } from './playbook-use.ts'
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
@@ -680,6 +681,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...(board ? { board } : {}),
           entry: chatPages?.entryModel ?? null,
           ...(deps.flows ? { flows: deps.flows.flows } : {}),
+          ...(deps.flows?.everyState ? { everyState: deps.flows.everyState } : {}),
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
@@ -730,6 +732,12 @@ export function createUiApp(deps: UiAppDeps): Hono {
         ...deps.knowledge,
         ...(outcomes ? { outcomes } : {}),
         ...(deps.suggestions ? { suggestions: deps.suggestions } : {}),
+        ...(deps.flows
+          ? {
+              flows: deps.flows.flows,
+              ...(deps.flows.everyState ? { everyState: deps.flows.everyState } : {}),
+            }
+          : {}),
         home: deps.inbox.home,
         ledger: deps.inbox.ledger,
         registeredSecrets: deps.delivery.registeredSecrets,

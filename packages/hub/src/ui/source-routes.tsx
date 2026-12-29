@@ -7,22 +7,30 @@ import {
   dataSourceOf,
   externalExit,
   hideSecrets,
+  knowledgeSnapshots,
   localDate,
+  localIsoTime,
+  ok,
   type PutDataRequest,
   parsePutDataRequest,
   parseWakeUrl,
   type RegisteredSecrets,
   type Result,
+  raindownPaths,
   readSource,
+  readWorkspaceItemsSync,
   SAMPLES_PER_REQUEST_MAX,
   type SourceDetailData,
   type SourceFile,
   type SourceSnapshot,
   sameSourceIdentity,
   sanitizeExternal,
+  saveWorkspaceItem,
   snapshotOf,
   sourceKeyIssueRequest,
   subjectKey,
+  type WorkspaceItemEdit,
+  type WorkspaceItemsRead,
   wakeSecretPath,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -49,7 +57,10 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
+import { type EveryStateOf, playbookUse } from './playbook-use.ts'
+import { playbookAnchor } from './playbook-views.tsx'
 import { loadProjectNames } from './project-names.ts'
+import { nextSwitch, type PostDraft, projectPlaybooks } from './project-playbooks.ts'
 import { NoReportPage, ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptyProjectForm,
@@ -97,7 +108,6 @@ import { webWording } from './wording.tsx'
  */
 
 /** 项目页上列最近几次运行。 */
-const PROJECT_RUNS_SHOWN = 5
 
 export interface SourcePagesDeps {
   home: string
@@ -121,8 +131,9 @@ export interface SourcePagesDeps {
   keyFile: (keyId: string) => string
   registeredSecrets: RegisteredSecrets
   now: () => number
-  /** 项目页上最近几次运行（add-flows D12）；没接上时不显示。 */
-  flows?: Pick<FlowService, 'runs'>
+  /** 项目页的“做法”一节（add-playbook-flows F3）；没接上时不显示。 */
+  flows?: Pick<FlowService, 'runs' | 'preview'>
+  everyState?: EveryStateOf
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
   reports?: Pick<
     DailyReports,
@@ -197,6 +208,7 @@ type Once = {
 type KeyDone = { id: string; file: string }
 
 export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate): void {
+  const knowledge = knowledgeSnapshots(raindownPaths(deps.home).brain)
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
 
   // ---------- 一次性结果与随机值（只在内存里，重启清空） ----------
@@ -633,7 +645,12 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     }
   }
 
-  const projectPage = async (c: Context, ref: string, name: string) => {
+  const projectPage = async (
+    c: Context,
+    ref: string,
+    name: string,
+    more: Parameters<typeof projectPlaybooks>[2] & { status?: number } = {},
+  ) => {
     const sources = await allSources()
     const roles = roleNames(await readRoles(deps.home), hide)
     const names = await projectNames()
@@ -674,7 +691,10 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                         ],
                   ),
           suggestions,
-          runs: redactDeep(deps.flows?.runs(ref, PROJECT_RUNS_SHOWN) ?? [], hide),
+          playbooks:
+            deps.flows === undefined
+              ? null
+              : redactDeep(await projectPlaybooks({ ...deps, knowledge }, ref, more), hide),
           outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
           reports: recentReports(),
           reportTime: reportTime(),
@@ -682,6 +702,96 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           now: deps.now(),
         }}
       />,
+      more.status ?? 200,
+    )
+  }
+
+  // ---------- 岗位和做法的开关（add-playbook-flows F3） ----------
+
+  const items = (
+    path: string,
+    fields: ReadonlySet<string>,
+    handler: (
+      c: Context,
+      form: FormValues,
+      at: { ref: string; name: string; now: WorkspaceItemsRead },
+    ) => Promise<Response>,
+  ) =>
+    write(path, async (c, form) => {
+      const ref = refOf(c)
+      const names = await projectNames()
+      const now = names.refs.includes(ref) ? readWorkspaceItemsSync(deps.home, ref) : null
+      if (now === null) return gate.page(c, <ProjectNotFoundPage />, 404)
+      if ([...form.keys()].some((k) => !fields.has(k)))
+        return messagePage(c, 400, '没有保存', badForm('保存'))
+      return handler(c, form, { ref, name: names.of(ref), now })
+    })
+  /** 写进项目文件，回到改的那一处；没写成的带着最新的和原来写好的回来。 */
+  const saveItem = async (
+    c: Context,
+    form: FormValues,
+    at: { ref: string; name: string },
+    edit: WorkspaceItemEdit,
+    anchor: string,
+    draftOf: ((message: string) => PostDraft) | null,
+    check: () => Result<unknown> = () => ok(null),
+  ) => {
+    const seen = formValue(form, 'version') ?? ''
+    const r = await saveWorkspaceItem(deps.home, at.ref, edit, seen, check)
+    if (r.ok) {
+      const ticket = r.data.recorded
+        ? undefined
+        : keep(at.ref, { title: '已经生效，只是没能记进历史', lines: [] })
+      return c.redirect(`${projectHref(at.ref, ticket)}#${anchor}`, 303)
+    }
+    const message =
+      r.error.code === 'chat_changed'
+        ? '这里刚才变了，这次没有保存。下面是最新的，请看过再改'
+        : hide(webWording(r.error.message))
+    return projectPage(c, at.ref, at.name, {
+      status: statusOf(r.error.code, r.error.kind),
+      ...(draftOf === null ? { problem: message } : { draft: draftOf(message) }),
+    })
+  }
+
+  if (deps.flows) {
+    const { flows } = deps
+    items('/projects/:id/posts', new Set(['version', 'post', 'who']), async (c, form, at) => {
+      const post = formValue(form, 'post') ?? ''
+      const who = (form.get('who') ?? []).filter((id) => id !== '')
+      const draftOf = (message: string): PostDraft => ({ post, who, message })
+      const model = await projectPlaybooks({ ...deps, flows, knowledge }, at.ref)
+      const people = new Set(model?.people.map((p) => p.id))
+      const why = !model?.posts.some((p) => p.post === post)
+        ? '这个岗位已经没有做法用到了，这次没有保存'
+        : new Set(who).size < who.length
+          ? '同一个 bot 选了两次，这次没有保存。每个只选一次'
+          : who.some((id) => !people.has(id))
+            ? '有选的 bot 进不了这个项目，这次没有保存。请换一个'
+            : null
+      if (why !== null) return projectPage(c, at.ref, at.name, { status: 400, draft: draftOf(why) })
+      const edit = { section: 'posts', item: post, next: who.length === 0 ? null : who } as const
+      return saveItem(c, form, at, edit, `post-${post}`, draftOf)
+    })
+    items(
+      '/projects/:id/playbooks',
+      new Set(['version', 'page', 'what', 'to']),
+      async (c, form, at) => {
+        const page = formValue(form, 'page') ?? ''
+        const [what, to] = [formValue(form, 'what'), formValue(form, 'to')]
+        if ((what !== 'auto' && what !== 'entry') || (to !== 'on' && to !== 'off'))
+          return messagePage(c, 400, '没有保存', badForm('保存'))
+        const use = await playbookUse({ ...deps, flows }, await knowledge.take(), at.ref, page)
+        if (to === 'on' && (use === null || use[what] === null || use.missing.length > 0))
+          return projectPage(c, at.ref, at.name, {
+            status: 409,
+            problem: '这一页现在还不能开始，所以没有打开。先照那一页旁边写的补上',
+          })
+        const own = Object.hasOwn(at.now.playbooks, page) ? at.now.playbooks[page] : undefined
+        const next = nextSwitch(own, what, to === 'on' ? localIsoTime(new Date(deps.now())) : null)
+        const edit = { section: 'playbooks', item: page, next } as const
+        return saveItem(c, form, at, edit, playbookAnchor(page), null)
+      },
     )
   }
 

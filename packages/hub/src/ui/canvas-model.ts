@@ -3,10 +3,9 @@ import {
   type FlowStep,
   isOwnerStep,
   layersOf,
-  type PinnedPage,
-  type PlaybookEvery,
   type RunPinned,
   type StepGraph,
+  scheduleText,
 } from '@raindown/core'
 import type { CanvasEdit, CanvasModel, CanvasPage, CanvasSeat, CanvasStep } from '@raindown/ui'
 import type { RunSeatView, RunStepView, RunView } from '../flows/types.ts'
@@ -26,29 +25,12 @@ export const versionText = (version: number | null): string =>
   version === null ? '版本未知' : `第 ${version} 版`
 
 type TitleOf = (id: string) => string | null
-const pageOf = (p: Pick<PinnedPage, 'id' | 'version'>, titleOf: TitleOf): CanvasPage => ({
-  id: p.id,
-  title: titleOf(p.id) ?? p.id,
-  version: versionText(p.version),
-  href: kbEntryHref(p.id),
+const pageOf = (id: string, version: string, titleOf: TitleOf): CanvasPage => ({
+  id,
+  title: titleOf(id) ?? id,
+  version,
+  href: kbEntryHref(id),
 })
-
-const DAY_TEXT = {
-  mon: '周一',
-  tue: '周二',
-  wed: '周三',
-  thu: '周四',
-  fri: '周五',
-  sat: '周六',
-  sun: '周日',
-} as const
-/** 什么时候自己开始。 */
-export function everyText(every: PlaybookEvery): string {
-  if ('daily_at' in every) return `每天 ${every.daily_at}`
-  if ('weekly' in every) return `每${DAY_TEXT[every.weekly.day]} ${every.weekly.at}`
-  const n = every.every_minutes
-  return n % 60 === 0 ? `每 ${n / 60} 小时` : `每 ${n} 分钟`
-}
 
 const backText = (max: number) => `没过退回，最多 ${max} 次`
 /** 能退回的一步都只接一步。 */
@@ -66,8 +48,9 @@ const backOf = (s: {
 export function canvasOfPage(
   graph: StepGraph,
   o: {
-    pages: readonly Pick<PinnedPage, 'id' | 'version'>[]
     titleOf: TitleOf
+    /** 这一页现在第几版，写在图上的样子。 */
+    versionOf: (id: string) => string
     /** 这一步适用几条规范。 */
     normsOf: (step: string) => number
   },
@@ -111,17 +94,15 @@ export function canvasOfPage(
     steps.push([
       ownerCard(order.length + 1, 'confirm', [graph.confirm.after], `#${stepAnchor('confirm')}`),
     ])
-  // 知识页读不到的那几页照样写出来，点进去看得到原因。
-  const known = new Map(o.pages.map((p) => [p.id, p]))
   const ids = [...new Set([self, ...graph.steps.flatMap((s) => s.reads)])]
   return {
     start: {
       title: '开始',
-      note: graph.every === null ? '你或总入口' : everyText(graph.every),
+      note: graph.every === null ? '你或总入口' : scheduleText(graph.every),
     },
     end: { title: '走完', note: '' },
     steps,
-    pages: ids.map((id) => pageOf(known.get(id) ?? { id, version: null }, o.titleOf)),
+    pages: ids.map((id) => pageOf(id, o.versionOf(id), o.titleOf)),
   }
 }
 const ownerCard = (n: number, id: string, after: string[], href: string): CanvasStep => ({
@@ -171,7 +152,9 @@ export function canvasOfRun(
       return runStep(run, step, n, paused.has(step.id), o.edits)
     }),
   )
-  const pages = [pinned.playbook, ...pinned.pages].map((p) => pageOf(p, o.titleOf))
+  const pages = [pinned.playbook, ...pinned.pages].map((p) =>
+    pageOf(p.id, versionText(p.version), o.titleOf),
+  )
   for (const e of o.edits)
     if (!pages.some((p) => p.id === e.page))
       pages.push({ id: e.page, title: e.title, version: '', href: kbEntryHref(e.page) })

@@ -7,20 +7,35 @@ import {
   type KnowledgeSnapshot,
   type NormHeader,
   type PlaybookProblem,
+  parsePlaybook,
+  playbookIssues,
   playbookOf,
   playbookProblemText,
+  playbookRefProblems,
   type RegisteredSecrets,
+  type StepGraph,
   signOffReason,
   splitKbText,
   type TaskKnowledge,
   type TaskView,
   type TrustedEntry,
+  trustedEntryOf,
 } from '@raindown/core'
 import type { Status } from '@raindown/ui'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
+import { canvasOfPage, versionText } from './canvas-model.ts'
 import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
 import { NORM_CHECK_CHOICES } from './knowledge-form.ts'
+import {
+  confirmField,
+  flowLines,
+  type PlaybookFlow,
+  type PlaybookStep,
+  stepOrder,
+  stepRules,
+  stepWho,
+} from './playbook-steps.ts'
 import { GLOBAL_REF } from './project-names.ts'
 import { webWording } from './wording.tsx'
 
@@ -108,6 +123,10 @@ export interface PlaybookView {
   /** 怎么核，一句一条。 */
   checks: string[]
   norms: PlaybookNorm[]
+  /** 开出来是一次运行的：每一步写什么；这时上面几样是空的。 */
+  flow: PlaybookFlow | null
+  /** 这页连同必读页一共多少字；写坏了、有哪页读不到时为 null。 */
+  words: number | null
   /** 为什么现在不能用它建任务；能用时是空的。 */
   problems: string[]
   /** 按这页新建任务的地址；不能用时为 null。 */
@@ -205,28 +224,82 @@ export const actsLine = (spec: Pick<DeliverableSpec, 'acts'>): string | null =>
     : null
 export const SIGN_OFF_LINE = '都没问题后要你签收才算完成。'
 
+export interface PlaybookViewContext {
+  today: string
+  titleOf: (id: string) => string | null
+  /** 正文多少字；读不到为 null。 */
+  wordsOf: (id: string) => number | null
+  roleOf: (id: string) => string
+  projectOf: (workspace: string) => string
+}
+/** 看得见的字数，空白不算。 */
+export const wordCount = (text: string): number => [...text.replace(/\s+/g, '')].length
+
 /** 做法页另写的一块；不是做法页为 null。`header` 是头部占几行。 */
 export function playbookView(
   know: KnowledgeSnapshot,
   id: string,
-  o: {
-    header: number
-    today: string
-    titleOf: (id: string) => string | null
-    roleOf: (id: string) => string
-    projectOf: (workspace: string) => string
-  },
+  o: PlaybookViewContext & { header: number },
 ): PlaybookView | null {
   if (know.state !== 'ok' || !isPlaybook(know, id)) return null
   const skill = know.skills.get(skillName(id)) as KnowledgeSkill
-  const { deliverable, reads, problems } = skill.run as NonNullable<KnowledgeSkill['run']>
-  const why = [
-    ...problems.map((p) => playbookProblemLine(p, o.header)),
+  const run = skill.run as NonNullable<KnowledgeSkill['run']>
+  return viewOf(know, { id, workspace: skill.workspace, run }, o, [
+    ...run.problems.map((p) => playbookProblemLine(p, o.header)),
     ...(skill.pin === null ? [FOLDER_BROKEN] : []),
-  ]
+  ])
+}
+
+/** 还没保存的一页：按此刻的知识库看它会怎么走；不是做法、头部写坏了为 null。 */
+export function playbookDraft(
+  know: KnowledgeSnapshot,
+  id: string,
+  text: string,
+  o: PlaybookViewContext,
+): PlaybookView | null {
+  if (know.state !== 'ok') return null
+  const read = trustedEntryOf(`${id}/SKILL.md`, new TextEncoder().encode(text))
+  if (!read.ok || read.entry.tier !== 'skill') return null
+  const { header, body, workspaces } = read.entry
+  const book = parsePlaybook({ text, body, header })
+  if (book === null) return null
+  const workspace = workspaces[0] ?? GLOBAL_REF
+  const pageOf = (page: string) => {
+    if (!page.startsWith('skills/')) return know.notes.get(page) ?? null
+    const skill = know.skills.get(skillName(page))
+    return skill?.pin ? { workspace: skill.workspace ?? GLOBAL_REF, current: true } : null
+  }
+  const problems = playbookIssues(book, playbookRefProblems({ id, workspace }, book.reads, pageOf))
+  const own = wordCount(body)
+  return viewOf(
+    know,
+    {
+      id,
+      draft: true,
+      workspace: workspace === GLOBAL_REF ? null : workspace,
+      run: { ...book, reads: [...new Set(book.reads.map((r) => r.id))] },
+    },
+    { ...o, wordsOf: (page) => (page === id ? own : o.wordsOf(page)) },
+    problems.map((p) => playbookProblemLine(p, headerLines(text))),
+  )
+}
+
+function viewOf(
+  know: Knowledge,
+  page: {
+    id: string
+    workspace: string | null
+    draft?: boolean
+    run: Pick<NonNullable<KnowledgeSkill['run']>, 'deliverable' | 'graph' | 'reads'>
+  },
+  o: PlaybookViewContext,
+  problems: string[],
+): PlaybookView {
+  const { workspace: own } = page
+  const { deliverable, graph, reads } = page.run
   const spec = deliverable?.spec
   const required = spec ? requiredFields(spec) : new Set<string>()
-  const own = skill.workspace
+  const titled = (ids: readonly string[]) => ids.map((id) => ({ id, title: o.titleOf(id) }))
   const reviewers = deliverable
     ? reviewersFor(know, {
         kind: deliverable.name,
@@ -234,13 +307,58 @@ export function playbookView(
         applies: (ws) => own === null || own === ws,
       })
     : []
+  const norms = (kind: string) =>
+    normsFor(know, kind, own, o.today).map((n) => ({ ...n, only: n.only && o.projectOf(n.only) }))
+  const lengths = [page.id, ...reads].map(o.wordsOf)
+  const ok = problems.length === 0
+  const flowOf = (graph: StepGraph): PlaybookFlow => {
+    const steps = stepOrder(graph).map(
+      (s): PlaybookStep => ({
+        id: s.id,
+        title: s.goal,
+        who: stepWho(s),
+        rules: stepRules(graph, s),
+        gives: s.gives.map((g) => ({
+          label: g.label,
+          how: giveText(g),
+          required: g.required === true,
+        })),
+        reads: titled(s.reads),
+        norms: norms(s.kind).map((n) => {
+          const check = know.norms.find((x) => x.id === n.id)?.header.check
+          return {
+            ...n,
+            reviewer:
+              typeof check === 'object' && 'reviewer' in check ? o.roleOf(check.reviewer) : null,
+          }
+        }),
+      }),
+    )
+    return {
+      steps,
+      lines: flowLines(graph),
+      confirm: confirmField(graph),
+      canvas: canvasOfPage(graph, {
+        titleOf: o.titleOf,
+        versionOf: (id) =>
+          page.draft === true && id === page.id
+            ? '还没保存'
+            : versionText(
+                know.notes.get(id)?.version ??
+                  (know.skills.get(skillName(id))?.pin?.version as number | null | undefined) ??
+                  null,
+              ),
+        normsOf: (step) => steps.find((s) => s.id === step)?.norms.length ?? 0,
+      }),
+    }
+  }
   return {
     gives: (spec?.fields ?? []).map((f) => ({
       label: f.label,
       how: giveText(f),
       required: required.has(f.name),
     })),
-    reads: reads.map((r) => ({ id: r, title: o.titleOf(r) })),
+    reads: graph === null ? titled(reads) : [],
     checks: spec
       ? [
           programLine({ reads: reads.length > 0, required: required.size > 0 }),
@@ -251,9 +369,11 @@ export function playbookView(
           ...[actsLine(spec) ?? []].flat(),
         ]
       : [],
-    norms: deliverable ? normsFor(know, deliverable.name, skill.workspace, o.today) : [],
-    problems: why,
-    open: why.length === 0 ? newTaskHref(skill.name, skill.workspace) : null,
+    norms: deliverable ? norms(deliverable.name) : [],
+    flow: graph === null || !ok ? null : flowOf(graph),
+    words: !ok || lengths.includes(null) ? null : lengths.reduce<number>((n, x) => n + (x ?? 0), 0),
+    problems,
+    open: ok ? newTaskHref(skillName(page.id), own) : null,
   }
 }
 

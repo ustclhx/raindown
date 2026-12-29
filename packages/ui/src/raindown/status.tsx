@@ -76,6 +76,13 @@ const STATUS = {
   not_yet: { label: '还没轮到', glyph: 'dashed', tone: 'neutral' },
   skipped: { label: '跳过了', glyph: 'stopped', tone: 'neutral' },
   absent: { label: '没有这一份', glyph: 'stopped', tone: 'neutral' },
+  // 做法在一个项目里：岗位配齐了没有；自己开始的上一次怎样
+  ready: { label: '能开始', glyph: 'check', tone: 'done' },
+  not_ready: { label: '能看，还不能开始', glyph: 'alert', tone: 'waiting' },
+  as_expected: { label: '符合预期', glyph: 'check', tone: 'done' },
+  differs: { label: '和预期不同', glyph: 'alert', tone: 'waiting' },
+  not_opened: { label: '没开成', glyph: 'alert', tone: 'waiting' },
+  unconfirmed: { label: '无法确认', glyph: 'alert', tone: 'waiting' },
   // 建议和知识修改；待批的是 `waiting`
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
   auto_applied: { label: '已自动生效', glyph: 'check', tone: 'done' },
