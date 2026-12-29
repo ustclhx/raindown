@@ -14,9 +14,13 @@ import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry } from './schema/workspace.
 import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import {
   editWorkspaceEntry,
+  editWorkspaceItem,
   readWorkspaceEntrySync,
+  readWorkspaceItemsSync,
   WORKSPACE_FILE_MAX_BYTES,
   type WorkspaceEntryRead,
+  type WorkspaceItemEdit,
+  type WorkspaceItemsRead,
   workspaceTextProblem,
 } from './workspace-entry.ts'
 import { brokenWorkspaceFile, loadWorkspaces, unusableWorkspaceText } from './workspaces.ts'
@@ -289,7 +293,7 @@ export async function createWorkspace(
 }
 
 const BOM = '\uFEFF'
-const HAND_EDIT = '请先在这个文件里把 entry 改成一行一项的普通写法，再来保存'
+const HAND_EDIT = '请先在这个文件里把它改成一行一项的普通写法，再来保存'
 
 /** 存成以后的样子；`recorded` 为 false 是设置已经生效，只是没能记进 `config/` 的历史。 */
 export type SavedWorkspaceEntry = WorkspaceEntryRead & { recorded: boolean }
@@ -301,15 +305,49 @@ export type SavedWorkspaceEntry = WorkspaceEntryRead & { recorded: boolean }
  * 和别的配置不一样，文件换上去就算数，记不进历史也不退回：它决定的是此刻谁能派活，使用者点了暂停就要立刻作数。
  * 没记上的由下一次保存一起记进去。
  */
-export async function saveWorkspaceEntry(
+export const saveWorkspaceEntry = (
   home: string,
   ref: string,
   next: WorkspaceEntry | null,
   seen: string,
   check: () => Result<unknown>,
-): Promise<Result<SavedWorkspaceEntry>> {
+): Promise<Result<SavedWorkspaceEntry>> =>
+  saveWorkspacePart(home, ref, seen, check, {
+    read: () => readWorkspaceEntrySync(home, ref),
+    edit: (text) => editWorkspaceEntry(text, next),
+    what: '总入口',
+    did: next === null ? '取消' : '修改',
+  })
+
+/** 改一个岗位由谁担任，或一页做法的开关（add-playbook-flows F3）；规矩和改总入口一样。 */
+export const saveWorkspaceItem = (
+  home: string,
+  ref: string,
+  edit: WorkspaceItemEdit,
+  seen: string,
+  check: () => Result<unknown>,
+): Promise<Result<WorkspaceItemsRead & { recorded: boolean }>> =>
+  saveWorkspacePart(home, ref, seen, check, {
+    read: () => readWorkspaceItemsSync(home, ref),
+    edit: (text) => editWorkspaceItem(text, edit),
+    what: edit.section === 'posts' ? `岗位 ${edit.item} ` : `做法 ${edit.item} `,
+    did: edit.next === null ? '去掉' : '修改',
+  })
+
+async function saveWorkspacePart<R extends { name: string; text: string; version: string }>(
+  home: string,
+  ref: string,
+  seen: string,
+  check: () => Result<unknown>,
+  o: {
+    read: () => R | null
+    edit: (text: string) => string | null
+    what: string
+    did: string
+  },
+): Promise<Result<R & { recorded: boolean }>> {
   const id = ref.replace(/^ws\//, '')
-  const read = () => readWorkspaceEntrySync(home, ref)
+  const { read } = o
   const unusable = () => fail('failure', 'unknown_workspace', unusableWorkspaceText(home, [ref]))
   const changed = (message: string) => fail('failure', 'chat_changed', message)
   return withWriteLock(home, async () => {
@@ -343,7 +381,7 @@ export async function saveWorkspaceEntry(
       const committed = await gitCommit(config(home), {
         paths: [path],
         author: raindownAuthor('user'),
-        message: `workspace: ${next === null ? '取消' : '修改'}项目 ${id} 的总入口`,
+        message: `workspace: ${o.did}项目 ${id} 的${o.what}`.trimEnd(),
       })
       if (committed.ok) return true
       await unstage(config(home), [path])
@@ -354,15 +392,15 @@ export async function saveWorkspaceEntry(
     const now = read()
     if (now === null) return unusable()
     if (now.version !== seen)
-      return changed('总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改')
+      return changed(`${o.what}的设置刚才变了，这次没有改。下面是最新的，请看过再改`)
     const checked = check()
     if (!checked.ok) return checked
-    const edited = editWorkspaceEntry(now.text, next)
+    const edited = o.edit(now.text)
     if (edited === null) {
       return fail(
         'failure',
         'workspace_write_failed',
-        `没能只改总入口这一项，没有保存。${HAND_EDIT}（config/${path}）`,
+        `没能只改${o.what}这一项，没有保存。${HAND_EDIT}（config/${path}）`,
       )
     }
     if (edited !== now.text) {

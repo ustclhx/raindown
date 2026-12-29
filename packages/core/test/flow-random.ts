@@ -5,11 +5,13 @@ import {
   type FlowDefinition,
   type FlowRole,
   type FlowStep,
-  type FlowWorkStep,
-  flowTemplates,
+  flowDefinition,
   isOwnerStep,
-  parseFlow,
+  type StepPages,
+  staff,
 } from '../src/index.ts'
+import type { PageNeeds } from '../src/kb/pinned.ts'
+import { type Gives, pageGives, parsedPage, playbookText } from './flow-def.ts'
 import {
   type Algo,
   Broken,
@@ -55,226 +57,214 @@ const some = <T>(r: Rng, list: readonly T[], n: number): T[] => {
 
 // ---------- 定义 ----------
 
-const READERS = Array.from({ length: 10 }, (_, i) => role(`out-${i}`, { reads_external: true }))
-const PLAIN = Array.from({ length: 14 }, (_, i) => role(`bot-${i}`))
+/** 有几页属于它；开始时人人都进得了。 */
+const ELSEWHERE = 'ws/demo-rules'
+const both = { workspaces: [WS, ELSEWHERE] }
+const READERS = Array.from({ length: 10 }, (_, i) =>
+  role(`out-${i}`, { ...both, reads_external: true }),
+)
+const PLAIN = Array.from({ length: 14 }, (_, i) => role(`bot-${i}`, both))
 export const POOL: readonly FlowRole[] = [...PLAIN, ...READERS]
 /** 标识故意有和内置属性同名的。 */
 const NAMES = ['constructor', 'b', 'to-string', 'd', 'e', 'f', 'g']
 
-/** 随便拼一份，不保证过得了核对。 */
-function guess(r: Rng): FlowDefinition {
+/** 一页做法和它用到的岗位各是谁；岗位和步骤同名。 */
+interface Page {
+  run: { steps: PageStep[]; [key: string]: unknown }
+  posts: Record<string, string[]>
+}
+type PageStep = { id: string; after?: string[]; [key: string]: unknown }
+const TEXT: Gives = { text: 'doc' }
+const JUDGE: Gives = { ...TEXT, verdict: ['ok', 'fix'] }
+const FIX = (max: number) => ({ back: { when: { verdict: 'fix' }, max } })
+const stepOf = (id: string, short: Gives, over: Record<string, unknown> = {}): PageStep => ({
+  ...{ id, post: id, do: `做 ${id}`, gives: pageGives(short) },
+  ...over,
+})
+const paged = (steps: PageStep[], over: Record<string, unknown> = {}): Page['run'] => ({
+  ...{ kind: 'demo', steps },
+  ...over,
+})
+const LOOK = { checks: ['human_confirm'] }
+
+/** 随便拼一页，不保证存得了。 */
+function guess(r: Rng): Page {
   const count = 1 + (r() % 6)
   // 从第几步起是能读外部内容的人；大多数全都不能。
   const outside = chance(r, 0.35) ? r() % (count + 1) : count + 1
-  const steps: FlowStep[] = []
-  const places: FlowDefinition['places'] = {}
+  const steps: PageStep[] = []
+  const posts: Page['posts'] = {}
   const seats = new Map<string, number>()
   const taken = new Set<string>()
-  const works = () => steps.filter((s): s is FlowWorkStep => !isOwnerStep(s))
   const upsOf = (max: number): string[] => {
     const free = steps.filter((s) => !(taken.has(s.id) && (seats.get(s.id) ?? 0) > 1))
     const loose = free.filter((s) => !taken.has(s.id))
     const from = some(r, loose.length > 0 && chance(r, 0.7) ? loose : free, 1 + (r() % max))
     return from.map((s) => s.id)
   }
-  const whenOf = (after: readonly string[]) => {
-    const on = works().find((s) => after.includes(s.id) && Array.isArray(s.gives.kind))
-    const judge = works().find((s) => after.includes(s.id) && s.back)
-    if (judge && chance(r, 0.4))
-      return { when: { [`${judge.id}.verdict`]: chance(r, 0.8) ? 'ok' : 'fix' } }
-    return on && chance(r, 0.6) ? { when: { [`${on.id}.kind`]: pick(r, ['x', 'y']) } } : {}
-  }
-  const lookAt = (id: string, after: string[]): FlowStep | null => {
-    const single = works().filter((s) => seats.get(s.id) === 1)
-    if (single.length === 0) return null
-    // 偏向看可能会跳过的那一步：稿子在不在，难就难在这里。
-    const maybe = single.filter((s) => s.when)
-    const shown = pick(r, maybe.length > 0 && chance(r, 0.7) ? maybe : single)
-    return { id, by: 'owner', after, shows: `${shown.id}.text`, ...whenOf(after) }
-  }
   for (let i = 0; i < count; i++) {
     const id = NAMES[i] as string
-    const after = i === 0 || chance(r, 0.12) ? [] : upsOf(3)
-    if (after.length > 0 && chance(r, 0.12)) {
-      const look = lookAt(id, after)
-      if (look) {
-        steps.push(look)
-        for (const up of after) taken.add(up)
-        continue
-      }
-    }
+    const loose = steps.filter((s) => !taken.has(s.id)).map((s) => s.id)
+    // 最后一步把还没人接的都接起来，不然多半收不了尾。
+    const after =
+      i === count - 1 && loose.length > 0 && chance(r, 0.8)
+        ? loose
+        : i === 0 || chance(r, 0.12)
+          ? []
+          : upsOf(3)
     const n = chance(r, 0.6) ? 1 : 2 + (r() % 2)
     const pool = (i >= outside ? READERS : PLAIN).map((x) => x.id)
-    const people = some(r, pool, n + (r() % 3))
-    const backup = people.slice(n)
-    places[id] = {
-      who: people.slice(0, n),
-      ...(backup.length > 0 ? { backup } : {}),
-      ...(n > 1 && chance(r, 0.5) ? { different_models: true as const } : {}),
-    }
+    posts[id] = some(r, pool, n + (r() % 3))
     const up = after.length === 1 ? (after[0] as string) : null
     const most = up === null ? 0 : (seats.get(up) ?? 0)
     const back = up !== null && most === 1 && n === 1 && chance(r, 0.6)
-    const earlier = works().map((s) => s.id)
-    steps.push({
-      id,
-      by: id,
-      goal: `做 ${id}`,
-      gives: {
-        text: 'doc',
-        ...(n === 1 && chance(r, 0.6) ? { [chance(r, 0.2) ? 'kind?' : 'kind']: ['x', 'y'] } : {}),
-        ...(back ? { verdict: ['ok', 'fix'] } : {}),
-      },
-      ...(after.length > 0 ? { after, ...whenOf(after) } : {}),
-      ...(most > 1 && chance(r, 0.6) ? { at_least: 1 + (r() % most) } : {}),
-      ...(n > 1 && chance(r, 0.6) ? { separate: true as const } : {}),
-      ...(earlier.length > 0 && chance(r, 0.4) ? { not_by: some(r, earlier, 1) } : {}),
-      ...(earlier.length > 0 && chance(r, 0.3) ? { other_model: some(r, earlier, 1) } : {}),
-      ...(back ? { back: { when: { verdict: 'fix' }, max: chance(r, 0.7) ? 1 : 2 } } : {}),
-    })
+    const earlier = steps.map((s) => s.id)
+    steps.push(
+      stepOf(
+        id,
+        {
+          ...TEXT,
+          ...(n === 1 && chance(r, 0.6) ? { [chance(r, 0.2) ? 'kind?' : 'kind']: ['x', 'y'] } : {}),
+          ...(back ? { verdict: ['ok', 'fix'] } : {}),
+        },
+        {
+          ...(after.length > 0 ? { after } : {}),
+          ...(n > 1 ? { copies: n } : {}),
+          ...(n > 1 && chance(r, 0.5) ? { different_models: true } : {}),
+          ...(most > 1 && chance(r, 0.6) ? { at_least: 1 + (r() % most) } : {}),
+          ...(earlier.length > 0 && chance(r, 0.4) ? { not_by: some(r, earlier, 1) } : {}),
+          ...(earlier.length > 0 && chance(r, 0.3) ? { other_model: some(r, earlier, 1) } : {}),
+          ...(back ? FIX(chance(r, 0.7) ? 1 : 2) : {}),
+        },
+      ),
+    )
     seats.set(id, n)
     for (const x of after) taken.add(x)
   }
-  const ends = steps.filter((s) => !taken.has(s.id)).map((s) => s.id)
-  const look = ends.length > 1 || chance(r, 0.6) ? lookAt('look', ends) : null
-  if (look) steps.push(look)
+  const single = steps.filter((s) => seats.get(s.id) === 1).map((s) => s.id)
   return {
-    id: 'random',
-    name: '随机',
-    use_when: '测试',
-    places,
-    limits: { hours: 24, parallel: 1 + (r() % 4) },
-    steps,
+    run: paged(steps, {
+      ...(single.length > 0 && chance(r, 0.5) ? { result: pick(r, single) } : {}),
+      ...(chance(r, 0.6) ? LOOK : {}),
+    }),
+    posts,
   }
 }
 
-const fill = (def: FlowDefinition, who: Record<string, string[]>): FlowDefinition => ({
-  ...def,
-  places: Object.fromEntries(
-    Object.entries(def.places).map(([key, p]) => [
-      key,
-      { ...p, who: who[key] as string[], backup: ['bot-8', 'bot-9'] },
-    ]),
-  ),
-})
-
 /** 随便拼很少拼得出来的几种，人是随机的。 */
-const SHAPES: ((who: string[], r: Rng) => Pick<FlowDefinition, 'places' | 'steps'>)[] = [
-  // 一支可能跳过，汇合的那一步要求和它不是同一个人、同一个模型。
+const SHAPES: ((who: string[], r: Rng) => Page)[] = [
+  // 汇合的那一步要求和前面隔着的那一步不是同一个人、同一个模型。
   ([a, b, c, spare]) => ({
-    places: placesOf({ sort: [a], long: [b], end: [c] }, { end: [spare] }),
-    steps: [
-      { id: 'sort', by: 'sort', goal: '分路', gives: { kind: ['x', 'y'] } },
-      {
-        id: 'long',
-        by: 'long',
-        goal: '走长的',
-        gives,
-        after: ['sort'],
-        when: { 'sort.kind': 'x' },
-      },
-      {
-        ...{ id: 'end', by: 'end', goal: '收尾', gives, after: ['sort', 'long'] },
-        ...{ not_by: ['long'], other_model: ['long'] },
-      },
-    ],
+    posts: postsOf({ sort: [a], long: [b], end: [c, spare] }),
+    run: paged([
+      stepOf('sort', TEXT),
+      stepOf('long', TEXT, { after: ['sort'] }),
+      stepOf('end', TEXT, { after: ['sort', 'long'], not_by: ['long'], other_model: ['long'] }),
+    ]),
   }),
-  // 复核通过才做下一步。
+  // 复核通过才往下。
   ([a, b, c, spare]) => ({
-    places: placesOf({ make: [a], check: [b], ship: [c] }, { check: [spare] }),
-    steps: [
-      { id: 'make', by: 'make', goal: '做出来', gives },
-      {
-        ...{ id: 'check', by: 'check', goal: '核一遍', after: ['make'], not_by: ['make'] },
-        ...{ gives: { verdict: ['ok', 'fix'] }, back: { when: { verdict: 'fix' }, max: 1 } },
-      },
-      {
-        ...{ id: 'ship', by: 'ship', goal: '发出去', gives, after: ['check'] },
-        when: { 'check.verdict': 'ok' },
-      },
-    ],
+    posts: postsOf({ make: [a], check: [b, spare], ship: [c] }),
+    run: paged([
+      stepOf('make', TEXT),
+      stepOf('check', JUDGE, { after: ['make'], not_by: ['make'], ...FIX(1) }),
+      stepOf('ship', TEXT, { after: ['check'] }),
+    ]),
   }),
-  // 几支并行再汇合：有的按结果跳过，有的能退回同一步。
+  // 两支并行再汇合，都可能退回同一步。
   ([a, b, c, d, e, f], r) => {
-    const branch = (id: string): FlowStep => {
+    const branch = (id: string) => {
       const judge = chance(r, 0.7)
-      return {
-        ...{ id, by: id, goal: `走 ${id}`, after: ['first'] },
-        gives: { ...gives, ...(judge ? { verdict: ['ok', 'fix'] } : {}) },
-        ...(judge ? { back: { when: { verdict: 'fix' }, max: 1 } } : {}),
-        ...(chance(r, 0.5) ? { when: { 'first.kind': pick(r, ['x', 'y']) } } : {}),
-      }
+      return stepOf(id, judge ? JUDGE : TEXT, { after: ['first'], ...(judge ? FIX(1) : {}) })
     }
-    const spare = [
-      { left: [e], right: [f] },
-      { left: [e], right: [e, f] },
-      { left: [e] },
-      { right: [f] },
-    ]
+    const [left, right] = pick(r, [
+      [[e], [f]],
+      [[e], [e, f]],
+      [[e], []],
+      [[], [f]],
+    ])
     return {
-      places: placesOf({ first: [a], left: [b], right: [c], end: [d] }, pick(r, spare)),
-      steps: [
-        { id: 'first', by: 'first', goal: '分路', gives: { ...gives, kind: ['x', 'y'] } },
+      posts: postsOf({
+        ...{ first: [a], end: [d] },
+        ...{ left: [b, ...(left ?? [])], right: [c, ...(right ?? [])] },
+      }),
+      run: paged([
+        stepOf('first', { ...TEXT, kind: ['x', 'y'] }),
         ...some(r, [branch('left'), branch('right')], 2),
-        {
-          ...{ id: 'end', by: 'end', goal: '汇合', gives, after: ['left', 'right'] },
+        stepOf('end', TEXT, {
+          after: ['left', 'right'],
           ...(chance(r, 0.4) ? { not_by: [pick(r, ['left', 'right'])] } : {}),
           ...(chance(r, 0.4) ? { other_model: [pick(r, ['left', 'right'])] } : {}),
-        },
-      ],
+        }),
+      ]),
     }
   },
   // 独立的几份共用候补。
   ([a, b, c, spare]) => ({
-    places: placesOf({ draft: [a, b], end: [c] }, { draft: [spare] }),
-    steps: [
-      { id: 'draft', by: 'draft', goal: '各写一份', gives, separate: true },
-      { id: 'end', by: 'end', goal: '合起来', gives, after: ['draft'] },
-    ],
+    posts: postsOf({ draft: [a, b, spare], end: [c] }),
+    run: paged([stepOf('draft', TEXT, { copies: 2 }), stepOf('end', TEXT, { after: ['draft'] })]),
   }),
 ]
 const FORK = SHAPES[2] as (typeof SHAPES)[number]
-const gives = { text: 'doc' } as const
-const placesOf = (
-  who: Record<string, (string | undefined)[]>,
-  backup: Record<string, (string | undefined)[]>,
-): FlowDefinition['places'] =>
-  Object.fromEntries(
-    Object.entries(who).map(([key, ids]) => [
-      key,
-      { who: ids as string[], ...(backup[key] ? { backup: backup[key] as string[] } : {}) },
-    ]),
-  )
-const shaped = (r: Rng): FlowDefinition => ({
-  ...{ id: 'random', name: '随机', use_when: '测试', limits: { hours: 24, parallel: 2 } },
+const postsOf = (who: Record<string, (string | undefined)[]>) => who as Record<string, string[]>
+
+/** 三人各写一份、合一稿、复核、本人看；和做一稿、复核、本人看。 */
+const DRAFTS: Page = {
+  posts: {
+    draft: ['bot-0', 'bot-1', 'bot-2', 'bot-8', 'bot-9'],
+    ...{ merge: ['bot-3', 'bot-8', 'bot-9'], review: ['bot-1', 'bot-7'] },
+  },
+  run: paged(
+    [
+      stepOf('draft', { ...TEXT, 'unsure?': 'list' }, { copies: 3, different_models: true }),
+      stepOf('merge', TEXT, { after: ['draft'], at_least: 2 }),
+      stepOf('review', JUDGE, {
+        ...{ after: ['merge'], not_by: ['merge'], other_model: ['merge'] },
+        ...FIX(2),
+      }),
+    ],
+    { result: 'merge', ...LOOK },
+  ),
+}
+const CHECK: Page = {
+  posts: { make: ['bot-0', 'bot-2'], check: ['bot-1'] },
+  run: paged(
+    [
+      stepOf('make', TEXT),
+      stepOf('check', JUDGE, { after: ['make'], not_by: ['make'], ...FIX(2) }),
+    ],
+    { result: 'make', ...LOOK },
+  ),
+}
+
+const pageOf = (r: Rng): Page => {
+  const kind = r() % 20
+  if (kind < 3) return DRAFTS
+  if (kind < 5) return CHECK
+  if (kind >= 12) return guess(r)
   // 几支并行的写法最多，多跑一些。
-  ...(chance(r, 0.8) ? FORK : pick(r, SHAPES))(
+  const shape = chance(r, 0.8) ? FORK : pick(r, SHAPES)
+  return shape(
     some(r, PLAIN, 6).map((x) => x.id),
     r,
-  ),
-})
+  )
+}
+/** 有的步骤要读另一个项目的页：开始时人人都读得到。 */
+const PAGE: PageNeeds = { id: 'internal/rules', needs: [ELSEWHERE] }
 
-/** 两个模板占两成半，上面几种占三成半，其余随机拼到过得了核对为止。 */
-export function definitionOf(r: Rng, algo: Algo): FlowDefinition {
-  const [drafts, check] = flowTemplates().map((t) => t.definition) as [
-    FlowDefinition,
-    FlowDefinition,
-  ]
-  const kind = r() % 20
-  if (kind < 3) {
-    const places = { writer: ['bot-0', 'bot-1', 'bot-2'], lead: ['bot-3'], reviewer: ['bot-1'] }
-    const def = fill(drafts, places)
-    return { ...def, places: { ...def.places, reviewer: { who: ['bot-1'], backup: ['bot-7'] } } }
-  }
-  if (kind < 5)
-    return {
-      ...check,
-      places: { maker: { who: ['bot-0'], backup: ['bot-2'] }, checker: { who: ['bot-1'] } },
-    }
-  if (kind < 12) return shaped(r)
+/** 拼到存得了、人也都合适为止：真的写成一页、照保存时的办法编，再填上岗位。 */
+export function definitionOf(r: Rng): { def: FlowDefinition; pages: StepPages } {
   for (;;) {
-    const def = guess(r)
-    if (algo.checkFlow(def, { workspace: WS, roles: POOL }).length === 0) return def
+    const { run, posts } = pageOf(r)
+    const text = playbookText('random', run)
+    const graph = parsedPage(text, 'random')?.graph
+    if (!graph) continue
+    const read = chance(r, 0.6) ? pick(r, graph.steps).id : null
+    const pages: StepPages = read === null ? {} : { [read]: [PAGE] }
+    const made = staff(graph, { workspace: WS, posts, broken: [], roles: POOL, pages })
+    if (made.definition === null || made.problems.length > 0) continue
+    const parallel = 1 + (r() % 4)
+    return { def: { ...made.definition, limits: { hours: 24, parallel } }, pages }
   }
 }
 
@@ -367,9 +357,9 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
       const step = w.workStep(t.step)
       const outside = w.roleOf(t.claim?.role ?? '')?.reads_external && n % 3 === 0
       const choices = Object.fromEntries(
-        Object.entries(step.gives).flatMap(([key, give], i) =>
-          Array.isArray(give) && !(key.endsWith('?') && n % 5 === 0)
-            ? [[key.replace('?', ''), give[(n >>> (4 + i)) % give.length] as string]]
+        step.gives.flatMap((give, i) =>
+          give.type === 'choice' && (give.required || n % 5 !== 0)
+            ? [[give.name, give.options[(n >>> (4 + i)) % give.options.length] as string]]
             : [],
         ),
       )
@@ -465,7 +455,7 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
   [
     6,
     (w, n) => {
-      // 角色变了：移出项目、换模型、清掉模型、能不能读外部内容、能派活了、删掉；过一会儿也可能改回来。
+      // 角色变了：移出项目、只移出必读页那个项目、换模型、清掉模型、能不能读外部内容、能派活了、删掉；过一会儿也可能改回来。
       // 多半是这次运行里的人：别人变了没有影响。
       const mine = w.roles.filter((r) =>
         Object.values(w.def.places).some((p) => p.who.includes(r.id) || p.backup?.includes(r.id)),
@@ -477,6 +467,8 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
       const next: FlowRole[] = [
         [{ ...r, workspaces: [] }],
         [{ ...r, workspaces: [WS] }],
+        [{ ...r, workspaces: [WS] }],
+        [{ ...r, workspaces: both.workspaces }],
         [{ ...r, model: from[(n >>> 16) % from.length]?.model }],
         [{ ...r, model: undefined }],
         [{ ...r, reads_external: !r.reads_external }],
@@ -484,7 +476,7 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
         [],
         [was],
         [was],
-      ][(n >>> 12) % 9] as FlowRole[]
+      ][(n >>> 12) % 11] as FlowRole[]
       w.roles = w.roles.toSpliced(i, 1, ...next)
       w.log.push(`角色 ${r.id} 变成 ${JSON.stringify(next[0] ?? null)}`)
       w.settle()
@@ -493,7 +485,7 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
   [
     4,
     (w, n) => {
-      // 专挑要紧的改登记：做到一半改成和旁边那份一样，跳过的那一步的人清掉登记。
+      // 专挑要紧的改登记：做到一半改成和旁边那份一样，或者清掉。
       const relabel = (id: string, model: string | undefined) => {
         w.roles = w.roles.map((r) => (r.id === id ? { ...r, model } : r))
         w.log.push(`角色 ${id} 的模型改成 ${model ?? '没登记'}`)
@@ -511,14 +503,16 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
         }
         move([])
         for (const s of busy.slice(0, 2)) w.fail(s.step, s.seat)
-        return move([WS])
+        return move(both.workspaces)
       }
       const t = ofStatus(w, n, 'working')
       const beside = t && w.latest(t.step, t.seat === 1 ? 2 : 1)
       if (n % 2 === 0 && t && beside) return relabel(t.to, w.roleOf(beside.to)?.model)
-      const skipped = w.state().steps.filter((s) => s.state === 'skipped' && s.seats.length > 0)
-      const who = skipped[(n >>> 4) % skipped.length]?.seats[0]?.who
-      if (who) relabel(who, undefined)
+      // 没登记模型的人，另外还进不了必读页的项目：补填没有用。
+      if (t) {
+        w.roles = w.roles.map((r) => (r.id === t.to ? { ...r, workspaces: [WS] } : r))
+        relabel(t.to, undefined)
+      }
     },
   ],
   [
@@ -543,14 +537,13 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
     (w, n) => {
       // 同时在手的几份一个接一个报失败；中间可能有人改了能不能读外部内容、被移出项目。
       const held = [...w.tasks.values()].filter((t) => ['queued', 'working'].includes(t.status))
-      const beside = w.state().steps.some((s) => s.state === 'skipped')
-      if (new Set(held.map((t) => t.step)).size < 2 && !beside && n % 4 > 0) return
+      if (new Set(held.map((t) => t.step)).size < 2 && n % 4 > 0) return
       for (const t of held) if (t.status === 'queued') w.claim(t.step, t.seat)
       const busy = held.filter((t) => t.status === 'working')
       const how = (n >>> 2) % 5
       const at = held[(n >>> 5) % held.length]
       if (at && how < 3) {
-        // 从在手的那几步，或者和它们并排、可能已经跳过的那一支起。
+        // 从在手的那几步，或者和它们并排的那一支起。
         const near = w.def.steps.filter((s) => s.after?.[0] === w.workStep(at.step).after?.[0])
         outsideFrom(w, (near[(n >>> 8) % near.length] as FlowStep).id)
       } else if (at) {
@@ -620,12 +613,11 @@ const ACTS_PER_RUN = 70
 /** 容易漏的几种情形，一组里碰到过就记一次；数是四百组里至少要有几组碰到，少了就是随机没在试它。 */
 const SEEN = {
   两步并行: 50,
-  按结果跳过一支: 60,
   两支都退回过同一步: 4,
   中途改能不能读外部内容: 200,
   中途移出角色: 50,
   几份先后没成: 50,
-  有一支跳过时换了没成的人: 15,
+  中途读不到要读的页: 20,
   并行的几步各换了人: 8,
 } as const
 type Seen = keyof typeof SEEN
@@ -635,10 +627,6 @@ function notice(w: World, seen: Set<Seen>, from: number, roles: readonly FlowRol
   const { steps } = w.state()
   const live = [...w.tasks.values()].filter((t) => LIVE.includes(t.status))
   if (new Set(live.map((t) => t.step)).size > 1) seen.add('两步并行')
-  const skipped = steps.some(
-    (s) => s.state === 'skipped' && w.def.steps.find((x) => x.id === s.id)?.when,
-  )
-  if (skipped) seen.add('按结果跳过一支')
   const back = steps.filter((s) => s.backs > 0).map((s) => w.def.steps.find((x) => x.id === s.id))
   if (new Set(back.map((s) => s?.after?.[0])).size < back.length) seen.add('两支都退回过同一步')
   const inRun = (id: string) =>
@@ -647,21 +635,22 @@ function notice(w: World, seen: Set<Seen>, from: number, roles: readonly FlowRol
     const now = w.roleOf(old.id)
     if (now && now.reads_external !== old.reads_external) seen.add('中途改能不能读外部内容')
     if (old.workspaces.length > 0 && now?.workspaces.length === 0) seen.add('中途移出角色')
+    if (now?.workspaces.length === 1 && Object.keys(w.pages).length > 0)
+      seen.add('中途读不到要读的页')
   }
   const facts = w.facts.slice(from)
   const stepsOf = (kind: 'failed' | 'backup') =>
     facts.flatMap((f) => (f.kind === kind ? [w.tasks.get(f.task_id)?.step] : []))
   if (stepsOf('failed').length > 1) seen.add('几份先后没成')
   if (new Set(stepsOf('backup')).size > 1) seen.add('并行的几步各换了人')
-  const swapped = facts.some((f) => f.kind === 'decided' && f.decision.op === 'swap')
-  if (skipped && swapped && stepsOf('backup').length > 0) seen.add('有一支跳过时换了没成的人')
 }
 
 /** 照这串数走一遍；查不过就抛 `Broken`，带着走到那时的事件。 */
 function play(seed: number, algo: Algo, numbers: readonly number[], seen = new Set<Seen>()): World {
   const r = rngOf(seed)
-  const def = definitionOf(r, algo)
+  const { def, pages } = definitionOf(r)
   const w = new World(def, [...POOL], algo)
+  w.pages = pages
   const wheel = def.places.left ? FORK_WHEEL : WHEEL
   const old: Old = { claims: [], pages: [] }
   const guard = (act: () => void) => {
@@ -741,7 +730,7 @@ export function tryBroken(
   const text = [
     `种子 ${seed}，${numbers.length} 个动作`,
     error.message,
-    `定义：${JSON.stringify(definitionOf(rngOf(seed), algo))}`,
+    `定义：${JSON.stringify(definitionOf(rngOf(seed)))}`,
     '事件：',
     ...(error.log ?? []).map((line) => `  ${line}`),
   ].join('\n')
@@ -774,7 +763,9 @@ export function randomRuns(file: number): void {
     )
   })
   test('随机拼的定义写法也都对', () => {
-    for (let i = 0; i < 40; i++)
-      expect(parseFlow(definitionOf(rngOf(file * 100_000 + i), REAL))).toMatchObject({ ok: true })
+    for (let i = 0; i < 40; i++) {
+      const { def } = definitionOf(rngOf(file * 100_000 + i))
+      expect(flowDefinition.parse(def)).toEqual(def)
+    }
   })
 }

@@ -75,7 +75,7 @@ import type { TaskDetail } from './board-pane.tsx'
 import type { Board } from './board-routes.tsx'
 import { foldTask } from './chat-shown.ts'
 import { friendlyMessage, issueReason } from './error-text.ts'
-import { runOfTask } from './flow-words.ts'
+import { runHref, runOfTask } from './flow-words.ts'
 import {
   type CarriedDraft,
   carriedDrafts,
@@ -1339,7 +1339,11 @@ export function mountTaskPages(
       },
       { caller: USER_CALLER },
     )
-    if (r.ok) return done(c, r.data.task.id)
+    if (r.ok) {
+      if ('task' in r.data) return done(c, r.data.task.id)
+      await deps.settle?.()
+      return c.redirect(runHref(r.data.run_id), 303)
+    }
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
     const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
     const pages = Array.isArray(details) ? [] : (details?.pages ?? [])

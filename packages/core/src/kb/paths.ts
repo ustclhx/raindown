@@ -2,6 +2,9 @@ import { randomBytes } from 'node:crypto'
 import { fail, ok, type Result } from '../result.ts'
 import { WORKSPACE_ID_RE } from '../schema/common.ts'
 
+/** 一步的必读页最多几页；做法页自己不算。放在这里，核做法的和固定知识的两处才不会互相引用。 */
+export const PLAYBOOK_READS_MAX = 5
+
 /**
  * 知识库的路径（add-reviewed-knowledge design D1）：级只由 `brain/` 下的第一层目录决定，只认规范形式。
  *

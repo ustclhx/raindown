@@ -114,6 +114,7 @@ export function createDeliveryRoutes(
       if (caller.kind === 'role') {
         if (!r.ok) return respond(c, r, roleCreateTaskData, status)
         // 替使用者交代给别的角色的，后来怎样了不归它看；是不是同一个请求，服务已经比过。
+        if (!('task' in r.data)) return respond(c, ok(r.data), roleCreateTaskData, status)
         const { task, created } = r.data
         return respond(
           c,
@@ -122,7 +123,8 @@ export function createDeliveryRoutes(
           status,
         )
       }
-      return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
+      if (!r.ok || !('task' in r.data)) return respond(c, r, createTaskData, status)
+      return respond(c, exitTaskResult(c, ledger, ok(r.data)), createTaskData, status)
     },
   )
 

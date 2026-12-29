@@ -11,7 +11,6 @@ import {
   type TaskStatus,
   type TaskView,
   TERMINAL_STATUSES,
-  type UncheckedNorm,
 } from '@raindown/core'
 import { redactDeep } from '../secrets/redactor.ts'
 
@@ -77,15 +76,9 @@ export const unclearNorms = (
     : knowledge.state === 'unavailable'
       ? [{ id: null, problem: '开单时读不到知识库' }]
       : (knowledge.norms_broken ?? [])
-/** 有没有说不清的，所以不能自动完成。工作流的步骤照常完成，由运行停下来等使用者（P8）。 */
+/** 有没有说不清的，所以不能自动完成。工作流的步骤在开始时就核过，照常完成。 */
 export const blockedByUnclear = (p: Pick<Created, 'knowledge' | 'basis'>): boolean =>
   p.basis?.kind !== 'flow' && unclearNorms(p.knowledge).length > 0
-/** 工作流的一步里没核过的规范。 */
-export const uncheckedInStep = (knowledge: TaskKnowledge | undefined): UncheckedNorm[] => [
-  ...roleNorms(knowledge).map(({ pin, role }) => ({ id: pin.id, role })),
-  ...unclearNorms(knowledge),
-]
-
 const NOT_DONE: Readonly<Record<'expired' | 'overdue' | 'cancelled', string>> = {
   expired: '领了，没按时交',
   overdue: '到时间没来领',

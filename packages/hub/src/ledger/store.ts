@@ -644,7 +644,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 对话（add-conversation D1）：轮次、事件和正文。正文只有这里读得到。 */
   readonly chats: ChatReader
 
-  /** 工作流的一次运行（add-flows 3.2）；没有返回 null。下面四个只给中枢推进和使用者的页面，不直接给角色。 */
+  /** 工作流的一次运行（add-flows 3.2）；没有返回 null。下面几个只给中枢推进和使用者的页面，不直接给角色。 */
   flowRun(run_id: string): FlowRunRow | null
   /** 新开的在前。 */
   flowRuns(filter?: {
@@ -654,8 +654,14 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   }): FlowRunRow[]
   /** 这段时间里开跑的一共占了几个位置（起含、止不含）。 */
   flowSeatsBetween(workspace: string, fromIso: string, toIso: string): number
+  /** 升级前开始的运行：只看、只能停掉。领取、清扫、换候补、叫醒和收件箱都问这一处。 */
+  isLegacyRun(run_id: string): boolean
+  /** 这次运行和它全部任务最新一条事件的序号。 */
+  flowRunSeq(run_id: string): number
+  /** 这次运行建过的任务，旧的在前。 */
+  flowTasks(run_id: string): string[]
   /**
-   * 一次运行此刻的全部事实，角色由调用方另放进去；没有这次运行返回 null。`pending` 是马上要写、排在这一批
+   * 一次运行此刻的全部事实，角色由调用方另放进去；没有这次运行、或是升级前开始的返回 null。`pending` 是马上要写、排在这一批
    * 最前面的那一次决定或上报，算进事实，`seq` 也含它们。
    */
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
@@ -2651,7 +2657,10 @@ function createStore(
       knowledgeChecks.structure(draft, bound) ??
       (replaying ? null : knowledgeChecks.gate(draft, ts, bound, obsBatch ?? []))
     if (knowledge !== null) return knowledge
-    const routed = chatChecks.structure(draft, ts, bound) ?? flowChecks.structure(draft, ts, bound)
+    const routed =
+      chatChecks.structure(draft, ts, bound) ??
+      (replaying ? null : flowChecks.gate(draft)) ??
+      flowChecks.structure(draft, ts, bound)
     if (routed !== null) return routed
     // 已有任务上的任务事件走任务校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (task !== undefined && draft.task_id !== undefined && EVENT_SCOPES[draft.type] === 'task') {

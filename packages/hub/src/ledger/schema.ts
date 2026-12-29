@@ -162,7 +162,7 @@ CREATE INDEX IF NOT EXISTS tasks_flow_run ON tasks (flow_run) WHERE flow_run IS 
 export const FLOW_EVENTS_WHERE = "type >= 'flow.' AND type < 'flow/'"
 
 export const FLOW_RUNS_DDL = `
--- 工作流的运行（add-flows 3.2）：由 flow.* 五种事件派生。走到哪了、停没停从任务的事件现算，不存在这里；
+-- 工作流的运行（add-flows 3.2）：由 flow.* 事件派生；legacy 是升级前开始的，引擎不认。走到哪了、停没停从任务的事件现算，不存在这里；
 -- pauses 是记过、还没清掉的停因，结束时清空。
 CREATE TABLE IF NOT EXISTS flow_runs (
   run_id      TEXT PRIMARY KEY,
@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS flow_runs (
   state       TEXT NOT NULL CHECK (state IN ('running', 'done', 'stopped')),
   started_seq INTEGER NOT NULL,
   seats       INTEGER NOT NULL,
+  legacy      INTEGER NOT NULL,
   pauses      TEXT NOT NULL,
   ended_seq   INTEGER
 );
@@ -191,6 +192,7 @@ export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<
   { table: 'suggestions', marker: 'lane ' },
   { table: 'tasks', gone: 'activity_json' },
   { table: 'replies', gone: "'approve'" },
+  { table: 'flow_runs', marker: 'legacy ' },
 ]
 
 /** 不再使用的投影表与索引（remove-managed-dispatch）：旧库里还有时，在升级重放的同一个事务里删掉。 */

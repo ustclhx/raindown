@@ -59,33 +59,40 @@ const whenData = z.strictObject({
 const whenDelivered = z.strictObject({
   on: z.literal('delivered').meta({ description: '交了结果单时' }),
 })
+/** 几点开始，三选一；定时规则和做法页的 `every` 用同一份取值。 */
+export const scheduleShape = {
+  every_minutes: z
+    .number()
+    .int()
+    .refine((n) => (SCHEDULE_EVERY_MINUTES as readonly number[]).includes(n), {
+      message: `间隔只能是 ${SCHEDULE_EVERY_MINUTES.join('、')} 分钟之一`,
+    })
+    .optional(),
+  daily_at: hhmm.optional().meta({ description: '每天几点（HH:MM，中枢本地时间）' }),
+  weekly: z
+    .strictObject({ day: z.enum(WEEKDAYS), at: hhmm })
+    .optional()
+    .meta({ description: '每周哪天几点' }),
+}
+export const oneSchedule = (
+  w: { every_minutes?: unknown; daily_at?: unknown; weekly?: unknown },
+  ctx: z.RefinementCtx,
+): void => {
+  const set = [w.every_minutes, w.daily_at, w.weekly].filter((v) => v !== undefined).length
+  if (set !== 1)
+    ctx.addIssue({
+      code: 'custom',
+      path: [],
+      message: 'every_minutes、daily_at、weekly 要恰好写一个',
+    })
+}
 const whenSchedule = z
   .strictObject({
     on: z.literal('schedule').meta({ description: '定时' }),
     workspace: workspaceRef.meta({ description: '在哪个项目里开任务；必须写，主人要能进' }),
-    every_minutes: z
-      .number()
-      .int()
-      .refine((n) => (SCHEDULE_EVERY_MINUTES as readonly number[]).includes(n), {
-        message: `间隔只能是 ${SCHEDULE_EVERY_MINUTES.join('、')} 分钟之一`,
-      })
-      .optional(),
-    daily_at: hhmm.optional().meta({ description: '每天几点（HH:MM，中枢本地时间）' }),
-    weekly: z
-      .strictObject({ day: z.enum(WEEKDAYS), at: hhmm })
-      .optional()
-      .meta({ description: '每周哪天几点' }),
+    ...scheduleShape,
   })
-  .superRefine((w, ctx) => {
-    const set = [w.every_minutes, w.daily_at, w.weekly].filter((v) => v !== undefined).length
-    if (set !== 1) {
-      ctx.addIssue({
-        code: 'custom',
-        path: [],
-        message: 'every_minutes、daily_at、weekly 要恰好写一个',
-      })
-    }
-  })
+  .superRefine(oneSchedule)
 
 export const ruleWhen = z
   .discriminatedUnion('on', [whenData, whenDelivered, whenSchedule], {

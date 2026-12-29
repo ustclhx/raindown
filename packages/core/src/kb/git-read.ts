@@ -217,6 +217,39 @@ export async function readBlobs(
   return ok(blobs)
 }
 
+/** 这些对象里仓库已经没有的几个；git 没有成功时是失败，不当成没有。 */
+export async function missingObjects(
+  brainDir: string,
+  ids: readonly string[],
+  opts: GitReadOptions = {},
+): Promise<Result<string[]>> {
+  if (ids.length === 0) return ok([])
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const r = await git(brainDir, ['cat-file', '--batch-check'], {
+    ...opts,
+    input: `${ids.join('\n')}\n`,
+  })
+  const lines = r.stdout.trim().split('\n')
+  if (r.code !== 0 || lines.length !== ids.length) return gitFailed('文件内容')
+  return ok(ids.filter((_, i) => lines[i]?.endsWith(' missing')))
+}
+
+/** 这个文件最近一次从没有到有，是什么时候提交的（毫秒）；删了又建的按最近那次。没有这样的提交为 null。 */
+export async function readAddedAt(
+  brainDir: string,
+  commit: string,
+  path: string,
+  opts: GitReadOptions = {},
+): Promise<Result<number | null>> {
+  if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const args = ['log', '-1', '--diff-filter=A', '--no-renames', '--format=%ct', commit, '--', path]
+  const r = await git(brainDir, ['--literal-pathspecs', ...args], opts)
+  if (r.code !== 0) return gitFailed('历史')
+  const at = r.stdout.trim()
+  return ok(at === '' ? null : Number(at) * 1000)
+}
+
 /**
  * 读某个提交里一个目录的树编号（等于 `git rev-parse <提交>:<目录>`）。技能的内容版本就是 `skills/<名>` 的树编号（D2）。
  * 目录不在这个提交里，或那一项不是普通目录，返回 `not_found`。

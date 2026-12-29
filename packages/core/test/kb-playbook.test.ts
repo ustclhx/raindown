@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path'
 import { deliverableSpec } from '../src/deliverables/schema.ts'
 import { git } from '../src/git.ts'
 import { knowledgeSnapshots, playbookOf } from '../src/kb/knowledge.ts'
-import { type Playbook, parsePlaybook, playbookProblemText } from '../src/kb/playbook.ts'
-import { validateKbFile } from '../src/kb/schema.ts'
+import { playbookProblemText } from '../src/kb/playbook.ts'
 import { currentPageVersion, pageVersionsAt } from '../src/kb/versions.ts'
+import { parsedPage } from './flow-def.ts'
 
 /** 做法页的"怎么跑"、固定与自动编的版本（add-playbook-pages P1、P3）。临时仓库不读任何全局配置。 */
 
@@ -29,12 +29,8 @@ const fence = (yaml: string) => `\`\`\`yaml raindown-run\n${yaml}\`\`\`\n`
 const page = (body: string, name = 'weekly-report', metadata = '') =>
   `---\nname: ${name}\ndescription: 写一份周报\n${metadata}---\n${body}`
 
-function parse(body: string): Playbook | null {
-  const text = page(body)
-  const file = validateKbFile('skills/weekly-report/SKILL.md', text)
-  if (!file.ok || file.data.tier !== 'skill') throw new Error('样例本身要是合法的技能')
-  return parsePlaybook({ text, body: file.data.body, description: file.data.header.description })
-}
+const parse = (body: string, metadata = '') =>
+  parsedPage(page(body, 'weekly-report', metadata), 'weekly-report')
 const said = (yaml: string) => (parse(fence(yaml))?.problems ?? []).map(playbookProblemText)
 const base = 'kind: weekly-report\ngives:\n  - { name: a, label: 甲, type: text, max_length: 9'
 
@@ -95,10 +91,16 @@ reads: [norms/a]
   test('其余算问题的写法各报一条', () => {
     const good = `${base}, required: true }\n`
     const cases: [string, string][] = [
-      [`${good}steps: []\n`, '这一版还不支持'],
-      [`${good}every: 1d\n`, '这一版还不支持'],
+      [`${good}steps: []\n`, '写了 steps 就不能再写 gives'],
+      [`${good}every: 1d\n`, '要写由哪个岗位做'],
+      [`${good}when: { a: x }\n`, '不支持按结果决定'],
+      [`${good}each: [a]\n`, '不支持按一份名单逐个做'],
+      [`${good}links: [b]\n`, '不支持自己接着开另一页'],
+      [`${good}expect: { a: x }\n`, '不写 expect'],
+      [`${good}result: a\n`, '只有写了 steps 的才写 result'],
+      [`${good}post: Writer\n`, '哪个岗位做要小写字母开头'],
       [`${good}who: me\n`, '不认识的键'],
-      [`${good}checks: [hub_probe]\n`, '只能写 human_confirm'],
+      [`${good}checks: [hub_probe]\n`, '只能写 human_confirm，或 { hub_probe'],
       [`${good}acts: [fly]\n`, '重要动作只能写'],
       [`${good}reads: [research/demo/r-0123456789ab]\n`, '外部调研'],
       [`${good}reads: [internal/a, internal/a]\n`, '写了两次'],

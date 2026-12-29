@@ -80,7 +80,7 @@ type CommonInput = Pick<
 
 function created(
   id: string,
-  i: CommonInput,
+  i: CommonInput & Pick<BasisTaskInput, 'playbook'>,
   own: Pick<
     EventPayload<'task.created'>,
     'automation' | 'basis' | 'review_of' | 'provenance' | 'probe_snapshot'
@@ -92,6 +92,7 @@ function created(
     workspace: i.workspace,
     owner: USER_ACTOR,
     deliverable: i.deliverable.name,
+    ...(i.playbook === undefined ? {} : { playbook: i.playbook }),
     assignee: i.role,
     // 中枢开的任务不要求本人亲自看（add-auto-accept D3）：约定里有人工确认的仍然要。
     owner_sign_off: false,
@@ -136,6 +137,8 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
  * 不带自动化来源。上游或被核的带外部标记的，调用方把推出来的标记一起给。
  */
 export interface BasisTaskInput extends CommonInput {
+  /** 按哪一页做法做的（工作流的步骤）。 */
+  playbook?: string
   basis: Extract<TaskBasis, { kind: 'flow' | 'norm_review' }>
   provenance?: Provenance
 }

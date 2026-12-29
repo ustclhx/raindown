@@ -121,7 +121,7 @@ export const taskCreateDeliveryOp = defineOperation({
   // 角色里只有总入口能建，替使用者交代给名单里的某一个（add-conversation D9）：约定一律是缺省那份，
   // 指给谁、重发号都必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
   roleInput: taskCreateInput
-    .omit({ readonly: true, owner: true, deliverable: true, playbook: true })
+    .omit({ readonly: true, owner: true, deliverable: true, playbook: true, seen: true })
     .extend({
       owner_sign_off: z.literal(true).optional(),
       assignee: principalId,
@@ -145,9 +145,11 @@ export const taskCreateDeliveryOp = defineOperation({
       ? client(ctx).createRoleDeliveryTask(input)
       : client(ctx).request('delivery-tasks-create', input),
   human: (data) => {
+    if ('run_id' in data)
+      return `${data.created ? '已开始一次运行' : '这次运行之前已经开始过'}：${data.run_id}`
     // 角色看到的任务没有合同字段（只有角色会话会拿到，那里不用人读输出）。
     if (!('contract' in data.task)) return JSON.stringify(data, null, 2)
-    const { task, created } = data as CreateTaskData
+    const { task, created } = data as Extract<CreateTaskData, { task: unknown }>
     return [
       `${created ? '已建好交付任务' : '这张任务之前已经建过'}：${head(task)}`,
       `交付约定：${task.deliverable ? `${task.deliverable.spec.title}（${task.deliverable.name}）` : '—'}`,

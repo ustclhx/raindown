@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import type { PinnedDeliverable } from '../deliverables/types.ts'
+import type { PageNeeds } from '../kb/pinned.ts'
 import type { FlowInput, FlowMissing } from '../ledger/basis.ts'
 import type { NormalizedField, SubmissionModel } from '../ledger/delivery.ts'
 import type { Principal } from '../principals/types.ts'
 import type { FlowDecision, FlowPause } from './decision.ts'
-import type { FlowDefinition, FlowProblem, FlowWorkStep } from './schema.ts'
+import type { FlowDefinition } from './schema.ts'
 
 /**
  * 工作流算法的签名（add-flows D1、D3、D9）：全是纯函数，实现在第 2 块，写成
@@ -12,31 +12,14 @@ import type { FlowDefinition, FlowProblem, FlowWorkStep } from './schema.ts'
  * 都不读文件、账本和时钟；要的事实由调用方从账本取好。
  */
 
-/** 没核过的一条规范：要由哪个角色核，或为什么没带上（读不到知识库时说不出是哪条，`id` 为 null）。 */
-export type UncheckedNorm = { id: string; role: string } | { id: string | null; problem: string }
-
 /** 核对人选时看的几项，取自此刻的角色文件。 */
 export type FlowRole = Pick<
   Principal,
   'id' | 'name' | 'workspaces' | 'can' | 'reads_external' | 'model'
 >
 
-/**
- * 保存、开跑时核整份定义（D1 的表），一次列出全部问题；没有问题是空数组。
- *
- * `shows`：轮到使用者看时稿子一定要在。指的那一步只能有一个位置、那一项必填；这一步可能被跳过、而使用者
- * 这一步仍会轮到的，不收。判法：假定使用者这一步轮到了、而要看的那一步跳过了，按跑了就一定满足的条件两头推：
- *
- * - 跑了的步骤，它的 `when` 成立，被它看的那一步跑了；只有一个上游的，那个上游也跑了；
- * - 会退回的一步，后面有步骤跑了就是它通过了：那一项不是要退回的值，必填而且只有两个可选值时就是另一个；
- * - 第一批一定跑；条件成立（没写 `when` 的算成立）、而且有上游跑了的，就会跑。
- *
- * 推出矛盾就放行，推不出就拒。要通过、要拒绝的例子在 `core/test/fixtures/flow-check-cases.ts`。
- */
-export type CheckFlow = (
-  def: FlowDefinition,
-  ctx: { workspace: string; roles: readonly FlowRole[] },
-) => FlowProblem[]
+/** 每一步要读的页，和读它要进得了哪几个项目；键是步骤的标识。 */
+export type StepPages = Readonly<Record<string, readonly PageNeeds[]>>
 
 // ---------- 一次运行的事实 ----------
 
@@ -70,12 +53,11 @@ export type FlowFact =
   /**
    * `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。`external` 是交的那一刻这张任务累计的
    * 标记，不只是这条事件带的：提问时、重做的上游带来的都在内。给下游用；核这张任务自己换给谁，看
-   * `RunFacts.external`。`unchecked` 是这张任务的规范里没有核过的，给使用者看；没有时不写。
+   * `RunFacts.external`。
    */
   | TaskFact<
       'submitted',
       {
-        unchecked?: readonly UncheckedNorm[]
         role: string
         submission_id: string
         choices: Record<string, string>
@@ -126,6 +108,9 @@ export interface RunFacts {
   facts: readonly FlowFact[]
   /** 此刻的角色，含这次上报之前刚读好的。 */
   roles: readonly FlowRole[]
+  /** 每一步固定了哪几页、此刻读它要进得了哪几个项目；`lost` 是历史里已经没有的，谁都读不到。 */
+  pages: StepPages
+  lost: readonly string[]
   /**
    * 这次运行用得到的人里，有的此刻读不出来：不等于不在了，所以这一次不判谁合不合适。停因照记着的，接下来要做的只剩
    * 停掉、结束和到时限停下（这几件不靠读人）；读得出了再算。写着读不出的是哪几处，给使用者看。
@@ -182,7 +167,6 @@ export type FlowStepState =
   | 'running'
   /** 每个位置都有结论，或者使用者看过了。 */
   | 'done'
-  | 'skipped'
   /** 轮到使用者看。 */
   | 'owner_turn'
 
@@ -196,7 +180,7 @@ export interface StepState {
   seats: SeatState[]
   /** 由这一步引起的退回有几次。 */
   backs: number
-  /** 退回用完、使用者说就用这一版：这份结论按通过算，条件里要退回的那个值不成立。新的一稿出来就作废。 */
+  /** 退回用完、使用者说就用这一版：这份结论按通过算。新的一稿出来就作废。 */
   as_is: boolean
 }
 
@@ -297,10 +281,7 @@ export type SeatUnfit = (
 /** 使用者的这个决定此刻行不行；不行的返回给他看的原因，提到 bot 写 `flowPersonName` 给的名字。页面上的按钮和中枢收下之前都问它。 */
 export type DecisionProblem = (run: RunFacts, now: number, decision: FlowDecision) => string | null
 
-// ---------- 约定和说明 ----------
-
-/** 由 `gives` 生成约定（D2）：名字 `flow-<工作流>-<步骤>`，只有必填一条检查。 */
-export type StepDeliverable = (flowId: string, step: FlowWorkStep) => PinnedDeliverable
+// ---------- 说明 ----------
 
 /** 别人交的一份，写进说明用。`who` 是标识：bot 要拿去对编号。 */
 export interface FlowBriefReport {
@@ -308,8 +289,6 @@ export interface FlowBriefReport {
   submission_id: string
   summary: string
   fields: readonly NormalizedField[]
-  /** 交它的那一步在这次运行的定义里写的 `gives`：一行一条的按它截，不靠内容猜。 */
-  gives: FlowWorkStep['gives']
 }
 export interface FlowBriefInput {
   step: string
@@ -348,7 +327,7 @@ export type FlowBrief = z.infer<typeof flowBrief>
  * 放不下时这样报：
  *
  * - 开跑：每一步都按最坏的情形先试一遍（上游全到、原因写到最长、规范照此刻的），放不下就不开，
- *   返回 `invalid_flow`，问题的 `code` 是 `too_long`：缩短开跑时的话就行的 `at` 写 `ask`，否则写那一步；
+ *   返回 `invalid_flow`，问题的 `code` 是 `too_long`；
  * - 使用者退回时写的话放不下：返回 `flow_not_allowed`，写好的字留着，请他写短一点；
  * - 推进时（开跑之后规范变长了）：照样建单，固定进任务的规范和技能一条不少，领取时在说明里按
  *   `BRIEF_TRIM_ORDER` 省，省了就带上那句话。不退掉 bot 交的结果，也不停下。
@@ -369,19 +348,3 @@ export type FlowDocPart = (
   text: string,
   part: number,
 ) => { text: string; next: number | null } | null
-
-// ---------- 模板 ----------
-
-export interface FlowTemplate {
-  /** 也是加进项目时先给的标识，重名时页面请他改。 */
-  id: string
-  name: string
-  use_when: string
-  /** Raindown 管不到什么，选模板和开跑之前给使用者看。 */
-  note: string
-  /** 每个位置给人看的叫法，和至少几个人。 */
-  places: Record<string, { label: string; need: number }>
-  /** 位置上的 `who` 是空的，填好人才能存。 */
-  definition: FlowDefinition
-}
-export type FlowTemplates = () => FlowTemplate[]

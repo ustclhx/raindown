@@ -1,4 +1,4 @@
-import { FLOW_HOURS_DEFAULT, FLOW_HOURS_MAX, FLOW_NOTE_MAX, type FlowOp } from '@raindown/core'
+import { FLOW_HOURS, FLOW_HOURS_MAX, FLOW_NOTE_MAX, type FlowOp } from '@raindown/core'
 import {
   Alert,
   AlertDialog,
@@ -13,6 +13,8 @@ import {
   Disclosure,
   Field,
   Input,
+  ItemRow,
+  ItemRows,
   KeyValue,
   MetaLine,
   PageBody,
@@ -28,18 +30,20 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import type {
+  LegacyRunView,
   RunDocView,
+  RunFinalView,
   RunOffer,
   RunPauseView,
   RunPerson,
   RunSeatView,
   RunStepView,
+  RunSummary,
   RunTurnView,
   RunView,
 } from '../flows/types.ts'
 import { CONNECT_HREF } from './connect-parts.tsx'
-import { KeptText, Noted } from './flow-form-views.tsx'
-import { fieldText, fieldValue, flowHref, headline, RUN_BADGE, runHref } from './flow-words.ts'
+import { fieldText, fieldValue, headline, RUN_BADGE, runHref } from './flow-words.ts'
 import { KnowledgeBody } from './knowledge-body.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import { projectHref } from './project-names.ts'
@@ -66,12 +70,51 @@ export interface TriedDecision {
 }
 
 export interface RunPageModel {
-  run: RunView
+  run: RunView | LegacyRunView
   project: string
   now: number
   error: PageError | null
   tried: TriedDecision | null
 }
+
+/** 按钮和它的说明：说明一律放在按钮下面，手机和电脑一样。 */
+const Noted: FC<{ note: ReactNode; children: ReactNode }> = ({ note, children }) => (
+  <div className="flex min-w-0 flex-col items-start gap-1">
+    {children}
+    {note === null ? null : <span className={cn(mutedNote, 'min-w-0')}>{note}</span>}
+  </div>
+)
+
+/** 没用上的字，原样给回去。 */
+const KeptText: FC<{ title: string; children: ReactNode }> = ({ title, children }) => (
+  <div data-kept="">
+    <Alert title={title}>
+      <p className="whitespace-pre-wrap text-foreground">{children}</p>
+    </Alert>
+  </div>
+)
+
+/** 项目页上的最近几次运行。 */
+export const RunRows: FC<{ runs: RunSummary[]; now: number }> = ({ runs, now }) => (
+  <ItemRows>
+    {runs.map((r) => (
+      <ItemRow
+        key={r.run_id}
+        data-run={r.run_id}
+        href={runHref(r.run_id)}
+        title={headline(r.ask)}
+        status={<StatusBadge status={RUN_BADGE[r.status]} />}
+        meta={
+          <MetaLine
+            who={r.name}
+            time={<Time iso={r.started_at} now={now} />}
+            more={[r.at === null ? null : `做到“${r.at}”`]}
+          />
+        }
+      />
+    ))}
+  </ItemRows>
+)
 
 interface At {
   run: RunView
@@ -264,7 +307,7 @@ const PauseOffer: FC<{ at: At; offer: Placed }> = ({ at, offer }) => {
             min="1"
             max={String(FLOW_HOURS_MAX)}
             step="1"
-            defaultValue={tried?.hours || String(FLOW_HOURS_DEFAULT)}
+            defaultValue={tried?.hours || String(FLOW_HOURS)}
           />
         </Field>
         <Button variant="primary">{label}</Button>
@@ -516,6 +559,32 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
   )
 }
 
+/** 走完了的最后结果：有长文的给长文，没有的给它写的一句话和各项。 */
+const Final: FC<{ final: RunFinalView }> = ({ final }) => (
+  <Section title="最后的结果" data-section="final">
+    {final.doc === null ? (
+      <Card>
+        <CardContent className="flex flex-col gap-3">
+          <MetaLine who={`${final.who.name} 交的`} more={[roundText(final.round)]} />
+          <p className="wrap-anywhere whitespace-pre-wrap">{final.summary}</p>
+          <Fields fields={final.fields} />
+        </CardContent>
+      </Card>
+    ) : (
+      <Doc doc={{ ...final, ...final.doc }} />
+    )}
+  </Section>
+)
+
+const Fields: FC<{ fields: { name: string; text: string }[] }> = ({ fields }) => (
+  <KeyValue
+    items={fields.map((f) => ({
+      label: fieldText(f.name),
+      value: <span className="whitespace-pre-wrap">{fieldValue(f.name, f.text)}</span>,
+    }))}
+  />
+)
+
 /** 它交的照实写；使用者没照它说的改，就在旁边注明是使用者定的。 */
 const Result: FC<{
   seat: RunSeatView
@@ -531,12 +600,7 @@ const Result: FC<{
     ) : null}
     <Disclosure summary="它交了什么">
       <div className="flex flex-col gap-3">
-        <KeyValue
-          items={result.fields.map((f) => ({
-            label: fieldText(f.name),
-            value: <span className="whitespace-pre-wrap">{fieldValue(f.name, f.text)}</span>,
-          }))}
-        />
+        <Fields fields={result.fields} />
         {seat.task_id === null ? null : (
           <p>
             <TextLink href={taskHref(seat.task_id)}>看全文</TextLink>
@@ -553,10 +617,7 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
   step,
   hidden,
 }) => {
-  const lines = [
-    step.skipped === null ? null : `没有做：${step.skipped}`,
-    ...step.missing.map((m) => `少了 ${m.who.name} 这一份：${m.why}`),
-  ].filter((x) => x !== null)
+  const lines = step.missing.map((m) => `少了 ${m.who.name} 这一份：${m.why}`)
   const wide = step.seats.length > 1
   return (
     <li
@@ -568,7 +629,6 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
       <h3 className="flex flex-wrap items-center gap-2 text-body font-semibold wrap-anywhere">
         <span className="text-muted-foreground">第 {n} 步</span>
         <span className="min-w-0">{step.goal}</span>
-        {step.state === 'skipped' ? <StatusBadge status="skipped" /> : null}
         {step.owner ? <OwnerBadge run={at.run} state={step.state} /> : null}
       </h3>
       {lines.map((l) => (
@@ -576,7 +636,7 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
           {l}
         </p>
       ))}
-      {step.seats.length === 0 || step.state === 'skipped' ? null : (
+      {step.seats.length === 0 ? null : (
         <div className={cn('grid gap-3', wide && 'sm:grid-cols-2', wide && 'lg:grid-cols-3')}>
           {step.seats.map((s) => (
             <SeatCard key={s.seat} at={at} step={step} seat={s} hidden={hidden} />
@@ -588,7 +648,6 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
 }
 
 const OwnerBadge: FC<{ run: RunView; state: RunStepView['state'] }> = ({ run, state }) => {
-  if (state === 'skipped') return null
   if (state === 'owner_turn') return <StatusBadge status="waiting" />
   if (state === 'done') return <StatusBadge status="done" />
   return <StatusBadge status={run.status === 'stopped' ? 'cancelled' : 'not_yet'} />
@@ -687,38 +746,52 @@ const notePlaced = ({ run, tried }: At): boolean => {
     )
 }
 
-export const RunPage: FC<{ model: RunPageModel }> = ({
-  model: { run, project, now, error, tried },
-}) => {
-  const at: At = { run, tried }
-  const title = headline(run.ask)
+/** 停掉整次。 */
+const Stop: FC<{ run: RunView | LegacyRunView; note: string }> = ({ run, note }) => {
   const stop = run.offers.find((o) => o.op === 'stop')
-  const footer = turnBar(at)
-  // 上面已经给了的，格子里不再写一遍。
-  const hidden = new Set([
-    ...run.pauses.flatMap((p) => p.offers.map(offerKey)),
-    ...(run.pauses.length > 0
-      ? []
-      : run.turns
-          .filter((t) => turnWays(at, t).rework !== null)
-          .map(({ doc }) => offerKey({ op: 'rework', step: doc.step, seat: doc.seat }))),
-  ])
-  const live = run.ended_at === null
-  let n = 0
+  if (stop === undefined) return null
+  return stop.blocked === null ? (
+    <AlertDialog
+      trigger="停掉整次"
+      triggerVariant="ghost"
+      title="停掉整次运行？"
+      description={note}
+      action={decideHref(run, 'stop')}
+      fields={seenField(run)}
+      confirm="停掉整次"
+    />
+  ) : (
+    <Blocked op="stop" label="停掉整次" why={stop.blocked} />
+  )
+}
+
+/** 开始时写的全文：标题已经写全的不重复。 */
+const Asked: FC<{ ask: string }> = ({ ask }) =>
+  headline(ask) === ask.trim() ? null : (
+    <Disclosure summary="开始时写的全文">
+      <p className="wrap-anywhere whitespace-pre-wrap">{ask}</p>
+    </Disclosure>
+  )
+
+/** 外壳和页头，新旧两种运行共用；`more` 写在开始时间后面。 */
+const RunShell: FC<{
+  model: RunPageModel
+  more?: ReactNode[]
+  footer?: ReactNode
+  children: ReactNode
+}> = ({ model: { run, project, now, error }, more = [], footer, children }) => {
+  const title = headline(run.ask)
+  const ended = run.ended_at
   return (
     <SitePage
       current="projects"
-      title="工作流的一次运行"
-      tabTitle={`${title} · 工作流`}
-      crumbs={[
-        sectionCrumb('projects'),
-        { href: projectHref(run.workspace), label: project },
-        { href: flowHref(run.workspace, run.flow_id), label: run.name },
-      ]}
+      title="一次运行"
+      tabTitle={`${title} · ${run.name}`}
+      crumbs={[sectionCrumb('projects'), { href: projectHref(run.workspace), label: project }]}
       project={run.workspace}
     >
       <PageBody {...(footer ? { footer } : {})}>
-        {live && error === null ? <div hidden data-refresh="" /> : null}
+        {ended === null && error === null ? <div hidden data-refresh="" /> : null}
         <PageHeader
           title={title}
           status={<StatusBadge status={RUN_BADGE[run.status]} />}
@@ -729,70 +802,123 @@ export const RunPage: FC<{ model: RunPageModel }> = ({
               time={
                 <>
                   <Time iso={run.started_at} now={now} />
-                  开跑
+                  开始
                 </>
               }
-              more={[
-                live && Date.parse(run.deadline_at) <= now ? null : live ? (
-                  <>
-                    到 <AbsoluteTime iso={run.deadline_at} /> 还没做完会停下来问你
-                  </>
-                ) : (
-                  <>
-                    <Time iso={run.ended_at ?? run.started_at} now={now} />
-                    {run.status === 'stopped' ? '停掉' : '做完'}
-                  </>
-                ),
-              ].filter((x) => x !== null)}
+              more={
+                ended === null
+                  ? more
+                  : [
+                      <>
+                        <Time iso={ended} now={now} />
+                        {run.status === 'stopped' ? '停掉' : '做完'}
+                      </>,
+                    ]
+              }
             />
           }
         />
         <ErrorBanner error={error} />
-        {run.status === 'running' ? <NowAt run={run} /> : null}
-        {tried && !notePlaced(at) ? <KeptText title="你刚才写的字">{tried.note}</KeptText> : null}
-        <Pauses at={at} />
-        <Asks run={run} />
-        <Turns at={at} />
-        {run.final ? (
-          <Section title="最后一稿" data-section="final">
-            <Doc doc={run.final} />
-          </Section>
-        ) : null}
-        {title === run.ask.trim() ? null : (
-          <Disclosure summary="开跑时写的全文">
-            <p className="wrap-anywhere whitespace-pre-wrap">{run.ask}</p>
-          </Disclosure>
-        )}
-        <Section title="每一步" data-section="steps">
-          <ol className="flex flex-col gap-6">
-            {run.rows.map((row) => {
-              const steps = row.map((step) => (
-                <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
-              ))
-              return row.length === 1 ? (
-                steps
-              ) : (
-                <li key={row.map((s) => s.id).join()} data-together="">
-                  <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
-                </li>
-              )
-            })}
-          </ol>
-        </Section>
-        {stop === undefined ? null : stop.blocked === null ? (
-          <AlertDialog
-            trigger="停掉整次"
-            triggerVariant="ghost"
-            title="停掉整次运行？"
-            description="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开跑。"
-            action={decideHref(run, 'stop')}
-            fields={seenField(run)}
-            confirm="停掉整次"
-          />
-        ) : (
-          <Blocked op="stop" label="停掉整次" why={stop.blocked} />
-        )}
+        {children}
       </PageBody>
     </SitePage>
+  )
+}
+
+export const RunPage: FC<{ model: RunPageModel }> = ({ model }) => {
+  const { run } = model
+  return run.legacy ? <OldRun model={model} run={run} /> : <LiveRun model={model} run={run} />
+}
+
+const TASK_BADGE: Record<LegacyRunView['tasks'][number]['status'], Status> = {
+  queued: 'todo',
+  running: 'doing',
+  blocked: 'waiting',
+  verifying: 'handed_in',
+  done: 'done',
+  failed: 'failed',
+  cancelled: 'cancelled',
+}
+
+/** 升级前开始的：做过哪些任务，没走完的只能停掉。 */
+const OldRun: FC<{ model: RunPageModel; run: LegacyRunView }> = ({ model, run }) => (
+  <RunShell model={model}>
+    {run.ended_at === null ? (
+      <p data-old-run="">这是升级前开始的，不会再往下做。要的话停掉它，照新的做法重新开始。</p>
+    ) : null}
+    <Asked ask={run.ask} />
+    <Section title="做过的任务" data-section="tasks">
+      <ItemRows>
+        {run.tasks.map((t) => (
+          <ItemRow
+            key={t.id}
+            href={taskHref(t.id)}
+            title={headline(t.goal)}
+            status={<StatusBadge status={TASK_BADGE[t.status]} />}
+            meta={<MetaLine who={t.who?.name ?? null} />}
+          />
+        ))}
+      </ItemRows>
+    </Section>
+    <Stop run={run} note="没做完的任务都会取消，已经交了的还看得到。" />
+  </RunShell>
+)
+
+const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
+  const { now, tried } = model
+  const at: At = { run, tried }
+  const footer = turnBar(at)
+  // 上面已经给了的，格子里不再写一遍。
+  const hidden = new Set([
+    ...run.pauses.flatMap((p) => p.offers.map(offerKey)),
+    ...(run.pauses.length > 0
+      ? []
+      : run.turns
+          .filter((t) => turnWays(at, t).rework !== null)
+          .map(({ doc }) => offerKey({ op: 'rework', step: doc.step, seat: doc.seat }))),
+  ])
+  let n = 0
+  return (
+    <RunShell
+      model={model}
+      more={
+        Date.parse(run.deadline_at) <= now
+          ? []
+          : [
+              <>
+                到 <AbsoluteTime iso={run.deadline_at} /> 还没做完会停下来问你
+              </>,
+            ]
+      }
+      footer={footer}
+    >
+      {run.status === 'running' ? <NowAt run={run} /> : null}
+      {tried && !notePlaced(at) ? <KeptText title="你刚才写的字">{tried.note}</KeptText> : null}
+      <Pauses at={at} />
+      <Asks run={run} />
+      <Turns at={at} />
+      {run.final ? <Final final={run.final} /> : null}
+      <Asked ask={run.ask} />
+      <Section title="每一步" data-section="steps">
+        <ol className="flex flex-col gap-6">
+          {run.rows.map((row) => {
+            const steps = row.map((step) => (
+              <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
+            ))
+            return row.length === 1 ? (
+              steps
+            ) : (
+              <li key={row.map((s) => s.id).join()} data-together="">
+                <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
+              </li>
+            )
+          })}
+        </ol>
+      </Section>
+      <Stop
+        run={run}
+        note="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开始。"
+      />
+    </RunShell>
   )
 }

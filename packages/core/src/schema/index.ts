@@ -3,7 +3,7 @@ import { botFile } from '../bot-archive/schema.ts'
 import { channelsConfigSchema } from '../channels/config.ts'
 import { chatPage, chatReportData, chatReportRequest } from '../chat/schema.ts'
 import { deliverableSpec } from '../deliverables/schema.ts'
-import { flowDefinition } from '../flows/schema.ts'
+
 import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { kbJsonSchemas } from '../kb/schema.ts'
@@ -53,8 +53,6 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     'config/principal.schema.json': toJson(principalFile, 'config/principal.schema.json', 'input'),
     // bot 的登记文件 config/bots/<标识>.yaml（add-bot-archive D2）。
     'config/bot.schema.json': toJson(botFile, 'config/bot.schema.json', 'input'),
-    // 工作流 config/flows/<项目标识>/<工作流标识>.yaml（add-flows D1）：input 形态，上限可省略。
-    'config/flow.schema.json': toJson(flowDefinition, 'config/flow.schema.json', 'input'),
     'inbox/item.schema.json': toJson(inboxItemView, 'inbox/item.schema.json'),
     // 角色读任务的几种响应（add-role-claims D6、D8；add-flows D8）：列表、任务说明、历史分页、合同、长文的一页。
     'role/task-list.schema.json': toJson(roleTaskListData, 'role/task-list.schema.json'),

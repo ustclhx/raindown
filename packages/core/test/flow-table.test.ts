@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import type { FlowDefinition, FlowStep } from '../src/index.ts'
+import type { FlowDefinition } from '../src/index.ts'
+import { flowOf, workStep } from './flow-def.ts'
 import { checkWorld, role, World } from './flow-sim.ts'
 
 /**
@@ -7,25 +8,21 @@ import { checkWorld, role, World } from './flow-sim.ts'
  * 旁边还有两份独立的。写"不收"的，核的是什么都没变。
  */
 
-const step = (id: string, by: string, over: Partial<FlowStep>): FlowStep =>
-  ({ id, by, goal: `做 ${id}`, gives: { text: 'doc' }, ...over }) as FlowStep
-const defOf = (backup?: string[]): FlowDefinition => ({
-  id: 'table',
-  name: '表',
-  use_when: '测试',
-  places: {
-    first: { who: ['aa'] },
-    writer: { who: ['bb', 'cc', 'dd'], ...(backup ? { backup } : {}) },
-    lead: { who: ['ee'] },
-  },
-  limits: { hours: 24, parallel: 3 },
-  steps: [
-    step('start', 'first', {}),
-    step('draft', 'writer', { after: ['start'], separate: true }),
-    step('merge', 'lead', { after: ['draft'], at_least: 2 }),
-    { id: 'look', by: 'owner', after: ['merge'], shows: 'merge.text' },
-  ],
-})
+const defOf = (backup?: string[]): FlowDefinition =>
+  flowOf(
+    {
+      first: { who: ['aa'] },
+      writer: { who: ['bb', 'cc', 'dd'], ...(backup ? { backup } : {}) },
+      lead: { who: ['ee'] },
+    },
+    [
+      workStep('start', 'first'),
+      workStep('draft', 'writer', { after: ['start'], separate: true }),
+      workStep('merge', 'lead', { after: ['draft'], at_least: 2 }),
+      { id: 'look', by: 'owner', after: ['merge'], shows: 'merge.text' },
+    ],
+    { limits: { hours: 24, parallel: 3 } },
+  )
 const ROLES = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg'].map((id) => role(id))
 
 const STATES = [

@@ -1,8 +1,9 @@
-// 工作流（add-flows）：定义、决定、算法签名和实现、两个模板。
+// 工作流（add-flows、add-playbook-flows）：步骤图、运行定义、人选、决定、推进的算法。
 export { flowBriefRequired, flowBriefSection, flowDocPart, flowDocText } from './brief.ts'
-export { checkFlow } from './check.ts'
+export { checkPeople } from './check.ts'
 export * from './decision.ts'
 export { stepDeliverable } from './deliverable.ts'
+export * from './legacy.ts'
 export {
   decisionProblem,
   FLOW_MISSING_WHY_BYTES,
@@ -13,6 +14,8 @@ export {
   seatUnfit,
 } from './next.ts'
 export * from './person-name.ts'
+export * from './result.ts'
 export * from './schema.ts'
-export { flowTemplates } from './templates.ts'
+export * from './staff.ts'
+export * from './steps.ts'
 export * from './types.ts'

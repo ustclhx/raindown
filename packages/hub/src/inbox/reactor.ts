@@ -850,7 +850,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   /** 这条事件是哪次运行的；不是工作流的为 null。 */
   const runOf = (e: LedgerEvent): string | null => {
-    if (isFlowEventType(e.type)) return (e.payload as { run_id: string }).run_id
+    // 没开成的那一次没有运行。
+    if (isFlowEventType(e.type)) return (e.payload as { run_id?: string }).run_id ?? null
     if (e.task_id === undefined || !e.type.startsWith('task.')) return null
     return flowBasisOf(ledger.getTask(e.task_id))?.run_id ?? null
   }

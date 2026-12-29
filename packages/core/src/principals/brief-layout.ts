@@ -1,3 +1,4 @@
+import { BRIEF_HELP_MAX_BYTES } from '../deliverables/schema.ts'
 import { subjectLabel } from '../automation/checks.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import type { DeliverableFieldSpec, DeliverableSpec } from '../deliverables/types.ts'
@@ -32,7 +33,6 @@ import {
   BRIEF_CONTEXT_TOTAL_MAX_BYTES,
   BRIEF_GAP_TEXT,
   BRIEF_GOAL_MAX_BYTES,
-  BRIEF_HELP_MAX_BYTES,
   BRIEF_HISTORY_ITEMS_MAX,
   BRIEF_HISTORY_TEXT_MAX_BYTES,
   BRIEF_KNOWLEDGE_MAX_BYTES,

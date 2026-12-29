@@ -37,7 +37,7 @@ export async function knowledgeChange(
       const read = trustedEntryOf(entryIdToPath(path) ?? path, Buffer.from(text))
       if (!read.ok || read.entry.tier !== 'skill') return null
       const { body, header } = read.entry
-      return parsePlaybook({ text, body, description: header.description }) && header.description
+      return parsePlaybook({ text, body, header }) && header.description
     }
     const parsed = parseFrontmatter(text)
     const title = parsed.ok ? parsed.data.data.title : null

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { DeliverableSpec, PinnedDeliverable } from '../deliverables/types.ts'
+import type { StepGraph } from '../flows/steps.ts'
 import { principalId } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
@@ -27,13 +28,13 @@ import {
 import {
   classifyBrainPath,
   classifyEntryId,
+  PLAYBOOK_READS_MAX,
   pathToEntryId,
   SKILL_ENTRY,
   SKILL_NAME_RE,
   TIER_DIRS,
 } from './paths.ts'
 import {
-  PLAYBOOK_READS_MAX,
   type Playbook,
   type PlaybookPageFact,
   type PlaybookProblem,
@@ -59,7 +60,7 @@ import { pageVersionsAt } from './versions.ts'
 // ---------- 事件里的 `knowledge`（D15） ----------
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 SHA-256')
-const objectId = z.string().regex(OBJECT_ID_RE, '应为 40 或 64 位小写十六进制的 git 对象号')
+export const objectId = z.string().regex(OBJECT_ID_RE, '应为 40 或 64 位小写十六进制的 git 对象号')
 
 const normCheckSchema = z
   .discriminatedUnion('kind', [
@@ -85,9 +86,10 @@ const normPinShape = {
   check: normCheckSchema,
 }
 
-const normPinSchema = z
+export const normPinSchema = z
   .strictObject({ ...normPinShape, digest: sha256Hex.meta({ description: '规范文件的 sha256' }) })
   .meta({ description: '固定的一条规范' }) satisfies z.ZodType<NormPin>
+export type NormPinned = z.infer<typeof normPinSchema>
 
 const pageVersion = z
   .number()
@@ -108,7 +110,7 @@ export const pinnedPageShape = {
   version: pageVersion,
   content: objectId.meta({ description: '内容编号：笔记是文件的、技能是整个文件夹的 git 对象号' }),
 }
-const pinnedPageSchema = z
+export const pinnedPageSchema = z
   .strictObject({ ...pinnedPageShape, workspace: pageWorkspace })
   .meta({ description: '固定的一页做法或必读页' })
 export type PinnedPage = z.infer<typeof pinnedPageSchema>
@@ -293,8 +295,8 @@ export interface KnowledgeSkill {
 }
 
 /** 一页做法在这个提交里的"怎么跑"。`problems` 不为空就不能用来开单。 */
-export interface SkillRun {
-  deliverable: Playbook['deliverable']
+export interface SkillRun extends Pick<Playbook, 'opens' | 'deliverable' | 'graph' | 'post'> {
+  /** 全部必读页，每一步另写的也在。 */
   reads: string[]
   problems: PlaybookProblem[]
 }
@@ -421,7 +423,7 @@ export async function readKnowledgeAt(
         const book = parsePlaybook({
           text: bytes.toString('utf8'),
           body: parsed.data.body,
-          description: header.description,
+          header,
         })
         if (book !== null) books.set(name, book)
       }
@@ -447,8 +449,11 @@ export async function readKnowledgeAt(
     const skill = skills.get(name) as KnowledgeSkill
     const self = { id: `skills/${name}`, workspace: skill.workspace ?? GLOBAL_WORKSPACE_REF }
     skill.run = {
+      opens: book.opens,
       deliverable: book.deliverable,
-      reads: book.reads.map((r) => r.id),
+      graph: book.graph,
+      post: book.post,
+      reads: [...new Set(book.reads.map((r) => r.id))],
       problems: playbookIssues(book, playbookRefProblems(self, book.reads, pageOf)),
     }
   }
@@ -517,9 +522,19 @@ export interface TaskKnowledgeInput {
   creator: KnowledgeCreator
 }
 
-/** 一页能用来开单的做法：编好的交付要求，固定的做法页和必读页。 */
+/** 一页能用来开普通任务的做法：编好的交付要求，固定的做法页和必读页。 */
 export interface PinnedPlaybook {
+  opens: 'task'
   deliverable: { name: string; spec: DeliverableSpec }
+  /** 写了由哪个岗位做；没写为 null。 */
+  post: string | null
+  playbook: PinnedPage
+  reads: PinnedPage[]
+}
+/** 一页开出来是一次运行的做法；`reads` 是各步必读页去重后的全部。 */
+export interface PinnedRunPage {
+  opens: 'run'
+  graph: StepGraph
   playbook: PinnedPage
   reads: PinnedPage[]
 }
@@ -532,12 +547,15 @@ const badPlaybook = (message: string): Result<never> =>
     { field: 'playbook', code: 'invalid_field', message },
   ])
 
-/** 从快照取一页做法（add-playbook-pages P1、P3）：写法合法、属于全局或任务的项目、必读页都现行，才能用来开单。 */
+/**
+ * 从快照取一页做法（add-playbook-pages P1、P3；add-playbook-flows F1）：写法合法、属于全局或任务的项目、必读页都现行，
+ * 才能用来开单。开出来是普通任务还是一次运行，看 `opens`。
+ */
 export function playbookOf(
   snap: KnowledgeSnapshot,
   name: string,
   workspace: string,
-): Result<PinnedPlaybook> {
+): Result<PinnedPlaybook | PinnedRunPage> {
   if (snap.state === 'unavailable')
     return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
   const skill = snap.skills.get(name)
@@ -545,28 +563,34 @@ export function playbookOf(
   if (skill.workspace !== null && skill.workspace !== workspace)
     return badPlaybook(`做法 ${name} 属于别的项目，这个项目不能用`)
   if (skill.run === null) return badPlaybook(`技能 ${name} 里没有“怎么跑”，只能查阅，不能用来开单`)
-  const { deliverable, reads, problems } = skill.run
-  if (deliverable === null || problems.length > 0)
+  const { deliverable, graph, reads, problems } = skill.run
+  if (problems.length > 0)
     return badPlaybook(
       `做法 ${name} 现在不能用来开单，请先改好：${problems.map(playbookProblemText).join('；')}`,
     )
-  const pin = (id: string): PinnedPage => {
-    const note = snap.notes.get(id)
-    if (note !== undefined) {
-      const { content, version, workspace } = note
-      return { id, content, version, workspace }
-    }
-    // 上面已经核过：不是笔记就是这个提交里合法的技能。
-    const page = snap.skills.get(id.slice('skills/'.length)) as KnowledgeSkill
-    const { tree, version, workspace } = page.pin as SkillPin
-    return {
-      id,
-      content: tree,
-      version: version as number | null,
-      workspace: workspace as string,
-    }
+  const pinned = {
+    playbook: pinPage(snap, `skills/${name}`),
+    reads: reads.map((id) => pinPage(snap, id)),
   }
-  return ok({ deliverable, playbook: pin(`skills/${name}`), reads: reads.map(pin) })
+  if (graph !== null) return ok({ opens: 'run', graph, ...pinned })
+  return ok({
+    opens: 'task',
+    deliverable: deliverable as NonNullable<typeof deliverable>,
+    post: skill.run.post,
+    ...pinned,
+  })
+}
+
+/** 固定一页；调用方已经核过它在：不是笔记就是这个提交里合法的技能。 */
+function pinPage(snap: Extract<KnowledgeSnapshot, { state: 'ok' }>, id: string): PinnedPage {
+  const note = snap.notes.get(id)
+  if (note !== undefined) {
+    const { content, version, workspace } = note
+    return { id, content, version, workspace }
+  }
+  const page = snap.skills.get(id.slice('skills/'.length)) as KnowledgeSkill
+  const { tree, version, workspace } = page.pin as SkillPin
+  return { id, content: tree, version: version as number | null, workspace: workspace as string }
 }
 
 /** 读不到知识库时，不知道要守哪些规范，本人和角色都开不了单。 */
@@ -592,7 +616,7 @@ function skillVisible(skill: KnowledgeSkill, creator: KnowledgeCreator): boolean
  * （对角色而言看不到与不存在相同）。
  *
  * 规范说不清（读不到知识库，或有适用的规范带不上）时，本人和角色开的拒绝；中枢自动开的照常，带不上的记进
- * `norms_broken`。工作流开始前也用它核：`creator` 写成开始它的人。
+ * `norms_broken`。运行开始时每一步也用它（`pinned-run.ts`）。
  */
 export function taskKnowledgeOf(
   snap: KnowledgeSnapshot,

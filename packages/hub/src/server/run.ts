@@ -619,6 +619,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         knowledge,
         platformSignOff: (q) => enabledFor(options.home, q),
         approvals,
+        runs: flows,
         now: () => clock.now(),
       })
       const checkAnswers = createAnswersCheck({
@@ -880,8 +881,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             bots,
             // 看板与任务页（add-platform-progress D6）：与 /v1 的平台进度接口同一个服务。
             progress,
-            // 工作流的几页（add-flows D12）：填模型走角色服务，和角色页、命令行同一个写入口。
-            flows: { flows: flows.service, fillModels: principals.fillModels },
+            flows: { flows: flows.service },
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
             // 知识页（add-reviewed-knowledge 8B）：停机时不写。

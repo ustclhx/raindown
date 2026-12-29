@@ -1206,6 +1206,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         },
       )
       if (!created.ok) return created
+      if (!('task' in created.data))
+        return fail('failure', 'internal_error', '批准建议开出来的不是任务')
       return ok({ id: s.id, effect: { kind: 'task', task: created.data.task.id, readonly } })
     },
 

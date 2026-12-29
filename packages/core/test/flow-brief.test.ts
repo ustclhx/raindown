@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import {
   codePoints,
+  DOC_FIELD_MAX_BYTES,
   deliverableVersion,
-  FLOW_BRIEF_LIST_MAX,
   FLOW_BRIEF_SUMMARY_MAX,
-  FLOW_DOC_MAX_BYTES,
+  FLOW_BRIEF_TEXT_MAX,
   FLOW_DOC_PAGE_MAX_BYTES,
-  FLOW_LINE_MAX,
-  FLOW_LIST_MAX,
   type FlowBriefInput,
   type FlowWorkStep,
   flowBrief,
@@ -20,8 +18,9 @@ import {
   pinnedDeliverable,
   stepDeliverable,
 } from '../src/index.ts'
+import { gives } from './flow-def.ts'
 
-/** 由 `gives` 生成的约定、说明里 `flow` 一段的装法、按页读的全文（add-flows 2.3，design D2、D8、D9）。 */
+/** 由要交的几项编成的约定、说明里 `flow` 一段的装法、按页读的全文（add-flows 2.3，design D2、D8、D9）。 */
 
 const sid = (n: number) => `s-${n.toString(16).padStart(16, '0')}`
 const doc = (text: string): NormalizedField => ({ name: 'plan', type: 'doc', doc: text })
@@ -29,22 +28,18 @@ const text = (name: string, value: string): NormalizedField => ({ name, type: 't
 
 describe('约定', () => {
   const step = {
-    id: 'review',
-    by: 'reviewer',
-    goal: '复核这一稿',
-    gives: { plan: 'doc', unsure: 'line', 'must?': 'list', verdict: ['ok', 'fix'] },
-  } as FlowWorkStep
+    ...{ id: 'review', goal: '复核这一稿', kind: 'weekly-check' },
+    gives: gives({ plan: 'doc', unsure: 'line', 'must?': 'list', verdict: ['ok', 'fix'] }),
+  }
 
-  test('四种写法各成一项，只有必填一条检查，写法合格', () => {
-    const made = stepDeliverable('three-drafts', step)
-    expect(made.name).toBe('flow-three-drafts-review')
+  test('照写的几项编成，只有必填一条检查，写法合格', () => {
+    const made = stepDeliverable(step)
+    expect(made.name).toBe('weekly-check')
     expect(made.version).toBe(deliverableVersion(made.spec))
-    expect(made.spec.fields).toMatchObject([
-      { name: 'plan', type: 'doc' },
-      { name: 'unsure', type: 'text', max_length: FLOW_LINE_MAX },
-      { name: 'must', type: 'text', max_length: FLOW_LIST_MAX, help: '一行一条' },
-      { name: 'verdict', type: 'choice', options: ['ok', 'fix'] },
-    ])
+    expect(made.spec.title).toBe('复核这一稿')
+    expect(made.spec.fields).toEqual(
+      step.gives.map(({ required: _required, ...field }) => field) as never,
+    )
     expect(made.spec.checks).toMatchObject([
       { checker: 'required_fields', params: { fields: ['plan', 'unsure', 'verdict'] } },
     ])
@@ -52,54 +47,53 @@ describe('约定', () => {
     expect(pinnedDeliverable.parse(made)).toEqual(made)
   })
 
-  test('决定退不退回的那一项写明怎么选，值取自定义；别的可选值不写', () => {
+  test('决定退不退回的那一项写明怎么选，自己写的提示接在后面；别的可选值不动', () => {
     const helps = (over: Partial<FlowWorkStep>) => {
-      const made = stepDeliverable('mine', { ...step, ...over })
+      const made = stepDeliverable({ ...step, ...over })
       expect(pinnedDeliverable.parse(made)).toEqual(made)
       return Object.fromEntries(made.spec.fields.map((f) => [f.name, f.help]))
     }
     const back = (field: string, value: string) => ({ when: { [field]: value }, max: 2 })
-    expect(helps({ back: back('verdict', 'fix') })).toEqual({
-      plan: '',
-      unsure: '',
-      must: '一行一条',
-      verdict: '选 fix 会退回上一步重做，没有必须改的选 ok',
-    })
+    const both = '选 fix 会退回上一步重做，没有必须改的选 ok'
+    expect(helps({ back: back('verdict', 'fix') })).toMatchObject({ plan: '', verdict: both })
     expect(helps({}).verdict).toBe('')
-    // 自己写的：名字、次序、值都不一样，另有一项也是可选值。
+    // 名字、次序、值都不一样，另有一项也是可选值。
     expect(
       helps({
-        gives: { result: ['重做', '收下'], size: ['big', 'small'] },
+        gives: gives({ result: ['重做', '收下'], size: ['big', 'small'] }),
         back: back('result', '重做'),
       }),
     ).toEqual({ result: '选 重做 会退回上一步重做，没有必须改的选 收下', size: '' })
-    // 多于两个：哪个算通过说不清，只写前半句。
-    expect(
-      helps({ gives: { verdict: ['ok', 'fix', 'drop'] }, back: back('verdict', 'fix') }).verdict,
-    ).toBe('选 fix 会退回上一步重做')
+    const hinted = (help: string) =>
+      helps({
+        gives: gives({ verdict: ['ok', 'fix'] }).map((g) => ({ ...g, help })),
+        back: back('verdict', 'fix'),
+      }).verdict
+    expect(hinted('先看数字')).toBe(`${both}。先看数字`)
+    // 提示太长放不下：省掉提示，怎么选一定在。
+    expect(hinted('长'.repeat(150))).toBe(both)
     // 最长的值：两半放不下就只写前半句，约定仍合格。
     const [pass, fix] = ['p'.repeat(100), 'f'.repeat(100)]
-    expect(helps({ gives: { verdict: [pass, fix] }, back: back('verdict', fix) }).verdict).toBe(
-      `选 ${fix} 会退回上一步重做`,
-    )
+    expect(
+      helps({ gives: gives({ verdict: [pass, fix] }), back: back('verdict', fix) }).verdict,
+    ).toBe(`选 ${fix} 会退回上一步重做`)
   })
 
   test('内容变了版本才变；最长的名字和目标也收', () => {
-    const made = stepDeliverable('a', step)
-    expect(stepDeliverable('a', structuredClone(step)).version).toBe(made.version)
-    expect(stepDeliverable('a', { ...step, gives: { plan: 'doc' } }).version).not.toBe(made.version)
-    const long = { ...step, id: 'x'.repeat(20), goal: '𠮷'.repeat(500) }
-    const got = stepDeliverable('y'.repeat(20), long)
+    const made = stepDeliverable(step)
+    expect(stepDeliverable(structuredClone(step)).version).toBe(made.version)
+    expect(stepDeliverable({ ...step, gives: gives({ plan: 'doc' }) }).version).not.toBe(
+      made.version,
+    )
+    const got = stepDeliverable({ ...step, id: 'x'.repeat(20), goal: '𠮷'.repeat(500) })
     expect(pinnedDeliverable.parse(got)).toEqual(got)
     // 第一个字就叠得比标题还长：用步骤标识。
-    const stacked = stepDeliverable('a', { ...step, goal: `e${'\u0301'.repeat(200)}` })
+    const stacked = stepDeliverable({ ...step, goal: `e${'\u0301'.repeat(200)}` })
     expect(stacked.spec.title).toBe('review')
     expect(pinnedDeliverable.parse(stacked)).toEqual(stacked)
   })
 })
 
-/** 交它的那一步的写法。 */
-const gives = { plan: 'doc', unsure: 'line', 'must?': 'list' } as const
 const input = (over: Partial<FlowBriefInput> = {}): FlowBriefInput => ({
   step: 'merge',
   round: 2,
@@ -110,9 +104,8 @@ const input = (over: Partial<FlowBriefInput> = {}): FlowBriefInput => ({
       submission_id: sid(1),
       summary: '先做最小的一版',
       fields: [doc('正文'.repeat(100)), text('unsure', '费用没核实')],
-      gives,
     },
-    { who: 'bb', submission_id: sid(2), summary: '分两步做', fields: [], gives },
+    { who: 'bb', submission_id: sid(2), summary: '分两步做', fields: [] },
   ],
   missing: [{ who: 'cc', why: '报失败：额度用完' }],
   back: null,
@@ -136,36 +129,20 @@ describe('说明里的一段', () => {
     })
   })
 
-  test('摘要最多 300 字，一行一条的最多 200 字，写着还有多少', () => {
+  test('摘要最多 300 字，每一项短文本最多 300 字，写着还有多少', () => {
     const long = input({
       from: [
         {
           who: 'aa',
           submission_id: sid(1),
           summary: '摘'.repeat(FLOW_BRIEF_SUMMARY_MAX + 7),
-          fields: [text('must', `${'条'.repeat(FLOW_BRIEF_LIST_MAX)}\n第二条`)],
-          gives,
+          fields: [text('must', `${'条'.repeat(FLOW_BRIEF_TEXT_MAX)}\n第二条`)],
         },
       ],
     })
     const [line] = flowBriefSection(long, 8000).from as [string]
     expect(line).toContain(`${'摘'.repeat(FLOW_BRIEF_SUMMARY_MAX)}（还有 7 字）`)
-    expect(line).toMatch(/must：条{200}（还有 \d+ 字）$/)
-  })
-
-  test('哪一项是一行一条看定义：同样一段不换行的 250 字，清单截到 200，一句话整句给', () => {
-    const words = '条'.repeat(250)
-    const one = (name: string) =>
-      flowBriefSection(
-        input({
-          from: [
-            { who: 'aa', submission_id: sid(1), summary: '', fields: [text(name, words)], gives },
-          ],
-        }),
-        8000,
-      ).from?.[0]
-    expect(one('must')).toBe(`aa ${sid(1)} must：${'条'.repeat(FLOW_BRIEF_LIST_MAX)}（还有 50 字）`)
-    expect(one('unsure')).toBe(`aa ${sid(1)} unsure：${words}`)
+    expect(line).toMatch(/must：条+（还有 6 字）$/)
   })
 
   test('结构最多 600 字符：八份、退回和自己上一版，标识都是最长的', () => {
@@ -179,10 +156,9 @@ describe('说明里的一段', () => {
         submission_id: sid(i),
         summary: '',
         fields: [],
-        gives,
       })),
       missing: [],
-      back: { by: 'role', who, submission_id: sid(8), summary: '', fields: [], gives },
+      back: { by: 'role', who, submission_id: sid(8), summary: '', fields: [] },
       mine: sid(9),
     })
     expect(JSON.stringify({ flow: worst }).length).toBeLessThanOrEqual(600)
@@ -194,7 +170,6 @@ describe('说明里的一段', () => {
       submission_id: sid(i),
       summary: '𠮷"'.repeat(120),
       fields: [text('unsure', '还没核实'.repeat(30))],
-      gives,
     })),
     missing: Array.from({ length: 4 }, (_, i) => ({
       who: `c${i}`,
@@ -273,7 +248,7 @@ describe('按页读', () => {
   test('每页不超过上限，不切断一个字，接起来逐字相同', () => {
     const family = '👨‍👩‍👧‍👦'
     for (const unit of ['a', '字', '𠮷', family, 'é', `a${family}字`]) {
-      const long = `x${unit.repeat(Math.floor(FLOW_DOC_MAX_BYTES / Buffer.byteLength(unit)))}`
+      const long = `x${unit.repeat(Math.floor(DOC_FIELD_MAX_BYTES / Buffer.byteLength(unit)))}`
       const got = pages(flowDocText([doc(long), text('unsure', '还没核实')]))
       expect(got.join('')).toBe(`plan\n${long}\n\nunsure\n还没核实`)
       expect(got.length).toBeGreaterThan(5)

@@ -1,11 +1,6 @@
 import { codePoints, fitGraphemes, graphemes, jsonBytes, utf8Bytes } from '../kb/text.ts'
 import { docWords, formatEvidenceRef, type NormalizedField } from '../ledger/delivery.ts'
-import {
-  FLOW_BRIEF_LIST_MAX,
-  FLOW_BRIEF_SUMMARY_MAX,
-  FLOW_DOC_PAGE_MAX_BYTES,
-  giveName,
-} from './schema.ts'
+import { FLOW_BRIEF_SUMMARY_MAX, FLOW_BRIEF_TEXT_MAX, FLOW_DOC_PAGE_MAX_BYTES } from './schema.ts'
 import type {
   FlowBrief,
   FlowBriefInput,
@@ -39,11 +34,8 @@ const cutWords = (text: string, max: number): string => {
 /** 一份写成一行：换行换成斜线。 */
 const oneLine = (text: string): string => text.trim().replace(/\s*\n\s*/g, ' / ')
 
-const isList = (gives: FlowBriefReport['gives'], name: string): boolean =>
-  Object.entries(gives).some(([key, give]) => give === 'list' && giveName(key) === name)
-
-/** `list` 是一行一条的，只有它截短；一句话最多 300 字，整句给。 */
-function fieldText(f: NormalizedField, list = false): string {
+/** 短文本截短，全文按页读。 */
+function fieldText(f: NormalizedField): string {
   switch (f.type) {
     case 'doc':
       return docWords(f.doc)
@@ -54,14 +46,14 @@ function fieldText(f: NormalizedField, list = false): string {
     case 'evidence':
       return f.refs.map(formatEvidenceRef).join('、')
     case 'text':
-      return list ? cutWords(oneLine(f.text), FLOW_BRIEF_LIST_MAX) : oneLine(f.text)
+      return cutWords(oneLine(f.text), FLOW_BRIEF_TEXT_MAX)
   }
 }
 
 const contentOf = (of: FlowBriefReport): string =>
   [
     cutWords(oneLine(of.summary), FLOW_BRIEF_SUMMARY_MAX),
-    ...of.fields.map((f) => `${f.name}：${fieldText(f, isList(of.gives, f.name))}`),
+    ...of.fields.map((f) => `${f.name}：${fieldText(f)}`),
   ]
     .filter((s) => s !== '')
     .join('；')
