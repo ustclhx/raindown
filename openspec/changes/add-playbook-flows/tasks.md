@@ -31,15 +31,15 @@
 
 ## 1. 公共接口
 
-- [ ] 1.1 定死模式并重新生成 `schemas/`：`flow.started`（`gives` 列表、`pinned`、第几版、`result`、`expect`、岗位名、谁开始的、`flow_id` 放宽）、`flow.missed`、项目文件的 `posts` 和 `playbooks`、总入口和规则的 `playbook`、做法页全部新键（含取证）、建任务的两种回执、约定号加一。验证：升级前的账本样例和带 `deliverable: general` 的项目文件都读得进；手改坏一个岗位只有那一项不生效。
-- [ ] 1.2 `core/src/kb/playbook.ts`、`core/src/flows/{steps,staff}.ts`（新）、`{check,deliverable,brief}.ts`：步骤图和运行定义分成两个类型。验证："多步的写法""整页的写法和不能写的""按开出来的是什么查""保存时查清多步的写法"的场景；最长的技能名、12 步、11 步加本人看稿、保留的标识各一例；文档样例由测试编过；单步页的结果逐字节不变。
-- [ ] 1.3 `core/src/kb/pinned-run.ts`（新）、`hub/src/flows/{service,apply-moves}.ts`、`hub/src/delivery/service.ts`：开始时一次固定；放行、候补、换人、领、交都按此刻的权限核。验证："一次运行从头到尾按同一版""固定的页读不到时""开始时核人"全部场景。
-- [ ] 1.4 `hub/src/ledger/{store,flow-checks,flow}.ts`：新写入和重放的核对分开；`startRun`、`recordMissed` 能用，同一计划时刻合计一条。验证：没有 `pinned` 的新写被拒、旧事件能重放；"开始"和"没开成"两种次序同时写各一例，重建后再写仍被拒。
-- [ ] 1.5 `finalResult` 一处取，运行页改用它。验证："最后结果只有一份"场景；步骤写的次序打乱、退回后有旧稿、没有长文、本人就用这一版、没有结果各一例。
-- [ ] 1.6 旧运行：`isLegacyRun` 接到领取、清扫、候补、叫醒和收件箱；简单看法的数据和停掉。验证："升级前开始的运行"两个场景，账本由升级前的程序造，含跳过、停因、返工和在手的领取，停掉后重建两次相同。
-- [ ] 1.7 回执两种接到 `hub/src/delivery/routes.ts`、`core/src/daemon/client.ts`、`core/src/ops/delivery.ts`、命令行；本人开始、兑现不了的参数当场拒绝、看过以后变了就不开；改岗位和开关并保留注释。验证："做不到的参数当场拒绝""开跑"的场景；经真实客户端各收一种回执；每一步最长时整份不超过 8192 字节。
-- [ ] 1.8 删：`hub/src/flows/files.ts`、`core/src/flows/templates/`、`flow-form*.ts(x)` 和编辑页，引擎里的 `when`、跳过、`unchecked`、每步取快照、`gives` 映射写法。验证：两个旧模板各写成一页（都带本人看稿），走出的结果和原来一样；现有随机次序 2000 组改用编出来的定义，删之前、删之后都绿。
-- [ ] 1.9 验收：真实中枢用命令行走一遍"两个写、一个合、一个复核、退回一次再过"，途中改做法页、规范、必读页各一次。验证："两个模型写、一个合、一个复核能走完"全部场景。
+- [x] 1.1 定死模式并重新生成 `schemas/`：`flow.started`（`gives` 列表、`pinned`、第几版、`result`、`expect`、岗位名、谁开始的、`flow_id` 放宽）、`flow.missed`、项目文件的 `posts` 和 `playbooks`、总入口和规则的 `playbook`、做法页全部新键（含取证）、建任务的两种回执、约定号加一。验证：升级前的账本样例和带 `deliverable: general` 的项目文件都读得进；手改坏一个岗位只有那一项不生效。
+- [x] 1.2 `core/src/kb/playbook.ts`、`core/src/flows/{steps,staff}.ts`（新）、`{check,deliverable,brief}.ts`：步骤图和运行定义分成两个类型。验证："多步的写法""整页的写法和不能写的""按开出来的是什么查""保存时查清多步的写法"的场景；最长的技能名、12 步、11 步加本人看稿、保留的标识各一例；文档样例由测试编过；单步页的结果逐字节不变。
+- [x] 1.3 `core/src/kb/pinned-run.ts`（新）、`hub/src/flows/{service,apply-moves}.ts`、`hub/src/delivery/service.ts`：开始时一次固定；放行、候补、换人、领、交都按此刻的权限核。验证："一次运行从头到尾按同一版""固定的页读不到时""开始时核人"全部场景。
+- [x] 1.4 `hub/src/ledger/{store,flow-checks,flow}.ts`：新写入和重放的核对分开；`startRun`、`recordMissed` 能用，同一计划时刻合计一条。验证：没有 `pinned` 的新写被拒、旧事件能重放；"开始"和"没开成"两种次序同时写各一例，重建后再写仍被拒。
+- [x] 1.5 `finalResult` 一处取，运行页改用它。验证："最后结果只有一份"场景；步骤写的次序打乱、退回后有旧稿、没有长文、本人就用这一版、没有结果各一例。
+- [x] 1.6 旧运行：`isLegacyRun` 接到领取、清扫、候补、叫醒和收件箱；简单看法的数据和停掉。验证："升级前开始的运行"两个场景，账本由升级前的程序造，含跳过、停因、返工和在手的领取，停掉后重建两次相同。
+- [x] 1.7 回执两种接到 `hub/src/delivery/routes.ts`、`core/src/daemon/client.ts`、`core/src/ops/delivery.ts`、命令行；本人开始、兑现不了的参数当场拒绝、看过以后变了就不开；改岗位和开关并保留注释。验证："做不到的参数当场拒绝""开跑"的场景；经真实客户端各收一种回执；每一步最长时整份不超过 8192 字节。
+- [x] 1.8 删：`hub/src/flows/files.ts`、`core/src/flows/templates/`、`flow-form*.ts(x)` 和编辑页，引擎里的 `when`、跳过、`unchecked`、每步取快照、`gives` 映射写法。验证：两个旧模板各写成一页（都带本人看稿），走出的结果和原来一样；现有随机次序 2000 组改用编出来的定义，删之前、删之后都绿。
+- [x] 1.9 验收：真实中枢用命令行走一遍"两个写、一个合、一个复核、退回一次再过"，途中改做法页、规范、必读页各一次。验证："两个模型写、一个合、一个复核能走完"全部场景。
 
 ## 2. 定时
 

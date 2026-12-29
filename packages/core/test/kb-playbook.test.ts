@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { bookText, RISK } from '../../hub/test/playbook-fixtures.ts'
 import { deliverableSpec } from '../src/deliverables/schema.ts'
 import { git } from '../src/git.ts'
 import { knowledgeSnapshots, playbookOf } from '../src/kb/knowledge.ts'
@@ -54,6 +56,17 @@ describe('“怎么跑”', () => {
         { checker: 'human_confirm' },
       ],
     })
+  })
+
+  test('只有一步的页编出的交付要求和加上多步写法以前逐字节一样', () => {
+    const digest = (text: string) => {
+      const made = parsedPage(text, 'weekly-report')?.deliverable
+      return createHash('sha256').update(JSON.stringify(made)).digest('hex').slice(0, 16)
+    }
+    // 三个摘要是加上多步写法以前的程序算出来的。
+    expect(digest(page(`先看上周的。\n\n${fence(SAMPLE)}`))).toBe('7190a7f2fd215904')
+    expect(digest(bookText())).toBe('5fa1aa4ecda6ccc7')
+    expect(digest(bookText({ gives: [RISK] }))).toBe('f0f4f86700ee1433')
   })
 
   test('别的地方的同样内容都不算：标题、别的代码块、更长围栏里引用的、注释里的', () => {

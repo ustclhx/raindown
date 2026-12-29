@@ -797,7 +797,7 @@ export async function pageWorld(port?: number) {
     runs,
     cleanup: async () => {
       await drop()
-      o.cleanup()
+      await o.cleanup()
     },
   }
 }

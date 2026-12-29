@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { copyFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
+import type { EventInput } from '../src/index.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { type FlowHub, flowHome, HOUR, openFlowHub } from './flow-hub-fixtures.ts'
 import { LEGACY_RUNS, LEGACY_WS } from './flow-states.ts'
@@ -144,4 +145,15 @@ test('没走完就升级：没领的领不到，手上的照收但不推进；�
     expect(h.store.rebuild().ok).toBe(true)
     expect(rows()).toEqual(after)
   }
+})
+
+test('旧的写法只读得回来，不能再写：没有固定版本的开始，账本不收', async () => {
+  await upgraded()
+  const old = h.store.eventsByPayload('flow.started', 'run_id', LEGACY_RUNS.done)[0]
+  if (old === undefined) throw new Error('旧账本里没有这次运行')
+  const payload = { ...old.payload, run_id: 'r-0123456789abcdef', key: 'other' }
+  const r = h.store.append({ type: 'flow.started', workspace: LEGACY_WS, payload } as EventInput, {
+    actor: 'user',
+  })
+  expect(r.ok ? '' : r.error.message).toBe('开始一次运行要带固定下来的做法、页和规范')
 })

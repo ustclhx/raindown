@@ -268,8 +268,7 @@ export const PROTOCOL_ERRORS = {
   use_run_page: { status: 409, kind: 'failure' },
   /** 要看着原因签收的，只能在这张任务的页面上签（add-conversation D12）；details.url 是那一页。 */
   use_task_page: { status: 409, kind: 'failure' },
-  // 工作流（add-flows）。查不到定义、查不到运行。
-  flow_not_found: { status: 404, kind: 'failure' },
+  // 工作流（add-flows）。
   flow_run_not_found: { status: 404, kind: 'failure' },
   // 定义有问题，存不了、开不了：`details.problems` 是全部问题。
   invalid_flow: { status: 422, kind: 'failure' },
