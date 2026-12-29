@@ -133,16 +133,15 @@ describe('整页和每步不能写的', () => {
     expect(inside.match(/不认识的键/g)).toHaveLength(2)
   })
 
-  test('给普通的页加上定时：一次列出三处；去掉 every 又能保存', () => {
-    const gives = pageGives({ 'a?': 'line' })
+  test('给普通的页加上定时：一次列出两处；去掉 every 又能保存', () => {
+    const gives = pageGives({ a: 'line' })
     const page = { kind: 'demo', gives, checks: [{ hub_probe: 'demo-site' }] }
     const own = { workspace: 'ws/demo-app' }
     expect(said(page, own)).toEqual([])
     const got = said({ ...page, every: { daily_at: '09:00' } }, own)
-    expect(got).toHaveLength(3)
+    expect(got).toHaveLength(2)
     const all = got.join('\n')
-    for (const word of ['不能由中枢取证', '至少一项要必填', '要写由哪个岗位做'])
-      expect(all).toContain(word)
+    for (const word of ['不能由中枢取证', '要写由哪个岗位做']) expect(all).toContain(word)
   })
 
   test('由中枢取证：项目里开普通任务的页能写；全局的、多步的不行', () => {
@@ -153,7 +152,12 @@ describe('整页和每步不能写的', () => {
     expect(book?.deliverable?.spec.checks).toContainEqual(
       expect.objectContaining({ checker: 'hub_probe', params: { source: 'demo-site' } }),
     )
-    expect(said(page)).toEqual([expect.stringContaining('只有属于某个项目的页')])
+    for (const o of [{}, { workspace: 'ws/global' }])
+      expect(said(page, o)).toEqual([expect.stringContaining('只有属于某个项目的页')])
+    // 都是选填的等于没东西可查：取证通过了也不知道交了什么。
+    const optional = { ...page, gives: pageGives({ 'a?': 'line' }) }
+    expect(said(optional, own)).toEqual([expect.stringContaining('没有东西可查')])
+    expect(said({ ...optional, checks: [...check.checks, 'human_confirm'] }, own)).toEqual([])
     expect(said(run([step('a')], check), own)).toEqual([expect.stringContaining('不能由中枢取证')])
   })
 

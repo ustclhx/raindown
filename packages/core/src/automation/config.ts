@@ -2,7 +2,7 @@ import { writtenDeliverable } from '../deliverables/builtin.ts'
 import { type MisconfiguredCode, ruleOwnerProblem } from '../principals/permits.ts'
 import { type Capability, type PrincipalKind, quotedCapability } from '../principals/types.ts'
 import { readSourceSync, type SourceRead, sourceFilePath } from '../sources/load.ts'
-import { type RulePage, readRulePageSync, rulePageProblem } from './page.ts'
+import { type RuleFacts, rulePageProblem } from './page.ts'
 import {
   type AutomationRule,
   impossibleConditionProblem,
@@ -24,14 +24,6 @@ export interface RuleOwner {
   workspaces: readonly string[]
   can: readonly (Capability | string)[]
   reads_external: boolean
-}
-
-/** 一条规则用到的文件：数据规则的数据源、规则选的做法页。 */
-export interface RuleFiles {
-  /** 数据规则引用的数据源；别的规则为 null。 */
-  source: SourceRead | null
-  /** 没有选做法、那一页不在了都是 null。 */
-  page: RulePage | null
 }
 
 export interface RuleProblem {
@@ -66,21 +58,34 @@ export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
 export const ALWAYS_RETIRED_TEXT =
   '到点就开的不再写在规则里，这条没有在执行：照“每日检查”那页样例写成做法，用 every 写几点开始，再到项目里打开'
 
-/** 规则在哪个项目建任务；审查跟着交的那张任务走，说不定，为 null。 */
-export const ruleOpensIn = (rule: AutomationRule, source: SourceRead | null): string | null =>
+/** 规则会在哪几个项目建任务：审查跟着交的那张任务走，是主人能进的每一个；数据源读不出为空。 */
+export const ruleOpensIn = (
+  rule: AutomationRule,
+  source: SourceRead | null,
+  owner: Pick<RuleOwner, 'workspaces'>,
+): readonly string[] =>
   rule.when.on === 'schedule'
-    ? rule.when.workspace
-    : source?.state === 'ok'
-      ? source.source.workspace
-      : null
+    ? [rule.when.workspace]
+    : rule.when.on === 'delivered'
+      ? owner.workspaces
+      : source?.state === 'ok'
+        ? [source.source.workspace]
+        : []
+
+/** 数据规则引用的数据源；别的规则为 null。 */
+export const ruleSourceSync = (
+  { home, workspaces }: Pick<RuleFacts, 'home' | 'workspaces'>,
+  { when }: AutomationRule,
+): SourceRead | null => (when.on === 'data' ? readSourceSync(home, when.source, workspaces) : null)
 
 /** 第 `i` 条规则的问题；没问题为空。 */
 export function ruleConfigProblems(
   rule: AutomationRule,
   i: number,
   owner: RuleOwner,
-  files: RuleFiles,
+  facts: RuleFacts,
 ): RuleProblem[] {
+  const source = ruleSourceSync(facts, rule)
   const at = (path: string) => `automation.${i}${path ? `.${path}` : ''}`
   const out: RuleProblem[] = []
   const push = (path: string, code: RuleProblem['code'], message: string, blocked_by?: string[]) =>
@@ -88,7 +93,7 @@ export function ruleConfigProblems(
   let opensExternal = false
   if (rule.when.on === 'data') {
     const id = rule.when.source
-    const read = files.source
+    const read = source
     if (read === null || read.state === 'absent') {
       push(
         'when.source',
@@ -142,34 +147,18 @@ export function ruleConfigProblems(
   } else if (playbook === undefined) {
     const written = writtenDeliverable(deliverable, RULE_DEFAULT_DELIVERABLE[open])
     if (!written.ok) push('then.deliverable', 'deliverable_missing', written.error.message)
-  } else if (rule.when.on !== 'data' || files.source?.state === 'ok') {
-    const at = ruleOpensIn(rule, files.source)
-    const why = rulePageProblem(playbook, open, files.page, owner, at)
-    if (why !== null) push('then.playbook', 'playbook_unusable', why)
+  } else if (rule.when.on !== 'data' || source?.state === 'ok') {
+    const [first, ...more] = ruleOpensIn(rule, source, owner)
+    const where = more.length === 0 ? (first ?? null) : null
+    const why = rulePageProblem(facts, playbook, open, owner, where)
+    if (why !== null) push('then.playbook', why.code, why.message)
   }
   return out
 }
 
-/** 同步读出一条规则用到的文件（触发时现读）。 */
-export function ruleFilesSync(
-  home: string,
-  rule: AutomationRule,
-  workspaces: readonly string[],
-): RuleFiles {
-  return {
-    source: rule.when.on === 'data' ? readSourceSync(home, rule.when.source, workspaces) : null,
-    page: rule.then.playbook === undefined ? null : readRulePageSync(home, rule.then.playbook),
-  }
-}
-
 /** 一个角色全部规则的问题（写入时与 doctor 用）。 */
-export function rulesConfigProblems(
-  home: string,
+export const rulesConfigProblems = (
   owner: RuleOwner,
   rules: readonly AutomationRule[],
-  workspaces: readonly string[],
-): RuleProblem[] {
-  return rules.flatMap((rule, i) =>
-    ruleConfigProblems(rule, i, owner, ruleFilesSync(home, rule, workspaces)),
-  )
-}
+  facts: RuleFacts,
+): RuleProblem[] => rules.flatMap((rule, i) => ruleConfigProblems(rule, i, owner, facts))

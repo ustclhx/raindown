@@ -1,85 +1,87 @@
-import { join } from 'node:path'
-import { HUB_PROBE_CHECKER_ID } from '../deliverables/checkers.ts'
-import { readRegularFile } from '../deliverables/load.ts'
-import { trustedEntryOf } from '../entries.ts'
-import { raindownPaths } from '../home.ts'
-import { kbFilePath } from '../kb/diff.ts'
+import { hubProbeSourceOf } from '../deliverables/checkers.ts'
+import { type KnowledgeSnapshot, playbookOf } from '../kb/knowledge.ts'
 import { canReadPage, type PageNeeds, pageNeeds } from '../kb/pinned.ts'
-import { type Playbook, parsePlaybook } from '../kb/playbook.ts'
-import { TRUSTED_FILE_MAX_BYTES } from '../kb/schema.ts'
+import { playbookProblemText } from '../kb/playbook.ts'
+import type { MisconfiguredCode } from '../principals/permits.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
+import { probeableSource, readSourceSync } from '../sources/load.ts'
 import type { AutomationRule } from './schema.ts'
 
 /**
- * 规则选的做法页能不能用（add-playbook-flows F10）：保存规则、触发、体检和改页前看影响都用这一条，说法一样。
+ * 规则选的做法页能不能用（add-playbook-flows F10）：保存规则、触发、体检和改页前看影响都用这一条，都看已提交的那一版。
  */
 
-export interface RulePage {
-  /** 没有"怎么跑"这一段为 null。 */
-  book: Playbook | null
-  workspace: string
-  /** 做法页自己和它的必读页，各要进得了哪些项目。 */
-  needs: readonly PageNeeds[]
+/** 按哪一刻的知识库和设置核。 */
+export interface RuleFacts {
+  home: string
+  /** 当前提交；改页前看影响时，是当前提交加上要改的那一页。 */
+  knowledge: KnowledgeSnapshot
+  /** 现有的项目。 */
+  workspaces: readonly string[]
+  /** 正要改的那一页的标识：它属于哪个项目看 `knowledge`，不看文件夹里的旧文件。 */
+  changing?: string
 }
 
-/** 一页技能的全文 → 规则要看的几样；不是合法的技能为 null。 */
-export function rulePageOf(home: string, id: string, text: string): RulePage | null {
-  const read = trustedEntryOf(kbFilePath(id), Buffer.from(text, 'utf8'))
-  if (!read.ok || read.entry.tier !== 'skill') return null
-  const { entry } = read
-  const book = parsePlaybook({ text, body: entry.body, header: entry.header })
-  const workspace = entry.workspaces[0] ?? GLOBAL_WORKSPACE_REF
-  const reads = [...new Set(book?.reads.map((r) => r.id))]
-  return {
-    book,
-    workspace,
-    needs: [
-      { id, needs: [workspace] },
-      ...pageNeeds(
-        home,
-        reads.map((read) => ({ id: read, content: '', version: null })),
-      ),
-    ],
-  }
+export interface RulePageProblem {
+  code: Extract<MisconfiguredCode, 'playbook_unusable' | 'deliverable_probe_invalid'>
+  message: string
 }
 
-/** 同步读知识库文件夹里此刻的那一页；技能名不带 `skills/`。 */
-export function readRulePageSync(home: string, name: string): RulePage | null {
-  const id = `skills/${name}`
-  const file = readRegularFile(
-    join(raindownPaths(home).brain, kbFilePath(id)),
-    TRUSTED_FILE_MAX_BYTES,
+/** 做法页和必读页各要进得了哪些项目；`changing` 那一页按改完以后的算。 */
+export const needsOf = (
+  { home, changing }: Pick<RuleFacts, 'home' | 'changing'>,
+  pages: Parameters<typeof pageNeeds>[1],
+): PageNeeds[] =>
+  pageNeeds(home, pages).map((p, i) =>
+    p.id === changing ? { id: p.id, needs: [pages[i]?.workspace as string] } : p,
   )
-  return file.kind === 'text' ? rulePageOf(home, id, file.text) : null
-}
 
-/** 不能用的原因；能用为 null。`page` 为 null 是没有这一页，`opens_in` 是规则在哪个项目建任务，说不定的为 null。 */
+/** 不能用的原因；能用为 null。`opens_in` 是规则在哪个项目建任务，会在几个项目里建的为 null。 */
 export function rulePageProblem(
+  facts: RuleFacts,
   id: string,
   open: AutomationRule['then']['open'],
-  page: RulePage | null,
   owner: { workspaces: readonly string[] },
   opens_in: string | null,
-): string | null {
+): RulePageProblem | null {
+  const { home, knowledge, workspaces } = facts
+  const no = (message: string): RulePageProblem => ({ code: 'playbook_unusable', message })
   const name = `做法 ${id}`
-  if (page === null) return `${name} 不在了，换一页`
-  const { book } = page
-  if (book === null) return `${name} 没有“怎么跑”，不能用来建任务，换一页`
-  if (book.problems.length > 0) return `${name} 的“怎么跑”写坏了，先改好那一页`
-  if (book.deliverable === null)
-    return `${name} 写了 steps 或 every；规则只能用单步的、不自己开始的，换一页`
-  if (page.workspace !== GLOBAL_WORKSPACE_REF) {
+  if (knowledge.state === 'unavailable') return no(`现在读不到知识库，核不了${name}，请稍后再试`)
+  const skill = knowledge.skills.get(id)
+  if (!skill?.pin) return no(`${name} 不在了，或者改好了还没提交；换一页`)
+  if (skill.run === null) return no(`${name} 没有“怎么跑”，不能用来建任务，换一页`)
+  const { problems, opens } = skill.run
+  if (problems.length > 0)
+    return no(`${name} 现在不能用，先改好那一页：${problems.map(playbookProblemText).join('；')}`)
+  if (opens === 'run')
+    return no(`${name} 写了 steps 或 every；规则只能用单步的、不自己开始的，换一页`)
+  const workspace = skill.workspace ?? GLOBAL_WORKSPACE_REF
+  if (workspace !== GLOBAL_WORKSPACE_REF) {
     if (opens_in === null)
-      return `${name} 只属于项目 ${page.workspace}，这条规则会在几个项目里建任务，换一页全局的`
-    if (opens_in !== page.workspace)
-      return `${name} 属于项目 ${page.workspace}，这条规则在 ${opens_in} 建任务，换一页全局的或那个项目的`
+      return no(`${name} 只属于项目 ${workspace}，这条规则会在几个项目里建任务，换一页全局的`)
+    if (opens_in !== workspace)
+      return no(
+        `${name} 属于项目 ${workspace}，这条规则在 ${opens_in} 建任务，换一页全局的或那个项目的`,
+      )
   }
-  const hidden = page.needs.find((n) => !canReadPage(n, owner.workspaces))
+  const book = playbookOf(knowledge, id, workspace)
+  if (!book.ok) return no(book.error.message)
+  if (book.data.opens === 'run') return no(`${name} 开出来的是一次运行，换一页`)
+  const { playbook, reads, deliverable } = book.data
+  const hidden = needsOf(facts, [playbook, ...reads]).find((n) => !canReadPage(n, owner.workspaces))
   if (hidden !== undefined)
-    return `这个角色读不到 ${hidden.id}，把那一页的项目加给它，或者换一页做法`
-  if (open !== 'review') return null
-  const has = (checker: string) =>
-    book.deliverable?.spec.checks.some((c) => c.checker === checker) ?? false
-  if (has(HUB_PROBE_CHECKER_ID)) return `${name} 要由中枢取证，审查交了就结束，不能用它，换一页`
-  return has('human_confirm') ? `${name} 要给你看过才算完，审查交了就结束，不能用它，换一页` : null
+    return no(`这个角色读不到 ${hidden.id}，把那一页的项目加给它，或者换一页做法`)
+  const source = hubProbeSourceOf(deliverable)
+  if (open === 'review') {
+    if (source !== null) return no(`${name} 要由中枢取证，审查交了就结束，不能用它，换一页`)
+    if (deliverable.spec.checks.some((c) => c.checker === 'human_confirm'))
+      return no(`${name} 要给你看过才算完，审查交了就结束，不能用它，换一页`)
+  }
+  if (source !== null && !probeableSource(readSourceSync(home, source, workspaces), workspace))
+    return {
+      code: 'deliverable_probe_invalid',
+      message: `${name} 要从数据源 ${source} 取证，它现在不能用：要和这页在同一个项目、是内部的、并且设了探测`,
+    }
+  return null
 }

@@ -101,7 +101,7 @@ const missing = (raw: unknown, key: string): boolean => {
   return value === undefined || (typeof value === 'string' && value.trim() === '')
 }
 
-const taskCreateInput = createDeliveryTaskRequest.extend({
+const taskCreateInput = createDeliveryTaskRequest.omit({ deliverable: true }).extend({
   assignee: principalId.optional().meta({
     description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
   }),
@@ -121,7 +121,7 @@ export const taskCreateDeliveryOp = defineOperation({
   // 角色里只有总入口能建，替使用者交代给名单里的某一个（add-conversation D9）：约定一律是缺省那份，
   // 指给谁、重发号都必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
   roleInput: taskCreateInput
-    .omit({ readonly: true, owner: true, deliverable: true, playbook: true, seen: true })
+    .omit({ readonly: true, owner: true, playbook: true, seen: true })
     .extend({
       owner_sign_off: z.literal(true).optional(),
       assignee: principalId,

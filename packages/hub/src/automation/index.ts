@@ -11,6 +11,7 @@ import {
   expandGoal,
   type FlipBound,
   fail,
+  hubProbeSourceOf,
   INBOX_TITLE_MAX,
   INTERRUPT_FACTOR,
   inWindow,
@@ -27,6 +28,7 @@ import {
   type PrincipalKind,
   playbookOf,
   policiesAtCreate,
+  probeableSource,
   probeCriteriaDigest,
   type RegisteredSecrets,
   type Result,
@@ -35,7 +37,6 @@ import {
   readSourceSync,
   readsExternalMatches,
   ruleConfigProblems,
-  ruleFilesSync,
   type SampleWriterKind,
   type SourceSnapshot,
   sampleRowsOf,
@@ -53,7 +54,6 @@ import {
 } from '@raindown/core'
 import type { ObservationsStore, StoredSample } from '../data/observations.ts'
 import type { SampleJudge } from '../data/routes.ts'
-import { hubProbeSourceOf } from '../delivery/hub-probe.ts'
 import { type HubTaskInput, hubTaskCreated } from '../delivery/hub-task.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import { principalDisplayName } from '../inbox/reactor.ts'
@@ -314,14 +314,15 @@ export function createAutomation(d: AutomationDeps): Automation {
     if (!readsExternalMatches(p.reads_external, fixed?.reads_external ?? null)) {
       return { ok: false, code: 'reads_external_mismatch' }
     }
-    const problem = ruleConfigProblems(rule, index, p, ruleFilesSync(d.home, rule, workspaces))[0]
+    const { workspace, knowledge: snap } = where
+    const facts = { home: d.home, knowledge: snap, workspaces }
+    const problem = ruleConfigProblems(rule, index, p, facts)[0]
     if (problem !== undefined && problem.code !== 'always_retired')
       return { ok: false, code: problem.code, why: problem.message }
     if (!d.hasCredential(p.id)) return { ok: false, code: 'no_credential' }
     const { open, playbook } = rule.then
-    const { workspace, knowledge: snap } = where
-    // 按这次要固定的那个提交再核一次：上面看的是知识库文件夹，可能有没提交的改动。
     const page = playbook === undefined ? null : playbookOf(snap, playbook, workspace)
+    // 上面核的是同一份快照；审查规则在几个项目里建，这里才知道是哪一个。
     if (page !== null && !page.ok)
       return { ok: false, code: 'playbook_unusable', why: page.error.message }
     const book = page?.data
@@ -339,15 +340,12 @@ export function createAutomation(d: AutomationDeps): Automation {
     })
     if (!knowledge.ok && book !== undefined)
       return { ok: false, code: 'playbook_unusable', why: knowledge.error.message }
-    // 做法要中枢取证时固定数据源快照（D14、D22）：所指数据源要在同一项目、是内部的、带探测。
+    // 做法要中枢取证时固定数据源快照（D14、D22）。
     const id = hubProbeSourceOf(deliverable)
     let probeSnapshot: HubTaskInput['probeSnapshot']
     if (id !== null) {
-      const read = readSourceSync(d.home, id, workspaces)
-      const src = read.state === 'ok' ? read.source : null
-      if (!src?.probe || src.origin !== 'internal' || src.workspace !== workspace) {
-        return { ok: false, code: 'deliverable_probe_invalid' }
-      }
+      const src = probeableSource(readSourceSync(d.home, id, workspaces), workspace)
+      if (src === null) return { ok: false, code: 'deliverable_probe_invalid' }
       probeSnapshot = {
         id: src.id,
         workspace: src.workspace,

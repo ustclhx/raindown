@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
+import { pageGives, playbookText } from '../../core/test/flow-def.ts'
 import {
   type AutoEnv,
   type AutoEnvOptions,
@@ -81,16 +82,16 @@ describe('规则选一页做法', () => {
   })
 
   const skill = (e: AutoEnv) => join(raindownPaths(e.home).brain, 'skills', 'look')
+  const gives = pageGives({ cause: 'line' })
+  const write = (run: unknown) => (e: AutoEnv) =>
+    writeFileSync(join(skill(e), 'SKILL.md'), playbookText('look', run, { workspace: WS }))
   const broken: [string, (e: AutoEnv) => void][] = [
     [
       '加了每天自己开始',
-      (e) => {
-        writeFileSync(
-          join(skill(e), 'SKILL.md'),
-          `---\n${JSON.stringify({ name: 'look', description: '查站点', metadata: { workspace: WS } })}\n---\n照着做。\n\n\`\`\`yaml raindown-run\nkind: look\nevery: { daily_at: "09:00" }\ngives:\n  - { name: cause, label: 原因, type: text, max_length: 200, required: true }\n\`\`\`\n`,
-        )
-      },
+      write({ kind: 'look', post: 'checker', every: { daily_at: '09:00' }, gives }),
     ],
+    ['改成几步', write({ steps: [{ id: 'look', do: '看', post: 'checker', gives }] })],
+    ['写坏了', write({ kind: 'look', gives: '坏的' })],
     ['删掉', (e) => rmSync(skill(e), { recursive: true })],
     [
       '换到规则主人读不到的项目',

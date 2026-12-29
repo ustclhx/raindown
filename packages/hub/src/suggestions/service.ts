@@ -33,6 +33,7 @@ import {
   type RejectVerdict,
   type Result,
   readLaneKnowledge,
+  readRevertImpact,
   researchRefVisible,
   retiredSuggestionText,
   roleActor,
@@ -446,6 +447,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     now: () => (deps.now ?? (() => new Date()))(),
     ...(deps.git ? { git: deps.git } : {}),
     ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
+    registeredSecrets,
   }
 
   const kbRecord = (s: KbDiffSuggestionRecord) => recordOf(s.payload, maybeAuto(ledger, s))
@@ -780,6 +782,15 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     return closed()
   }
 
+  /** 还能退回、或还没恢复完的，退回会影响哪里。 */
+  const revertImpactOf = async (s: SuggestionRecord) =>
+    s.state === 'approved' &&
+    s.effect?.kind === 'kb_diff' &&
+    s.restored === null &&
+    isKbDiffSuggestion(s)
+      ? readRevertImpact(home, kbRecord(s), s.effect.commit, deps.git ? { git: deps.git } : {})
+      : ok(null)
+
   /**
    * 批准一份知识差异（D5"批"）：请求只带指纹和看到的影响，不收正文。持统一写锁：core 依次做第 1–5 步（先找批准标记、三处一致、
    * 基线、重算指纹与预算、写并提交），提交成功后在同一把锁里写 `suggestion.approved` 并关条目（第 6 步）。
@@ -811,6 +822,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
             return ok(null)
           },
           now: kbDeps.now(),
+          registeredSecrets,
           ...(deps.git ? { git: deps.git } : {}),
           ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
           ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
@@ -1088,7 +1100,15 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       // 本人：提议人此刻还在不在这个项目；待批的给出这一组合的指纹。
       const by = await deps.principals(s.by)
       const byInScope = by.ok && by.data.workspaces.includes(s.workspace)
-      if (s.state !== 'pending') return ok({ ...base, by_in_scope: byInScope })
+      if (s.state !== 'pending') {
+        const impact = await revertImpactOf(s)
+        if (!impact.ok) return impact
+        return ok({
+          ...base,
+          by_in_scope: byInScope,
+          ...(impact.data === null ? {} : { revert_impact: impact.data }),
+        })
+      }
       if (isKbDiffSuggestion(s)) {
         // 知识差异只有一种"组合"：显示的那份；不收换执行人、约定、只读的查询参数。
         if (Object.keys(parsed.data).length > 0) {

@@ -4,8 +4,8 @@ import { workspaceRef } from '../schema/common.ts'
 /**
  * 改一页做法会影响哪里（add-playbook-flows F3）：只给使用者本人。提差异的角色看不到，回执里也没有。
  *
- * `seen` 是他看到的那一版：哪些项目开着它、各岗位由谁担任、哪些规则选了它。只看项目和角色的设置，不看这一页改成什么样，
- * 所以编辑页打开时给的那份，到他改完提交时还能拿来比；这一页自己变没变，另由基线和指纹核。
+ * `seen` 是他看到的那一版：哪一页、原来的全文、要改成的全文（或删掉），和按它们算出的影响。写入时按此刻的重算，有一样
+ * 不同就不写。
  */
 
 const person = z.strictObject({
@@ -40,7 +40,18 @@ export const playbookImpact = z
       )
       .meta({ description: '开着这一页的项目' }),
     rules: z
-      .array(z.strictObject({ role: person, rule: z.string(), problems: lines }))
+      .array(
+        z.strictObject({
+          role: person,
+          rule: z.string(),
+          when: z.string().meta({ description: '什么时候：几点，或哪个数据源来了数据' }),
+          condition: z.string().meta({ description: '满足什么' }),
+          workspaces: z
+            .array(workspaceRef)
+            .meta({ description: '会在哪几个项目建任务；说不出来是空的' }),
+          problems: lines.meta({ description: '改完以后执行不了的原因；能执行是空的' }),
+        }),
+      )
       .meta({ description: '选了这一页的自动化规则' }),
   })
   .meta({ description: '只给本人：改这一页做法会影响哪里' })
@@ -74,8 +85,8 @@ export function impactLines(i: PlaybookImpact): string[] {
       ...p.problems.map((x) => `  改完用不了：${x}`),
     ]),
     ...i.rules.flatMap((r) => [
-      `角色 ${r.role.name} 的规则 ${r.rule} 选了它。`,
-      ...r.problems.map((x) => `  改完用不了：${x}`),
+      `角色 ${r.role.name} 的规则 ${r.rule} 选了它：${r.when}，${r.condition}${r.workspaces.length === 0 ? '' : `，在 ${r.workspaces.join('、')} 建任务`}。`,
+      ...r.problems.map((x) => `  改完执行不了：${x}`),
     ]),
   ]
 }

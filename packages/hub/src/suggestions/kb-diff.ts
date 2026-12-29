@@ -25,6 +25,7 @@ import {
   type Principal,
   type Provenance,
   parseVia,
+  type RegisteredSecrets,
   type Result,
   raindownPaths,
   readKbFacts,
@@ -54,6 +55,7 @@ export interface KbDiffDeps {
   home: string
   git?: GitOptions
   gitleaksBin?: string
+  registeredSecrets: RegisteredSecrets
   now: () => Date
 }
 

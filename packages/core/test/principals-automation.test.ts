@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
@@ -29,12 +37,20 @@ let home: string
 const file = (id: string) => join(home, 'config', 'principals', `${id}.yaml`)
 const noEvidence = () => null
 const ONE = [{ name: 'text', label: '正文', type: 'doc', required: true }]
-/** 规则查的是知识库文件夹里此刻的样子，不用提交。 */
-const savePage = async (name: string, run: unknown = { kind: 'tidy', gives: ONE }, ws?: string) =>
+const draftPage = (name: string, run: unknown = { kind: 'tidy', gives: ONE }, ws?: string) =>
   writeText(
     join(home, 'brain/skills', name, 'SKILL.md'),
     playbookText(name, run, ws === undefined ? {} : { workspace: ws }),
   )
+/** 写好并提交：规则只认已提交的那一版。 */
+async function savePage(...page: Parameters<typeof draftPage>) {
+  draftPage(...page)
+  const brain = join(home, 'brain')
+  const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.com']
+  await git(brain, ['add', '-A'])
+  const r = await git(brain, [...who, 'commit', '-qm', page[0], '--no-verify'])
+  if (r.code !== 0) throw new Error(r.stderr)
+}
 const commits = async () =>
   Number((await git(join(home, 'config'), ['rev-list', '--count', 'HEAD'])).stdout.trim())
 
@@ -219,16 +235,24 @@ describe('写入检查（D9）', () => {
     ...over,
   })
 
-  test('定时规则的项目主人要能进；旧的约定名自带的能存，别的指出 deliverable 并说改选做法', async () => {
+  test('定时规则的项目主人要能进；新写的规则不收 deliverable，自带的名字也不收，说改用 playbook', async () => {
     const elsewhere = { on: 'schedule', daily_at: '09:00', workspace: 'ws/other' }
     await rejected({ automation: [schedule({ when: elsewhere })] }, 'automation.0')
-    await rejected(
-      { automation: [schedule({}, { deliverable: 'mine' })] },
-      '写成一页做法',
-      'automation.0.then.deliverable',
-    )
-    const general = schedule({}, { deliverable: 'general' })
-    expect((await editPrincipal(home, 'tb', { automation: [general] }, noEvidence)).ok).toBe(true)
+    for (const deliverable of ['mine', 'general'])
+      await rejected(
+        { automation: [schedule({}, { deliverable })] },
+        '用 playbook 写那一页的名字',
+        'automation.0.then.deliverable',
+      )
+    // 文件里早就写着的照读，改别的设置不挡。
+    const old = [schedule({}, { deliverable: 'general' })]
+    writeFileSync(file('tb'), stringify({ ...BASE, owner: 'user', can: [], automation: old }))
+    await git(join(home, 'config'), ['add', '-A'])
+    await git(join(home, 'config'), [
+      ...['-c', 'user.name=t', '-c', 'user.email=t@example.com'],
+      ...['commit', '-qm', '旧规则', '--no-verify'],
+    ])
+    expect((await editPrincipal(home, 'tb', { name: '改名' }, noEvidence)).ok).toBe(true)
   })
 
   test('不收“总是”；同时写 deliverable 和 playbook 的也不收', async () => {
@@ -236,7 +260,7 @@ describe('写入检查（D9）', () => {
     await rejected({ automation: [always] }, '用 every 写几点开始', 'automation.0.if.check')
     await savePage('tidy')
     const both = schedule({}, { deliverable: 'general', playbook: 'tidy' })
-    await rejected({ automation: [both] }, '只留 playbook')
+    await rejected({ automation: [both] }, '不再收 deliverable')
   })
 
   test('选做法页：单步的能存；没有的、几步的、写坏的、在别的项目的都指出是哪一页', async () => {
@@ -260,6 +284,29 @@ describe('写入检查（D9）', () => {
     await rejected(pick('broken'), 'broken', 'automation.0.then.playbook')
     await savePage('elsewhere', undefined, 'ws/other')
     await rejected(pick('elsewhere'), 'elsewhere', 'automation.0.then.playbook')
+  })
+
+  test('还没提交的页不能选；提交过的，文件夹里没提交的改动不算数', async () => {
+    const both = { workspaces: ['ws/demo', 'ws/global'] }
+    expect((await editPrincipal(home, 'tb', both, noEvidence)).ok).toBe(true)
+    const pick = { automation: [schedule({}, { playbook: 'tidy' })] }
+    draftPage('tidy')
+    await rejected(pick, '还没提交', 'automation.0.then.playbook')
+    await savePage('tidy')
+    draftPage('tidy', { kind: 'tidy', gives: '坏的' })
+    expect((await editPrincipal(home, 'tb', pick, noEvidence)).ok).toBe(true)
+  })
+
+  test('审查规则：只进得了一个项目的能选那个项目的页，进得了几个的要选全局的', async () => {
+    await savePage('look', undefined, 'ws/demo')
+    const review = rule({
+      ...{ id: 'review', when: { on: 'delivered' } },
+      if: { check: 'deliverable_is', names: ['general'] },
+      // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+      then: { open: 'review', goal: '看一下 {task}', playbook: 'look' },
+    })
+    expect((await editPrincipal(home, 'tb', { automation: [review] }, noEvidence)).ok).toBe(true)
+    await rejected({ workspaces: ['ws/demo', 'ws/other'] }, '换一页全局的')
   })
 
   test('人参与类别的角色不能写规则', async () => {
@@ -290,4 +337,23 @@ test('doctor 指出手改出配置不当的规则是哪个角色哪一条哪一�
   writeFileSync(file('tb'), stringify({ ...BASE, owner: 'user', can: [], automation: [rule()] }))
   const fixed = checksOf(await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home)))
   expect(fixed.find((c) => c.id === 'principal.tb.automation')?.ok).toBe(true)
+
+  // 和保存、触发同一个检查：没提交的页说清是哪一页、为什么。
+  draftPage('tidy', undefined, 'ws/demo')
+  // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+  const picked = rule({ then: { open: 'triage', goal: '看一下 {source}', playbook: 'tidy' } })
+  writeFileSync(file('tb'), stringify({ ...BASE, owner: 'user', can: [], automation: [picked] }))
+  const said = async () =>
+    checksOf(await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))).find(
+      (c) => c.id === 'principal.tb.automation',
+    )
+  expect((await said())?.message).toContain('做法 tidy 不在了，或者改好了还没提交')
+  await savePage('tidy', undefined, 'ws/demo')
+  expect((await said())?.ok).toBe(true)
+
+  // 上一级文件夹换成指到知识库外面的链接：不跟着读，当作读不到。
+  const outside = join(root, 'outside')
+  renameSync(join(home, 'brain/skills'), outside)
+  symlinkSync(outside, join(home, 'brain/skills'))
+  expect((await said())?.message).toContain('读不到 skills/tidy')
 })

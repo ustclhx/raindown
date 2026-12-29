@@ -67,6 +67,7 @@ export function createRevert(deps: {
   const busy = () => fail('retryable', 'hub_busy', '中枢正在停止，请稍后重试')
   const options = () => ({
     now: kb.now(),
+    registeredSecrets: kb.registeredSecrets,
     ...(kb.git ? { git: kb.git } : {}),
     ...(kb.gitleaksBin === undefined ? {} : { gitleaksBin: kb.gitleaksBin }),
   })
@@ -79,16 +80,14 @@ export function createRevert(deps: {
   /** 第 3 步：恢复文件并记下结果；`resume` 是接着恢复。中间又被改过的不动它，记"没恢复"。 */
   async function restore(
     s: SuggestionRecord & { payload: KbDiffSuggestion },
-    commit: string,
-    resume: boolean,
+    how: { commit: string; resume: boolean; impact: string | undefined },
     lock: WriteLock,
   ): Promise<Result<unknown>> {
-    const done = await revertKbDiff(
-      kb.home,
-      record(s),
-      { commit, resume },
-      { ...options(), lock, ...(deps.interrupt ? { interrupt: deps.interrupt } : {}) },
-    )
+    const done = await revertKbDiff(kb.home, record(s), how, {
+      ...options(),
+      lock,
+      ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
+    })
     if (!done.ok && done.error.code !== 'kb_not_restorable') return done
     await deps.interrupt?.('recording')
     if (deps.stopped()) return busy()
@@ -121,13 +120,15 @@ export function createRevert(deps: {
     if ('resume' in req) {
       if (s.reverted === null) return refused('nothing_to_resume', '这份修改没有退回过')
       if (s.restored !== null) return view()
-      const done = await restore(entry, effect.commit, true, lock)
+      const { impact } = req
+      const done = await restore(entry, { commit: effect.commit, resume: true, impact }, lock)
       return done.ok ? view() : done
     }
 
     if (s.reverted !== null) return refused('already_reverted', '这份修改已经退回过了')
-    const checked = await checkKbRevert(kb.home, record(entry), effect.commit, options())
-    // 读不出、查不了，不知道能不能恢复：什么都不记，稍后再试。
+    const how = { commit: effect.commit, impact: req.impact }
+    const checked = await checkKbRevert(kb.home, record(entry), how, options())
+    // 读不出、查不了，不知道能不能恢复，或者影响和看到的不同：什么都不记，稍后再试。
     if (!checked.ok && checked.error.code !== 'kb_not_restorable') return checked
     if (deps.stopped()) return busy()
     const events: { event: EventInput; actor: string }[] = [
@@ -161,7 +162,7 @@ export function createRevert(deps: {
     )
     if (!judged.ok) return judged
     // 判断已经记下。文件没恢复完的，状态里写明，本人可以接着恢复。
-    if (checked.ok) await restore(entry, effect.commit, false, lock)
+    if (checked.ok) await restore(entry, { ...how, resume: false }, lock)
     return view(off)
   }
 }

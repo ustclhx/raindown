@@ -16,7 +16,8 @@ export type RegisteredSecrets = (text: string) => string
 /** 没有登记值时的名单（例如命令行在本地体检时）。 */
 export const NO_REGISTERED_SECRETS: RegisteredSecrets = (text) => text
 
-const hasRegistered = (text: string, registered: RegisteredSecrets): boolean =>
+/** 只看已登记的值，不猜像不像密钥。 */
+export const hasRegisteredSecret = (text: string, registered: RegisteredSecrets): boolean =>
   registered(text) !== text || redactKnownSecrets(text) !== text
 
 /**
@@ -24,14 +25,14 @@ const hasRegistered = (text: string, registered: RegisteredSecrets): boolean =>
  * 低置信规则（按键名猜）容易误伤正常说明，所以只用高置信规则。
  */
 export const containsSpecSecret = (text: string, registered: RegisteredSecrets): boolean =>
-  hasRegistered(text, registered) || findHighConfidenceSecrets(text).length > 0
+  hasRegisteredSecret(text, registered) || findHighConfidenceSecrets(text).length > 0
 
 /**
  * 结果单结构化值（证据、选项、键）用的判定：已登记的值或任何一条脱敏规则命中。
  * 这些值入账时不改写，只能整体拒收，所以宁可多拦，例如带 `access_token=` 的网址。
  */
 export const containsSheetSecret = (text: string, registered: RegisteredSecrets): boolean =>
-  hasRegistered(text, registered) || redactSecrets(text) !== text
+  hasRegisteredSecret(text, registered) || redactSecrets(text) !== text
 
 /** 把要返回给调用方的文字（问题路径、字段名、说明）里的登记值与疑似密钥换成标记。 */
 export const hideSecrets = (text: string, registered: RegisteredSecrets): string =>

@@ -9,15 +9,14 @@ import {
 } from './deliverables/load.ts'
 import { hideSecrets, type RegisteredSecrets } from './deliverables/secrets.ts'
 import type { DoctorCheck } from './doctor.ts'
-import { staff } from './flows/staff.ts'
+import { runProblems } from './flows/ready.ts'
 import type { GitOptions } from './git.ts'
 import { raindownPaths } from './home.ts'
 import { readAddedAt } from './kb/git-read.ts'
 import { type KnowledgeSnapshot, knowledgeSnapshots, playbookOf } from './kb/knowledge.ts'
-import { pinRun, stepPages } from './kb/pinned-run.ts'
+import { pageNeeds } from './kb/pinned.ts'
 import { readPrincipalsNow } from './principals/load.ts'
 import { switchedOn } from './schema/workspace.ts'
-import { localDate } from './validate.ts'
 import { allWorkspaceItems, readWorkspaceEntrySync } from './workspace-entry.ts'
 
 /**
@@ -204,20 +203,7 @@ async function whyNotStarting(
   if (!added.ok) return unusable('现在读不到知识库')
   if (!switchedOn(at, added.data))
     return unusable('打开以后这一页删掉重建过，原来的打开不作数，请看过再打开一次')
-  const { graph, playbook, reads } = found.data
-  const steps = Object.fromEntries(graph.steps.map((s) => [s.id, { reads: s.reads }]))
-  const { problems } = staff(graph, {
-    workspace: ws.ref,
-    posts: ws.posts,
-    broken: ws.problems,
-    roles,
-    pages: stepPages(home, { playbook, pages: reads, steps }),
-  })
-  const pinned = pinRun(snap, found.data, {
-    workspace: ws.ref,
-    today: localDate(new Date()),
-    creator: { kind: 'user' },
-  })
-  const said = [...problems.map((p) => p.message), ...(pinned.ok ? [] : [pinned.error.message])]
+  const { playbook, reads } = found.data
+  const said = runProblems(snap, found.data, ws, roles, pageNeeds(home, [playbook, ...reads]))
   return said.length === 0 ? null : { at: 'people', message: said.join('；') }
 }

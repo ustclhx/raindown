@@ -7,6 +7,7 @@ import {
   DEFAULT_DELIVERABLE_NAME,
   DELIVERY_GOAL_MAX,
   fail,
+  hubProbeSourceOf,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
   loadDeliverable,
@@ -29,7 +30,7 @@ import {
 } from '@raindown/core'
 import { goalRoom } from '../delivery/goal-room.ts'
 import type { DeliveryHooks, RoleCaller } from '../delivery/hooks.ts'
-import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
+import { hubProbeSnapshot } from '../delivery/hub-probe.ts'
 import { createDeliveryQueue } from '../delivery/queue.ts'
 import { generateClaimId, permitRoleOf } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'

@@ -519,6 +519,9 @@ export const suggestionsShowData = z
       .optional()
       .meta({ description: '已批准时的效果（知识差异的效果只给本人）' }),
     revert: kbRevertView.optional(),
+    revert_impact: playbookImpact.optional().meta({
+      description: '只给本人：已写进知识库、现在退回（或接着恢复）会影响哪里；没有哪里在用就没有',
+    }),
   })
   .meta({ title: 'GET /v1/suggestions/:id' })
 
@@ -574,14 +577,19 @@ export const suggestionsRejectData = z
 
 // ---------- 退回（add-knowledge-evolution D7） ----------
 
+const revertImpact = impactSeen.optional().meta({
+  description: '详情里 revert_impact.seen，没有就不带；影响变了返回 impact_changed',
+})
 export const suggestionsRevertRequest = z
   .union([
     z.strictObject({
       kind: suggestionRevertedPayload.shape.kind,
       note: suggestionRevertedPayload.shape.note,
+      impact: revertImpact,
     }),
     z.strictObject({
       resume: z.literal(true).meta({ description: '接着恢复上次没恢复完的文件，判断不变' }),
+      impact: revertImpact,
     }),
   ])
   .meta({

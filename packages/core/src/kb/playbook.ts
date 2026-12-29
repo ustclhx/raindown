@@ -104,6 +104,8 @@ export interface Playbook {
   post: string | null
   /** 写法对的必读页，按写的次序，每一步另写的也在；存不存在另核。 */
   reads: PlaybookRead[]
+  /** 由中枢去查的那个数据源；没写、写错的为 null。能不能查另核。 */
+  probe: PlaybookRead | null
   problems: PlaybookProblem[]
 }
 
@@ -177,12 +179,14 @@ export function parsePlaybook(skill: {
   /** 描述截短以后什么都不剩的，用技能名。 */
   const short = (max: number) => clip(description, max) || clip(skill.header.name, max)
   let opens: Playbook['opens'] = 'task'
+  let probe: PlaybookRead | null = null
   const done = (): Playbook => ({
     opens,
     deliverable: null,
     graph: null,
     post: null,
     reads,
+    probe,
     problems: problems.sort((a, b) => a.line - b.line),
   })
   if (second !== undefined) {
@@ -435,7 +439,6 @@ export function parsePlaybook(skill: {
   const topReads = readsAt(raw.reads, ['reads'], [])
 
   let confirm = false
-  let probe: string | null = null
   const firstCheck = once(['checks'])
   list(raw.checks, ['checks'], '例如 [human_confirm]').forEach((check, i) => {
     const path = ['checks', i]
@@ -453,10 +456,11 @@ export function parsePlaybook(skill: {
     }
     if (opens === 'run')
       add(path, '运行里不能由中枢取证，去掉这一项；要取证的另写成一页开普通任务的做法')
-    else if (skill.header.metadata?.workspace === undefined)
+    else if ((skill.header.metadata?.workspace ?? GLOBAL_WORKSPACE_REF) === GLOBAL_WORKSPACE_REF)
       add(path, '只有属于某个项目的页能由中枢取证；全局的做法去掉这一项')
     else if (addIssues(sourceId, entries[0][1], [...path, 'hub_probe'])) {
-      if (firstCheck(i, 'hub_probe')) probe = entries[0][1] as string
+      if (firstCheck(i, 'hub_probe'))
+        probe = { id: entries[0][1] as string, ...place([...path, 'hub_probe']) }
     }
   })
   const firstAct = once(['acts'])
@@ -508,11 +512,12 @@ export function parsePlaybook(skill: {
   if (opens === 'task') {
     const { gives } = one as NonNullable<typeof one>
     const required = (one as NonNullable<typeof one>).draft.filter((g) => g.required)
-    if (problems.length === 0 && required.length === 0 && !confirm && probe === null)
+    if (problems.length === 0 && required.length === 0 && !confirm)
       add(['gives'], '没有东西可查：给至少一项加上 required: true，或写 checks: [human_confirm]')
     if (problems.length > 0) return done()
+    const asked = done().probe
     const spec = specOf(description, kind as string, gives, {
-      ...(probe === null ? {} : { probe }),
+      ...(asked === null ? {} : { probe: asked.id }),
       confirm,
       acts,
     })

@@ -53,6 +53,7 @@ import {
   handoffTaskRequest,
   hiddenKnowledgeProblems,
   hideSecrets,
+  hubProbeSourceOf,
   invalidArgumentsFailure,
   isRoleCredential,
   isTerminalStatus,
@@ -162,7 +163,7 @@ import { mustClaimAgain } from './claim-again.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
-import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
+import { hubProbeSnapshot } from './hub-probe.ts'
 import { afterReview, dropReviews, openReviews } from './norm-review.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'

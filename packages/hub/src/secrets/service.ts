@@ -5,12 +5,12 @@ import {
   loadSecrets,
   type Result,
   raindownPaths,
+  SecretRedactor,
   secretPathSchema,
   type WakeSecretsStatusData,
 } from '@raindown/core'
 import { parse } from 'yaml'
 import type { HubLogger } from '../server/maintenance.ts'
-import { SecretRedactor } from './redactor.ts'
 
 /**
  * 中枢运行时的 `secret://` 解析（secret-provider "运行时解析"、design D6）。

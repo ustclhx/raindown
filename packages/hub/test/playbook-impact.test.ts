@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   editWorkspaceItem,
@@ -15,6 +15,7 @@ import {
   type WorkspaceItemEdit,
   writeKnowledge,
 } from '@raindown/core'
+import { stringify } from 'yaml'
 import { pageGives, playbookText } from '../../core/test/flow-def.ts'
 import { WS } from './delivery-fixtures.ts'
 import {
@@ -26,6 +27,7 @@ import {
   kbEnv,
   ledgerState,
   proposedKb,
+  proposeKb,
   put,
   review,
 } from './kb-diff-fixtures.ts'
@@ -96,8 +98,9 @@ describe('改页前写明会影响哪里', () => {
       '  岗位 checker：整理员',
     ])
     expect((await impactOf(e, null)).projects[0]?.problems).toEqual(['这一页没有了'])
-    // 只随项目和角色的设置变：打开编辑页时给的，改完再交还对得上。
-    expect((await impactOf(e, DAILY)).seen).toBe(got.seen)
+    // 编号认准拟改的内容：改成别的、删掉，都不是看过的那一份。
+    const seen = [HOURLY, DAILY, null].map(async (after) => (await impactOf(e, after)).seen)
+    expect(new Set(await Promise.all(seen)).size).toBe(3)
   })
 
   test('没有哪里在用、不是做法页的没有影响；删了重建的不算打开', async () => {
@@ -157,11 +160,11 @@ describe('改页前写明会影响哪里', () => {
     const ctx = { home: e.home, actor: 'user', via: 'cli' as const }
     const file = join(e.home, 'page.md')
     writeFileSync(file, HOURLY)
-    const { seen } = await impactOf(e)
-    for (const r of [
-      await kbWriteOp.run({ id: PAGE, file }, ctx),
-      await kbRemoveOp.run({ id: PAGE }, ctx),
-    ]) {
+    const [{ seen }, gone] = [await impactOf(e), await impactOf(e, null)]
+    for (const [r, seen] of [
+      [await kbWriteOp.run({ id: PAGE, file }, ctx), (await impactOf(e)).seen],
+      [await kbRemoveOp.run({ id: PAGE }, ctx), gone.seen],
+    ] as const) {
       if (r.ok) throw new Error('没看过不该写成')
       expect(r.error.message).toContain(`项目 ${WS}：会自己开始。`)
       expect(r.error.message).toContain(`--impact ${seen}`)
@@ -173,5 +176,166 @@ describe('改页前写明会影响哪里', () => {
     expect(text).toContain(` --impact ${seen}`)
     expect(suggestionApproveOp.input.shape.impact.safeParse(seen).success).toBe(true)
     expect((await kbWriteOp.run({ id: PAGE, file, impact: seen }, ctx)).ok).toBe(true)
+  })
+
+  test('先看过改成每小时，别人先存成 11:00：旧编号写不成，重看一次才写；写的编号不能拿来删', async () => {
+    const e = await setup()
+    const save = (content: string, impact: string) =>
+      writeKnowledge(e.home, { id: PAGE, content, impact }, { actor: 'user' })
+    const eleven = page({ daily_at: '11:00' })
+    const seen = (await impactOf(e)).seen
+    expect((await save(eleven, (await impactOf(e, eleven)).seen)).ok).toBe(true)
+    const before = await brainState(e)
+    const stale = await save(HOURLY, seen)
+    if (stale.ok) throw new Error('原来的变了不该写成')
+    const now = latest(stale.error) as PlaybookImpact
+    expect([stale.error.code, now.every.before]).toEqual(['impact_changed', '每天 11:00'])
+    const drop = await writeKnowledge(
+      e.home,
+      { id: PAGE, content: null, impact: now.seen },
+      { actor: 'user' },
+    )
+    expect(drop.ok ? 'ok' : drop.error.code).toBe('impact_changed')
+    expect(await brainState(e)).toEqual(before)
+    expect((await save(HOURLY, now.seen)).ok).toBe(true)
+  })
+
+  test('规则：写明时刻、条件、在哪个项目、改完能不能执行；换了时刻或项目，旧编号不能批准', async () => {
+    const e = await kbEnv()
+    envs.push(e)
+    const run = { kind: 'check', gives: pageGives({ state: ['正常', '异常'] }) }
+    const step = { id: 'look', do: '看', post: 'checker', gives: pageGives({ note: 'line' }) }
+    const many = playbookText('daily-check', {
+      kind: 'check',
+      steps: [step, { ...step, id: 'tell', after: ['look'] }],
+    })
+    put(e, `${PAGE}/SKILL.md`, playbookText('daily-check', run))
+    await commitBrain(e, '加做法')
+    const rule = (daily_at: string, workspace = WS) =>
+      writeFileSync(
+        join(raindownPaths(e.home).config, 'principals', 'tidier.yaml'),
+        stringify({
+          ...{ name: '收拾的', kind: 'automated', owner: 'user', can: [], claim_minutes: 60 },
+          workspaces: [WS, 'ws/global'],
+          automation: [
+            {
+              ...{ id: 'tidy', when: { on: 'schedule', daily_at, workspace } },
+              if: { check: 'knowledge_signals' },
+              // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+              then: { open: 'task', goal: '整理昨天的情况', playbook: 'daily-check' },
+            },
+          ],
+        }),
+      )
+    rule('09:00')
+    const got = await impactOf(e, many)
+    expect(got.rules).toMatchObject([{ rule: 'tidy', when: '每天 09:00', workspaces: [WS] }])
+    expect(got.rules[0]?.condition).not.toBe('')
+    expect(got.rules[0]?.problems).toEqual([expect.stringContaining('steps 或 every')])
+    // 单步变几步：每一步必须交什么都写出来。
+    for (const id of ['look', 'tell']) expect(got.changes).toContain(`${id} 这一步：必须交“note”`)
+    expect(impactLines(got).join('\n')).toContain(`每天 09:00`)
+
+    const next = playbookText('daily-check', { ...run, gives: pageGives({ note: 'line' }) })
+    const id = await proposedKb(e, CURATOR, PAGE, next)
+    const { fingerprint } = await review(e, id)
+    const { seen, rules } = await impactOf(e, next)
+    expect(rules[0]?.problems).toEqual([])
+    for (const change of [() => rule('10:00'), () => rule('09:00', 'ws/global')]) {
+      change()
+      const old = await approveKb(e, id, { fingerprint, impact: seen })
+      expect([old.status, old.body.error?.code]).toEqual([409, 'impact_changed'])
+    }
+    rule('09:00')
+    expect((await approveKb(e, id, { fingerprint, impact: seen })).status).toBe(200)
+  })
+
+  /** 批准过一次修改的环境，和退回它的请求。 */
+  async function changed() {
+    const e = await setup()
+    const id = await proposedKb(e, CURATOR, PAGE, HOURLY)
+    const { fingerprint } = await review(e, id)
+    const { seen } = await impactOf(e)
+    const done = await approveKb(e, id, { fingerprint, impact: seen })
+    if (done.status !== 200) throw new Error(JSON.stringify(done.body))
+    const revert = (impact?: string) =>
+      e.call('POST', `/v1/suggestions/${id}/revert`, {
+        kind: 'wrong',
+        ...(impact === undefined ? {} : { impact }),
+      })
+    return { e, id, revert }
+  }
+
+  test('退回一次修改：建议页先写明影响，角色看不到；没看过的不写、不记退回', async () => {
+    const { e, id, revert } = await changed()
+    const shown = (await e.call('GET', `/v1/suggestions/${id}`)).body.data
+    expect(shown.revert_impact.every).toEqual({ before: '每 1 小时', after: '每天 09:00' })
+    expect(suggestionShowOp.human?.(shown)).toContain(`--impact ${shown.revert_impact.seen}`)
+    const asRole = await e.roleCall(CURATOR, 'GET', `/v1/suggestions/${id}`)
+    expect(JSON.stringify(asRole.body)).not.toContain('revert_impact')
+    const before = [await brainState(e), ledgerState(e.store, id)]
+    expect((await revert()).body.error.code).toBe('impact_changed')
+    expect([await brainState(e), ledgerState(e.store, id)]).toEqual(before)
+  })
+
+  test('退回之前换了人：看过的旧编号不算，给出换人后的，照它退才写', async () => {
+    const { e, revert } = await changed()
+    const { seen } = await impactOf(e, DAILY)
+    post(e.home, 'both')
+    const old = await revert(seen)
+    expect(old.body.error.code).toBe('impact_changed')
+    const now = latest(old.body.error) as PlaybookImpact
+    expect(now.projects[0]?.people[0]?.who[0]?.id).toBe('both')
+    expect((await revert(now.seen)).status).toBe(200)
+    expect((await impactOf(e)).every.before).toBe('每天 09:00')
+  })
+
+  test('取证的数据源保存时就核：没有的、在别的项目的、没设探测的都不写，补好才写', async () => {
+    const e = await kbEnv()
+    envs.push(e)
+    const text = playbookText(
+      'daily-check',
+      { kind: 'check', gives: pageGives({ a: 'line' }), checks: [{ hub_probe: 'site' }] },
+      { workspace: WS },
+    )
+    const save = () => writeKnowledge(e.home, { id: PAGE, content: text }, { actor: 'user' })
+    const probe = { url: 'http://127.0.0.1:9/healthz', every_minutes: 5 }
+    const source = (over: object) => {
+      const dir = join(raindownPaths(e.home).config, 'sources')
+      mkdirSync(dir, { recursive: true })
+      const base = { name: '官网', origin: 'internal', workspace: WS, probe }
+      writeFileSync(join(dir, 'site.yaml'), stringify({ ...base, ...over }))
+    }
+    const before = await brainState(e)
+    for (const change of [
+      () => {},
+      () => source({ workspace: 'ws/global' }),
+      () => source({ probe: undefined }),
+    ]) {
+      change()
+      const r = await save()
+      expect(r.ok ? 'ok' : JSON.stringify(r.error)).toContain('不能用来取证')
+      const proposed = await proposeKb(e, CURATOR, PAGE, text)
+      expect(JSON.stringify(proposed.body)).toContain('不能用来取证')
+    }
+    expect(await brainState(e)).toEqual(before)
+    source({})
+    const saved = await save()
+    expect(saved.ok ? '' : saved.error.message).toBe('')
+  })
+
+  test('直接保存也查已登记的值：不写，报错不带出来', async () => {
+    const e = await setup()
+    const value = ['demo', 'registered', '4815162342'].join('-')
+    const before = await brainState(e)
+    const r = await writeKnowledge(
+      e.home,
+      { id: PAGE, content: DAILY.replace('照着做', `用 ${value} 登录`) },
+      { actor: 'user', registeredSecrets: (t) => t.replaceAll(value, '[secret:demo/login]') },
+    )
+    if (r.ok) throw new Error('有登记过的值不该写成')
+    expect(r.error.code).toBe('secret_detected')
+    expect(JSON.stringify(r)).not.toContain(value)
+    expect(await brainState(e)).toEqual(before)
   })
 })

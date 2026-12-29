@@ -18,6 +18,7 @@ import type { execCommand } from './git.ts'
 import { isRepoRoot } from './git.ts'
 import { type Env, GIT_REPOS, type RaindownHomeSource, raindownPaths } from './home.ts'
 import { loadInboxConfig } from './inbox/config.ts'
+import { EMPTY_KNOWLEDGE, knowledgeSnapshots } from './kb/knowledge.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
 import type { HubStatusData, WakeSecretsStatusData } from './ledger/protocol.ts'
 import { redactSecrets } from './ledger/redact.ts'
@@ -268,6 +269,13 @@ async function principalChecks(
   // 自动化规则（add-observations-and-triage 第 4 节）：数据源、做法页、项目现在还对不对。
   // 规则写入时查过一次，之后数据源或做法页可能被改；这里与执行时同一套检查。
   const workspaces = workspaceRefsSync(home)
+  const knowledge =
+    entries.length > 0
+      ? await knowledgeSnapshots(
+          raindownPaths(home).brain,
+          opts.env ? { env: opts.env } : {},
+        ).take()
+      : EMPTY_KNOWLEDGE
   for (const e of entries) {
     // 只在体检里补回写坏的项目引用，继续检查角色自身的规则，不能把它当成可用角色。
     let principal = e.ok ? e.principal : undefined
@@ -280,7 +288,11 @@ async function principalChecks(
     }
     if (!principal?.automation?.length) continue
     const file = `config/principals/${e.file}`
-    const found = rulesConfigProblems(home, principal, principal.automation, workspaces)
+    const found = rulesConfigProblems(principal, principal.automation, {
+      home,
+      knowledge,
+      workspaces,
+    })
     const old = found.filter(isRetiredRule)
     checks.push(...retiredRuleCheck(principal.id, file, principal.automation, old))
     const all = found.filter((p) => !isRetiredRule(p))

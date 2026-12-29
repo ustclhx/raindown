@@ -247,6 +247,13 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
         ]),
     d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
     d.revert ? describeRevert(d.suggestion.id, d.revert) : '',
+    d.revert_impact
+      ? [
+          '这一页有地方在用，退回以后：',
+          ...impactLines(d.revert_impact),
+          `退回时带上 --impact ${d.revert_impact.seen}`,
+        ].join('\n')
+      : '',
     review ? REVIEW_TEXT[review.state] : '',
     review?.impact
       ? ['这一页有地方在用，批准以后：', ...impactLines(review.impact)].join('\n')
@@ -400,14 +407,18 @@ export const kbRevertOp = defineOperation({
       .boolean()
       .optional()
       .meta({ description: '上次退回记下了、文件没恢复完时，接着恢复；不用再选原因' }),
+    impact: impactParam,
   }),
   positional: ['id'],
   userOnly: true,
-  run: async (input: { id: string; kind?: string; note?: string; resume?: boolean }, ctx) => {
+  run: async (
+    input: { id: string; kind?: string; note?: string; resume?: boolean; impact?: string },
+    ctx,
+  ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
     const { id, ...rest } = input
-    return client(ctx).request('suggestions-revert', rest, { id })
+    return withImpactHint(await client(ctx).request('suggestions-revert', rest, { id }))
   },
   human: (d: RevertData) =>
     [

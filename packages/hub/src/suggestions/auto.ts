@@ -229,6 +229,7 @@ export function createAutoApply(deps: AutoDeps) {
         lock,
         confirm,
         now: kb.now(),
+        registeredSecrets: kb.registeredSecrets,
         ...git,
         ...(kb.gitleaksBin === undefined ? {} : { gitleaksBin: kb.gitleaksBin }),
         ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
@@ -294,6 +295,7 @@ export function createAutoApply(deps: AutoDeps) {
       if (typeof ready === 'string' || why !== null) return why
       const checked = await checkKbApply(kb.home, record(s), ready.fingerprint, {
         now: kb.now(),
+        registeredSecrets: kb.registeredSecrets,
         ...git,
         ...(kb.gitleaksBin === undefined ? {} : { gitleaksBin: kb.gitleaksBin }),
       })

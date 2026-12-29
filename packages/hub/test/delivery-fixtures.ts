@@ -7,6 +7,7 @@ import {
   kbReaderOfRole,
   loadPrincipal,
   readableEntryIds,
+  SecretRedactor,
   type TaskView,
 } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
@@ -45,7 +46,6 @@ import { createProbeRoutes } from '../src/probe/routes.ts'
 import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { createReportRoutes } from '../src/reports/routes.ts'
-import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService, type SuggestionServiceDeps } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'

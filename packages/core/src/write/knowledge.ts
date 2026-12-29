@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import { builtinDeliverable, isBuiltinDeliverable } from '../deliverables/builtin.ts'
+import {
+  hasRegisteredSecret,
+  NO_REGISTERED_SECRETS,
+  type RegisteredSecrets,
+} from '../deliverables/secrets.ts'
 import { type TrustedEntry, trustedEntryOf } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
@@ -55,6 +61,9 @@ import { measureSourceReader } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { getResearch } from '../search/research.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
+import { SecretRedactor } from '../secret-redactor.ts'
+import { loadSecrets } from '../secrets.ts'
+import { probeableSource, readSource } from '../sources/load.ts'
 import { type KbDiffContent, suggestionFingerprint } from '../suggestions/schema.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces, unusableWorkspaceText } from '../workspaces.ts'
@@ -678,6 +687,9 @@ async function entryFinder(
   })
 }
 
+const PROBE_SOURCE_TEXT =
+  '这个数据源不能用来取证：要和这页在同一个项目、是内部的、设了探测；检查标识有没有写错'
+
 /** "怎么跑"写得对不对：写法和必读页的问题一次列全。没有这个代码块的技能不核。 */
 async function playbookProblem(
   home: string,
@@ -707,15 +719,21 @@ async function playbookProblem(
     return fail('retryable', 'git_failed', '现在读不到知识库，请稍后重试')
   }
   const workspace = self.entry.workspaces[0] ?? GLOBAL_WORKSPACE_REF
-  const issues = playbookIssues(
-    book,
-    playbookRefProblems(
+  const { probe } = book
+  // 角色也是这一句：没有这个数据源和在别的项目，不分开说。
+  const probeWrong =
+    probe !== null && probeableSource(await readSource(home, probe.id), workspace) === null
+      ? [{ line: probe.line, found: probe.found, message: PROBE_SOURCE_TEXT }]
+      : []
+  const issues = playbookIssues(book, [
+    ...playbookRefProblems(
       { id, workspace },
       book.reads,
       (page) => pages.get(page) ?? null,
       reader.kind === 'user',
     ),
-  ).map((p) => ({ field: `第 ${p.line} 行`, code: 'playbook', message: playbookProblemText(p) }))
+    ...probeWrong,
+  ]).map((p) => ({ field: `第 ${p.line} 行`, code: 'playbook', message: playbookProblemText(p) }))
   return issues.length === 0
     ? ok(null)
     : fail(
@@ -999,8 +1017,7 @@ interface ChangePlan {
   /** 第 4 步：重算指纹并比较（批准用）。 */
   fingerprint?: (facts: KbFacts) => Result<null>
   /**
-   * 本人看到的是哪一版影响（`PlaybookImpact.seen`，没看到为 null）：和此刻算出来的不同就不写。自动写入和退回不核，
-   * 为 undefined。
+   * 本人看到的是哪一版影响（`PlaybookImpact.seen`，没看到为 null）：和此刻算出来的不同就不写。自动写入不核，为 undefined。
    */
   impact?: string | null
   /** 引用按谁判存在。 */
@@ -1014,6 +1031,8 @@ export interface KnowledgeWriteOptions {
   now?: Date
   git?: GitOptions
   gitleaksBin?: string
+  /** 已登记的密钥值；中枢传它那份名单，不给就现读密钥库。 */
+  registeredSecrets?: RegisteredSecrets
   /**
    * 全部耗时的检查都过了、紧接着就要落笔时调用一次（`commit` 是这次按哪个提交核的）：提的人的凭据与权限、任务的事实
    * 这些不归写锁管的，在这里最后核一遍。返回失败就停手，什么都没写。
@@ -1050,6 +1069,22 @@ async function writeAtomic(abs: string, want: Want): Promise<void> {
   }
 }
 
+const REGISTERED_SECRET_TEXT =
+  '内容里有已登记的密钥值，没有写入。请改用 secret://<路径> 引用，不要把密钥写进知识库'
+const SECRETS_UNREAD_TEXT =
+  '现在读不出已登记的密钥，没法检查内容里有没有它们，没有写入。请先运行 raindown doctor 检查密钥库'
+
+/** 密钥库里登记的值；没建密钥库的为空名单，读不出为 null。 */
+async function homeSecrets(home: string): Promise<RegisteredSecrets | null> {
+  if (!existsSync(join(raindownPaths(home).config, 'secrets.sops.yaml')))
+    return NO_REGISTERED_SECRETS
+  const loaded = await loadSecrets(home)
+  if (!loaded.ok) return null
+  const redactor = new SecretRedactor()
+  redactor.addAll(loaded.data)
+  return redactor.redact
+}
+
 async function applyChange(
   home: string,
   plan: ChangePlan,
@@ -1064,6 +1099,13 @@ async function applyChange(
   }
   const filePath = kbFilePath(plan.id)
 
+  // 最先查：后面的说明会照抄写错的地方。
+  if (plan.after !== null) {
+    const registered = opts.registeredSecrets ?? (await homeSecrets(home))
+    if (registered === null) return fail('failure', 'secret_scan_failed', SECRETS_UNREAD_TEXT)
+    if (hasRegisteredSecret(plan.after, registered))
+      return fail('failure', 'secret_detected', REGISTERED_SECRET_TEXT)
+  }
   const view = await headView(brain, o)
   if (!view.ok) return view
   const head = view.data.commit
@@ -1526,13 +1568,13 @@ function pointingAt(view: HeadView, id: string): string[] {
 
 /**
  * 退回要写的那一处变更（D7 第 1 步里读历史的部分）：这个文件最近一次提交就是当时生效的那次，恢复成它之前的样子。
- * 已经提交过退回的给 `done`。
+ * 已经提交过退回的给 `done`。`impact` 是本人看到的影响。
  */
 async function revertPlan(
   home: string,
   s: KbDiffRecord,
   commit: string,
-  resume: boolean,
+  { resume = false, impact }: { resume?: boolean; impact?: string | undefined },
   opts: { git?: GitOptions },
 ): Promise<Result<{ done: string } | { plan: ChangePlan }>> {
   const notReady = checkRepoReady(home, 'brain')
@@ -1599,6 +1641,7 @@ async function revertPlan(
       message: `${commitWords('revert', s).title}\n\n${kbMark({ act: 'revert', id: s.id, ref: commit })}`,
       resume,
       base: s.kb_diff.after_digest,
+      impact: impact ?? null,
       reader: { kind: 'user' },
     },
   })
@@ -1613,14 +1656,28 @@ const titleOf = (e: TrustedEntry) => (e.tier === 'skill' ? e.header.name : e.hea
 export async function checkKbRevert(
   home: string,
   s: KbDiffRecord,
-  commit: string,
+  how: { commit: string; impact?: string | undefined },
   opts: Omit<KnowledgeWriteOptions, 'lock' | 'interrupt'> = {},
 ): Promise<Result<null>> {
-  const p = await revertPlan(home, s, commit, false, opts)
+  const p = await revertPlan(home, s, how.commit, { impact: how.impact }, opts)
   if (!p.ok) return p
   if ('done' in p.data) return ok(null)
   const r = await applyChange(home, { ...p.data.plan, dry: true }, opts)
   return r.ok ? ok(null) : restoreProblem(r)
+}
+
+/** 现在退回这一份会影响哪里（add-playbook-flows F3）：没有哪里在用、不能恢复、已经恢复的为 null。 */
+export async function readRevertImpact(
+  home: string,
+  s: KbDiffRecord,
+  commit: string,
+  opts: { git?: GitOptions } = {},
+): Promise<Result<PlaybookImpact | null>> {
+  if (classifyEntryId(s.kb_diff.path)?.kind !== 'skill') return ok(null)
+  const p = await revertPlan(home, s, commit, {}, opts)
+  if (!p.ok) return p.error.code === 'kb_not_restorable' ? ok(null) : p
+  if ('done' in p.data) return ok(null)
+  return readPlaybookImpact(home, p.data.plan.id, p.data.plan.after, opts)
 }
 
 /**
@@ -1631,10 +1688,10 @@ export async function checkKbRevert(
 export async function revertKbDiff(
   home: string,
   s: KbDiffRecord,
-  how: { commit: string; resume: boolean },
+  how: { commit: string; resume: boolean; impact?: string | undefined },
   opts: KnowledgeWriteOptions & { lock: WriteLock },
 ): Promise<Result<{ commit: string }>> {
-  const p = await revertPlan(home, s, how.commit, how.resume, opts)
+  const p = await revertPlan(home, s, how.commit, how, opts)
   if (!p.ok) return p
   if ('done' in p.data) return ok({ commit: p.data.done })
   const committed = await applyChange(home, p.data.plan, opts)

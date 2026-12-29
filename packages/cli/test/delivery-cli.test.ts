@@ -888,7 +888,7 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     }
   }
 
-  test('task new --playbook：按做法页开单；kb get 写第几版，有没保存的改动时为空；和 --deliverable 只写一样', async () => {
+  test('task new --playbook：按做法页开单；kb get 写第几版，有没保存的改动时为空；不再收 --deliverable', async () => {
     commitSkill('weekly', 'echo v1\n')
     const page = join(raindownPaths(home).brain, 'skills/weekly/SKILL.md')
     const book =
@@ -907,9 +907,8 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     writeFileSync(page, `${book}又写了一句\n`)
     expect([await version(), await version('--task', id)]).toEqual([null, 2])
     const before = lastSeq()
-    const both = ['--playbook', 'weekly', '--deliverable', 'general']
-    const refused = await cli('task', 'new', '写周报', '--workspace', WS, ...both)
-    expect([refused.exit, refused.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    const old = await cli('task', 'new', '写周报', '--workspace', WS, '--deliverable', 'general')
+    expect(old.exit).toBe(2)
     expect(lastSeq()).toBe(before)
   })
 
