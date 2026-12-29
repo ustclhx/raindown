@@ -114,26 +114,39 @@ const cut = (text: string, max: number) => {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`
 }
 
+const entrySettingIn = (home: string, workspace: string) =>
+  readWorkspaceEntrySync(home, workspace)?.entry ?? null
+const readRole = (home: string, id: string): PrincipalRead =>
+  readPrincipalSync(home, id, workspaceRefsSync(home))
+
+/** 这个角色当不当得了总入口。 */
+function entryUnfit(home: string, workspace: string, s: WorkspaceEntry): EntrySetting['problem'] {
+  const role = readRole(home, s.role)
+  const wrong = (code: Parameters<typeof entryProblem>[0], name = s.role) => ({
+    code,
+    message: entryProblem(code, name),
+  })
+  if (role.state !== 'ok') return wrong('role_missing')
+  const { name, workspaces, can, reads_external } = role.principal
+  if (!workspaces.includes(workspace)) return wrong('not_in_project', name)
+  if (reads_external) return wrong('reads_external', name)
+  return can.includes('task_create') ? null : wrong('no_task_create', name)
+}
+const entryNow = (home: string, workspace: string): WorkspaceEntry | null => {
+  const s = entrySettingIn(home, workspace)
+  return s === null || s.paused === true || entryUnfit(home, workspace, s) !== null ? null : s
+}
+/** 此刻有效的总入口是谁；没设、暂停、不够格是 null。 */
+export const entryRoleNow = (home: string, workspace: string): string | null =>
+  entryNow(home, workspace)?.role ?? null
+
 export function createEntryService(d: EntryDeps): EntryService {
   const { ledger, home } = d
   const knowledge = d.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
 
-  const settingIn = (workspace: string) => readWorkspaceEntrySync(home, workspace)?.entry ?? null
-  const read = (id: string): PrincipalRead => readPrincipalSync(home, id, workspaceRefsSync(home))
-
-  /** 这个角色当不当得了总入口。 */
-  function problemOf(workspace: string, s: WorkspaceEntry): EntrySetting['problem'] {
-    const role = read(s.role)
-    const wrong = (code: Parameters<typeof entryProblem>[0], name = s.role) => ({
-      code,
-      message: entryProblem(code, name),
-    })
-    if (role.state !== 'ok') return wrong('role_missing')
-    const { name, workspaces, can, reads_external } = role.principal
-    if (!workspaces.includes(workspace)) return wrong('not_in_project', name)
-    if (reads_external) return wrong('reads_external', name)
-    return can.includes('task_create') ? null : wrong('no_task_create', name)
-  }
+  const settingIn = (workspace: string) => entrySettingIn(home, workspace)
+  const read = (id: string) => readRole(home, id)
+  const problemOf = (workspace: string, s: WorkspaceEntry) => entryUnfit(home, workspace, s)
   /** 派出的活按的那一页用不用得了；没选是用得了。 */
   async function pageProblem(workspace: string, s: WorkspaceEntry): Promise<Result<null>> {
     const page = writtenPage(s)
@@ -142,10 +155,7 @@ export function createEntryService(d: EntryDeps): EntryService {
     const read = pageForEntry(await knowledge.take(), page.data, workspace)
     return read.ok ? ok(null) : read
   }
-  const usableNow = (workspace: string) => {
-    const s = settingIn(workspace)
-    return s === null || s.paused === true || problemOf(workspace, s) !== null ? null : s
-  }
+  const usableNow = (workspace: string) => entryNow(home, workspace)
 
   /** 能进这个项目的全部角色，按标识排。 */
   const rolesIn = (workspace: string): Principal[] =>

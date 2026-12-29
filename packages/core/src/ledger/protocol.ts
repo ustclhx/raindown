@@ -1218,10 +1218,13 @@ export const roleListTasksQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(ROLE_LIST_LIMIT_MAX).default(ROLE_LIST_LIMIT_DEFAULT),
 })
 /**
- * 角色客户端发来的列表查询。`chats` 是它写明收得懂返回里的 `chats` 一项（有几轮对话在等），由客户端自己带上，不列给
- * bot。没带的照旧一字不差：升级前就开着的本机会话读不懂多出来的项，会把整份清单当成失败。
+ * 角色客户端发来的列表查询。`chats` 是它写明收得懂返回里的 `chats` 一项（有几轮对话在等），`runs` 是收得懂总入口的
+ * `runs`、`playbooks` 两项，都由客户端自己带上，不列给 bot。没带的照旧一字不差：升级前就开着的本机会话读不懂多出来的项，会把整份清单当成失败。
  */
-export const roleListTasksRequest = roleListTasksQuery.extend({ chats: queryFlag.optional() })
+export const roleListTasksRequest = roleListTasksQuery.extend({
+  chats: queryFlag.optional(),
+  runs: queryFlag.optional(),
+})
 export type RoleListTasksQuery = z.infer<typeof roleListTasksRequest>
 
 /** 阶段与"是不是自动完成的"只在读取时附加，不进入任务投影。 */

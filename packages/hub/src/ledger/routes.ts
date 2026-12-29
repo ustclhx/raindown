@@ -35,6 +35,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import type { ChatService } from '../chat/types.ts'
 import { isClaimDue } from '../delivery/expiry.ts'
+import { type EntryView, isRunRead } from '../flows/entry-view.ts'
 import { callerFrom, confirmRoleRead, exitReaderFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -65,6 +66,8 @@ export interface TaskRoutesDeps {
   tasks: TaskService
   /** 对话（add-conversation D2）：带轮次编号读的是翻看以前的话。必须写明：null 是没有对话，当没有这个编号。 */
   chat: Pick<ChatService, 'page' | 'waiting'> | null
+  /** 总入口读运行（add-playbook-flows F7）。必须写明：null 是没有工作流。 */
+  runs: EntryView | null
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
   logger?: Pick<HubLogger, 'warn'>
   /** 中枢的时钟，判领取到没到期；默认系统时钟。 */
@@ -173,18 +176,31 @@ export function isUserCaller(c: Context): boolean {
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
-  const { chat, ledger, tasks, logger, now = Date.now } = deps
+  const { chat, ledger, tasks, runs, logger, now = Date.now } = deps
   const app = new Hono()
 
   // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
-  app.get(ENDPOINTS['tasks-list'].path, (c) => {
+  app.get(ENDPOINTS['tasks-list'].path, async (c) => {
     const query = c.req.query()
     const auth = c.get('auth')
     if (auth?.kind === 'role') {
       const caller = callerFrom(auth, c.get('actor') ?? 'unknown')
       const waiting = () =>
         chat === null || caller.kind !== 'role' ? 0 : chat.waiting(caller, c.get('arrivedAt'))
-      return respond(c, tasks.roleListTasks(auth.principal, query, waiting), roleTaskListData)
+      // 总入口另有运行和做法两段；别的角色、没写明收得懂的，不多等一步，也不多一个字。
+      const { workspace } = query
+      const mine = query.runs === 'true' ? (runs?.projects(auth.principal, workspace) ?? []) : []
+      if (runs === null || mine.length === 0)
+        return respond(c, tasks.roleListTasks(auth.principal, query, waiting), roleTaskListData)
+      const books = await runs.playbooks(auth.principal, mine)
+      const current = await confirmRoleRead(c, auth.principal)
+      if (!current.ok) return respond(c, current, roleTaskListData)
+      const listed = tasks.roleListTasks(current.data, query, waiting)
+      return respond(
+        c,
+        listed.ok ? ok({ ...listed.data, ...runs.lists(current.data, workspace, books) }) : listed,
+        roleTaskListData,
+      )
     }
     // 试单筛选只给使用者本人（D13）：降级身份、普通绑定带 trial 都是用法错误。
     if (query.trial !== undefined && !isUserCaller(c)) {
@@ -224,6 +240,17 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         part.success
           ? chat.page(caller, id, part.data.part)
           : fail('usage', 'invalid_arguments', '翻看一轮对话只收 part，从 1 开始'),
+        roleTaskShowData,
+      )
+    }
+    if (auth?.kind === 'role' && runs !== null && isRunRead(id)) {
+      const shown = runs.read(auth.principal, id)
+      if (shown === null) return respond(c, taskNotFound(id), roleTaskShowData)
+      return respond(
+        c,
+        Object.keys(c.req.query()).length === 0
+          ? ok(shown)
+          : fail('usage', 'invalid_arguments', '按运行的编号读，不带别的参数'),
         roleTaskShowData,
       )
     }

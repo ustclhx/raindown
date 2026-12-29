@@ -6,6 +6,7 @@ import {
   type AgentConnect,
   type ExperienceItem,
   isChatTrigger,
+  isRunTrigger,
   LOCAL_COMMAND_ARGS_MAX,
   MAX_ACTIVE_MAX,
   MAX_ACTIVE_MIN,
@@ -75,6 +76,7 @@ import {
   type PendingItem,
   PendingRequests,
 } from './connect-parts.tsx'
+import { runHref } from './flow-words.ts'
 import { AbsoluteTime, Time } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { SitePage } from './shell.tsx'
@@ -1704,7 +1706,9 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
             {r.trigger === 'test' ? '试一次' : '有活时自动通知'} · {WAKE_METHOD_TEXT[r.method]} ·{' '}
             {resultText(r.result)}
             {r.duration_ms === null ? '' : ` · 用时 ${durationText(r.duration_ms)}`}
-            {r.triggers.length === 0 ? null : r.triggers.some(isChatTrigger) ? (
+            {r.triggers.length === 0 ? null : r.triggers.some(
+                (t) => isChatTrigger(t) || isRunTrigger(t),
+              ) ? (
               <>
                 {' '}
                 ·{' '}
@@ -1713,6 +1717,14 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
                     {i > 0 ? '、' : ''}
                     {isChatTrigger(t) ? (
                       '对话里的话'
+                    ) : isRunTrigger(t) ? (
+                      t.event === 'flow.missed' ? (
+                        '一次没开成的工作流'
+                      ) : (
+                        <>
+                          工作流 <TextLink href={runHref(t.task_id)}>{t.task_id}</TextLink>
+                        </>
+                      )
                     ) : (
                       <>
                         任务 <TextLink href={taskHref(t.task_id)}>{t.task_id}</TextLink>

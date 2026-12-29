@@ -250,7 +250,10 @@ export async function deliveryEnv(
         }
       : {}),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now: clock.peek }) },
+      {
+        path: '/',
+        app: createTaskRoutes({ runs: null, ledger: store, tasks, chat, now: clock.peek }),
+      },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {

@@ -1019,6 +1019,7 @@ async function countingWorld(
       {
         path: '/',
         app: createTaskRoutes({
+          runs: null,
           chat: null,
           ledger: proxy,
           tasks: createTaskService({ ledger: proxy, home: '/nonexistent' }),

@@ -1,73 +1,13 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import {
-  ENTRY_DAILY_RELAYED_MAX,
-  editWorkspaceEntry,
-  raindownPaths,
-  type TaskView,
-  type WorkspaceEntryNext,
-} from '@raindown/core'
-import { pageGives } from '../../core/test/flow-def.ts'
-import {
-  type FlowHub,
-  type FlowPage,
-  flowBench,
-  flowPage,
-  makeAndCheck,
-  type Reply,
-} from './flow-hub-fixtures.ts'
+import { ENTRY_DAILY_RELAYED_MAX, type TaskView } from '@raindown/core'
+import { APP, ENTRY, entryBench, MORE, OPEN, runs, single } from './flow-entry-fixtures.ts'
+import { type FlowHub, makeAndCheck, type Reply } from './flow-hub-fixtures.ts'
 
 /** 总入口用指定的做法开工：都经真实的角色凭据和建任务接口（add-playbook-flows F7）。 */
 
 setDefaultTimeout(30_000)
-const APP = 'ws/demo-app'
-const MORE = 'ws/demo-site'
-const ENTRY = 'entry-bot'
-const OPEN = '2099-01-01T00:00:00+08:00'
-const runs = makeAndCheck('aa', 'bb')
-/** 只有一步的页：开出来是一张普通任务。 */
-const single = (top: Record<string, unknown> = { post: 'writer' }): FlowPage => ({
-  ...flowPage('one-step', { writer: ['bb', 'aa'] }, []),
-  top: { steps: undefined, gives: pageGives({ text: 'doc' }), ...top },
-})
-const bench = flowBench([APP, MORE])
+const fresh = entryBench()
 
-let keys = 0
-async function fresh(entry: Partial<WorkspaceEntryNext> = {}) {
-  const h = await bench()
-  const set = (next: Partial<WorkspaceEntryNext> | null, workspace = APP) => {
-    const path = join(raindownPaths(h.home).workspaces, `${workspace.slice(3)}.yaml`)
-    const text = editWorkspaceEntry(
-      readFileSync(path, 'utf8'),
-      next && { role: ENTRY, ...next },
-    ) as string
-    writeFileSync(path, text)
-  }
-  set(entry)
-  return {
-    ...h,
-    set,
-    /** 存好这一页、填好岗位，让总入口能用。 */
-    async allow(page: FlowPage, at: string | null = OPEN, workspace = APP) {
-      await h.prepare(workspace, page)
-      const next = at === null ? null : { entry: at }
-      h.change(workspace, { section: 'playbooks', item: page.id, next })
-    },
-    ask: (more: object = {}, who = ENTRY): Promise<Reply> =>
-      h.as(who, 'POST', '/v1/delivery-tasks', {
-        ...{ workspace: APP, goal: '做一份', idempotency_key: `e-${keys++}` },
-        ...more,
-      }),
-    /** 做这件事，账本里一条都没多。 */
-    async nothing(run: () => Promise<Reply>): Promise<Reply> {
-      const seq = h.store.seq()
-      const r = await run()
-      expect(h.store.seq()).toBe(seq)
-      return r
-    },
-  }
-}
 const code = (r: Reply) => r.body.error?.code
 const why = (r: Reply): string => r.body.error?.message ?? ''
 const total = (h: FlowHub) =>

@@ -47,7 +47,9 @@ async function setup() {
   // 经过真实的鉴权中间件：身份由 user token 决定，X-Raindown-Actor 只能降级。
   const app = createHubApp({
     token: testToken,
-    mount: [{ path: '/', app: createTaskRoutes({ ledger: l.store, tasks, chat: null }) }],
+    mount: [
+      { path: '/', app: createTaskRoutes({ runs: null, ledger: l.store, tasks, chat: null }) },
+    ],
   })
   const call = (
     method: string,

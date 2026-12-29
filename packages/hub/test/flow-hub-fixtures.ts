@@ -24,6 +24,7 @@ import { type DeliveryHooks, joinDeliveryHooks, type RoleCaller } from '../src/d
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../src/delivery/service.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
+import { createEntryView } from '../src/flows/entry-view.ts'
 import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
 import type { RunSeatView, RunView } from '../src/flows/types.ts'
 import {
@@ -354,7 +355,13 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     tokens: credentials,
     principals: (id: string) => loadPrincipal(home, id),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now }) },
+      {
+        path: '/',
+        app: createTaskRoutes({
+          ...{ ledger: store, tasks, chat, now },
+          runs: createEntryView({ ledger: store, home, flows: runtime, entry, knowledge, now }),
+        }),
+      },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {

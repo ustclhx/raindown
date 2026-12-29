@@ -47,6 +47,7 @@ import {
 } from '../principals/wake.ts'
 import {
   isChatTrigger,
+  isRunTrigger,
   type WakeRecentRecord,
   wakeAddressProblem,
 } from '../principals/wake-result.ts'
@@ -168,10 +169,12 @@ const WAKE_TRIGGER_LABEL: Record<WakeRecentRecord['trigger'], string> = {
   test: '试一次',
 }
 
-/** 触发它的几件事：全是任务时只写一次"任务"，混着对话的逐个写明。 */
+const triggerWhat = (t: WakeRecentRecord['triggers'][number]) =>
+  isChatTrigger(t) ? '对话' : isRunTrigger(t) ? '运行' : '任务'
+/** 触发它的几件事：全是任务时只写一次"任务"，混着别的逐个写明。 */
 const triggersText = (triggers: WakeRecentRecord['triggers']) =>
-  triggers.some(isChatTrigger)
-    ? triggers.map((t) => `${isChatTrigger(t) ? '对话' : '任务'} ${t.task_id}`).join('、')
+  triggers.some((t) => triggerWhat(t) !== '任务')
+    ? triggers.map((t) => `${triggerWhat(t)} ${t.task_id}`).join('、')
     : `任务 ${triggers.map((t) => t.task_id).join('、')}`
 
 const recentWakeLine = (r: WakeRecentRecord) =>

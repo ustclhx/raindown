@@ -82,6 +82,7 @@ import { type DeliveryHooks, joinDeliveryHooks, lateRefuse } from '../delivery/h
 import { createNoteService, talkHooks } from '../delivery/notes.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
+import { createEntryView } from '../flows/entry-view.ts'
 import { createFlowRuntime, type FlowRuntime } from '../flows/service.ts'
 import {
   actOnInbox,
@@ -764,7 +765,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         {
           path: '/',
-          app: createTaskRoutes({ ledger, tasks, chat, logger, now: () => clock.now() }),
+          app: createTaskRoutes({
+            ...{ ledger, tasks, chat, logger },
+            runs: createEntryView({
+              ...{ ledger, flows, entry, knowledge },
+              home: options.home,
+              now: () => clock.now(),
+            }),
+            now: () => clock.now(),
+          }),
         },
         {
           path: '/',
