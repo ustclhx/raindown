@@ -186,7 +186,7 @@ export const HEADERS = {
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，旧进程收不到的除外（新客户端在请求里写明要才给的项，如
  * `roleListTasksRequest` 的 `chats`、`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
  */
-export const ROLE_CLIENT_PROTOCOL = '7'
+export const ROLE_CLIENT_PROTOCOL = '8'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -205,6 +205,8 @@ export const PROTOCOL_ERRORS = {
   reserved_actor: { status: 403, kind: 'failure' },
   scope_denied: { status: 403, kind: 'failure' },
   role_not_allowed: { status: 403, kind: 'failure' },
+  /** 任务固定的做法、必读页或技能，这个角色读不到（add-playbook-pages P4）。 */
+  pages_unreadable: { status: 403, kind: 'failure' },
   secret_suspected: { status: 400, kind: 'usage' },
   // 建任务的校验
   parent_not_found: { status: 422, kind: 'failure' },
@@ -723,14 +725,16 @@ export type RebuildData = z.infer<typeof rebuildData>
 
 /**
  * 建交付任务的请求：交付合同去掉 `kind`（strict，拒收试单标记与约定副本）。
- * `owner` 缺省 `user`，`deliverable` 缺省 `general`；`assignee` 指给某个角色，中枢核对它存在且能进这个项目
+ * `owner` 缺省 `user`；`deliverable` 和 `playbook` 二选一，都不写由中枢用 `general`；`assignee` 指给某个角色，中枢核对它存在且能进这个项目
  * （add-role-claims D9，否则 `role_not_authorized`）。
  */
 export const createDeliveryTaskRequest = z
   .strictObject({
     ...deliveryContractShape,
     owner: deliveryContractShape.owner.default('user'),
-    deliverable: deliveryContractShape.deliverable.default(DEFAULT_DELIVERABLE_NAME),
+    deliverable: deliveryContractShape.deliverable.optional().meta({
+      description: `交付约定名；不写就用 ${DEFAULT_DELIVERABLE_NAME}。按做法做（playbook）时不写它`,
+    }),
     assignee: principalId.optional().meta({
       description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
     }),
@@ -1087,7 +1091,10 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
     if (knowledge === undefined) return exited
     return {
       ...exited,
-      payload: { ...exited.payload, knowledge: publicTaskKnowledge(knowledge) },
+      payload: {
+        ...exited.payload,
+        knowledge: publicTaskKnowledge(knowledge, () => reader.kind !== 'role'),
+      },
     } as TaskEventOut
   }
   // 平台签收的依据写着 bot、平台和记录编号，只给本人（add-platform-signoff D6）。

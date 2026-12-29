@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   deliverableSpec,
-  getPinnedSkillEntry,
+  getPinnedEntry,
   git,
   knowledgeSnapshots,
   publicTaskKnowledge,
@@ -58,7 +58,13 @@ test('同名附件按各自的旧树读取，坏附件只影响所属技能', as
     writeFileSync(join(brain, 'skills', 'sky', 'nested', 'read.txt'), 'new')
     await run('add', '-A')
     await run('commit', '-qm', 'rename')
-    const read = (id: string) => getPinnedSkillEntry(home, pins, id, { kind: 'user' })
+    const read = (id: string) =>
+      getPinnedEntry(
+        home,
+        pins.map(({ tree, ...p }) => ({ ...p, content: tree })),
+        id,
+        { kind: 'user' },
+      )
     const script = await read('skills/blue/check.sh')
     expect(script.ok && 'body' in script.data && script.data.body.includes(marker)).toBe(true)
     expect(existsSync(marker)).toBe(false)
@@ -93,6 +99,7 @@ test('不可见技能与不存在的技能给角色同样的公开副本和建�
       skills.set(name, {
         name,
         workspace: 'ws/else',
+        run: null,
         pin: { id: 'skills/amber', tree: 'e'.repeat(40), description: '另一项目', version: null },
       })
     const snap = {
@@ -100,6 +107,7 @@ test('不可见技能与不存在的技能给角色同样的公开副本和建�
       commit: (hidden ? 'a' : 'b').repeat(40),
       norms: [],
       skills,
+      notes: new Map(),
     }
     const input = {
       workspace: 'ws/demo',
@@ -111,7 +119,7 @@ test('不可见技能与不存在的技能给角色同样的公开副本和建�
     const plain = taskKnowledgeOf(snap, input)
     const named = taskKnowledgeOf(snap, { ...input, skills: [name] })
     if (!plain.ok || named.ok) throw new Error('普通建单应成功、指定不可见技能应失败')
-    return JSON.stringify([publicTaskKnowledge(plain.data), named.error])
+    return JSON.stringify([publicTaskKnowledge(plain.data, () => true), named.error])
   }
   expect(run(true)).toBe(run(false))
 })

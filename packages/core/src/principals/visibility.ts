@@ -224,11 +224,12 @@ export type RoleTaskContract = z.infer<typeof roleTaskContract>
 
 /**
  * 角色读的合同：`knowledge` 取自建单事件，按非本人读者去掉提交号、树编号与正文摘要。`seen` 是这张任务带不带
- * 外部内容、读的角色能不能读：总入口写的标题按它给（`titleNote`）。
+ * 外部内容、读的角色能不能读：总入口写的标题按它给（`titleNote`）。`canRead` 是它读得到固定的哪几页。
  */
 export function roleContractOf(
   task: TaskView,
   knowledge: TaskKnowledge | undefined,
+  canRead: (id: string) => boolean,
   seen: { external: boolean; reads: boolean } = { external: false, reads: true },
 ): RoleTaskContract {
   const c = handedContract(task.basis, task.contract)
@@ -240,7 +241,7 @@ export function roleContractOf(
     goal: c.goal,
     context: [...(note === null ? [] : [note]), ...(c.context ?? [])],
     deliverable: task.deliverable,
-    knowledge: knowledge === undefined ? null : publicTaskKnowledge(knowledge),
+    knowledge: knowledge === undefined ? null : publicTaskKnowledge(knowledge, canRead),
   }
 }
 

@@ -410,6 +410,61 @@
                         "properties": {
                           "kind": {
                             "type": "string",
+                            "const": "remind"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "fields"
+                          },
+                          "fields": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "交齐就算核过的必填字段"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "fields"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "reviewer"
+                          },
+                          "role": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                            "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "role"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
                             "const": "human"
                           }
                         },
@@ -441,7 +496,7 @@
                         "additionalProperties": false
                       }
                     ],
-                    "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
+                    "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                   }
                 },
                 "required": [
@@ -469,11 +524,24 @@
                     "pattern": "^skills\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
                   },
                   "version": {
-                    "description": "技能写的显示版本；没写为空",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "第几版（数字）；算不出为空。升级前的任务是技能自己写的文字或空"
                   },
                   "description": {
                     "type": "string",
@@ -484,6 +552,63 @@
                   "id",
                   "version",
                   "description"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "playbook": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "做法或必读页的标识"
+                },
+                "version": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                }
+              },
+              "required": [
+                "id",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            "reads": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "做法或必读页的标识"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
                 ],
                 "additionalProperties": false
               }

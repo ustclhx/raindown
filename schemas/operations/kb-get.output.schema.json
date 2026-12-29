@@ -29,6 +29,19 @@
         "body": {
           "type": "string"
         },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "第几版：规范是头部写的，其他页是改动过它的提交有几次；有没提交的改动、算不出时为空"
+        },
         "fields": {
           "type": "object",
           "propertyNames": {
@@ -122,6 +135,7 @@
         "title",
         "summary",
         "body",
+        "version",
         "fields"
       ],
       "additionalProperties": false
@@ -135,6 +149,19 @@
         "tier": {
           "type": "string",
           "const": "research"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "第几版：规范是头部写的，其他页是改动过它的提交有几次；有没提交的改动、算不出时为空"
         },
         "unverified": {
           "type": "boolean",
@@ -182,6 +209,7 @@
       "required": [
         "id",
         "tier",
+        "version",
         "unverified",
         "expired",
         "hint",

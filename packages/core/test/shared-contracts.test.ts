@@ -18,7 +18,7 @@ import {
   suggestionSupersededPayload,
 } from '../src/index.ts'
 import { PROVENANCE, VALID_PAYLOADS } from './fixtures/observation-events.ts'
-import { oldRole, oldTask } from './shared-contracts.typetest.ts'
+import { oldTask as frozenTask, oldRole } from './shared-contracts.typetest.ts'
 
 /**
  * 共用三项的验收（add-observations-and-triage 1A.10）：来源标记、建议、权限与下一个变更共用，只能加成员。
@@ -117,7 +117,8 @@ describe('旧调用方夹具与实际协议样例', () => {
     expect(print).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  test('权限：只用已有字段写的旧调用照旧得到同样的结果', () => {
+  test('权限：已有字段的写法照旧得到同样的结果（固定的页是后加的必填项）', () => {
+    const oldTask = { ...frozenTask, pages: [] }
     expect(permits({ kind: 'role', role: oldRole }, oldTask)).toBeNull()
     expect(permits({ kind: 'role', role: { ...oldRole, can: ['task_create'] } }, oldTask)).toBe(
       'readonly_task',

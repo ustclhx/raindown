@@ -79,6 +79,11 @@
                               "pattern": "^[a-z][a-z0-9-]{0,47}$",
                               "description": "交付约定名；副本与版本由中枢固定进任务"
                             },
+                            "playbook": {
+                              "description": "按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选",
+                              "type": "string",
+                              "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+                            },
                             "context": {
                               "description": "上下文引用：brain 条目 id、文件路径或网址",
                               "maxItems": 20,
@@ -794,6 +799,31 @@
                                 "missing"
                               ],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "norm_review"
+                                },
+                                "task": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                  "description": "核的是哪张任务"
+                                },
+                                "submission_id": {
+                                  "type": "string",
+                                  "pattern": "^s-[0-9a-f]{16}$",
+                                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "task",
+                                "submission_id"
+                              ],
+                              "additionalProperties": false
                             }
                           ],
                           "description": "这张任务依据什么建的；只由中枢写，请求里不能带"
@@ -1003,6 +1033,61 @@
                                                 "properties": {
                                                   "kind": {
                                                     "type": "string",
+                                                    "const": "remind"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "const": "fields"
+                                                  },
+                                                  "fields": {
+                                                    "minItems": 1,
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "description": "交齐就算核过的必填字段"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "fields"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "const": "reviewer"
+                                                  },
+                                                  "role": {
+                                                    "type": "string",
+                                                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                                    "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "role"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
                                                     "const": "human"
                                                   }
                                                 },
@@ -1034,7 +1119,7 @@
                                                 "additionalProperties": false
                                               }
                                             ],
-                                            "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
+                                            "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -1070,11 +1155,24 @@
                                             "pattern": "^skills\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
                                           },
                                           "version": {
-                                            "description": "技能写的显示版本；没写为空",
-                                            "type": [
-                                              "string",
-                                              "null"
-                                            ]
+                                            "anyOf": [
+                                              {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 9007199254740991
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "description": "第几版（数字）；算不出为空。升级前的任务是技能自己写的文字或空"
                                           },
                                           "description": {
                                             "type": "string",
@@ -1084,6 +1182,11 @@
                                             "type": "string",
                                             "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
                                             "description": "固定时技能文件夹的树编号"
+                                          },
+                                          "workspace": {
+                                            "type": "string",
+                                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                            "description": "固定时属于哪个项目；全局是 ws/global"
                                           }
                                         },
                                         "required": [
@@ -1094,6 +1197,116 @@
                                         ],
                                         "additionalProperties": false,
                                         "description": "固定的一个技能"
+                                      }
+                                    },
+                                    "playbook": {
+                                      "description": "按哪一页做法开的单",
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "description": "做法或必读页的标识"
+                                        },
+                                        "version": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                                        },
+                                        "content": {
+                                          "type": "string",
+                                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                                          "description": "内容编号：笔记是文件的、技能是整个文件夹的 git 对象号"
+                                        },
+                                        "workspace": {
+                                          "type": "string",
+                                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                          "description": "固定时属于哪个项目；全局是 ws/global"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "version",
+                                        "content",
+                                        "workspace"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "reads": {
+                                      "description": "这页做法写的必读页",
+                                      "minItems": 1,
+                                      "maxItems": 5,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "description": "做法或必读页的标识"
+                                          },
+                                          "version": {
+                                            "anyOf": [
+                                              {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 9007199254740991
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                                          },
+                                          "content": {
+                                            "type": "string",
+                                            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                                            "description": "内容编号：笔记是文件的、技能是整个文件夹的 git 对象号"
+                                          },
+                                          "workspace": {
+                                            "type": "string",
+                                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                            "description": "固定时属于哪个项目；全局是 ws/global"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "version",
+                                          "content",
+                                          "workspace"
+                                        ],
+                                        "additionalProperties": false,
+                                        "description": "固定的一页做法或必读页"
+                                      }
+                                    },
+                                    "norms_broken": {
+                                      "description": "适用这张任务、但文件写坏了没带上的规范；只有中枢自动开的单会有",
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "problem": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "description": "哪一处写坏了"
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "problem"
+                                        ],
+                                        "additionalProperties": false
                                       }
                                     }
                                   },
@@ -1146,6 +1359,61 @@
                                                 "properties": {
                                                   "kind": {
                                                     "type": "string",
+                                                    "const": "remind"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "const": "fields"
+                                                  },
+                                                  "fields": {
+                                                    "minItems": 1,
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "description": "交齐就算核过的必填字段"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "fields"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "const": "reviewer"
+                                                  },
+                                                  "role": {
+                                                    "type": "string",
+                                                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                                    "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "role"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
                                                     "const": "human"
                                                   }
                                                 },
@@ -1177,7 +1445,7 @@
                                                 "additionalProperties": false
                                               }
                                             ],
-                                            "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
+                                            "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -1212,11 +1480,24 @@
                                             "pattern": "^skills\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
                                           },
                                           "version": {
-                                            "description": "技能写的显示版本；没写为空",
-                                            "type": [
-                                              "string",
-                                              "null"
-                                            ]
+                                            "anyOf": [
+                                              {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 9007199254740991
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "description": "第几版（数字）；算不出为空。升级前的任务是技能自己写的文字或空"
                                           },
                                           "description": {
                                             "type": "string",
@@ -1226,6 +1507,11 @@
                                             "type": "string",
                                             "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
                                             "description": "固定时技能文件夹的树编号"
+                                          },
+                                          "workspace": {
+                                            "type": "string",
+                                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                            "description": "固定时属于哪个项目；全局是 ws/global"
                                           }
                                         },
                                         "required": [
@@ -1291,6 +1577,61 @@
                                             "properties": {
                                               "kind": {
                                                 "type": "string",
+                                                "const": "remind"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "const": "fields"
+                                              },
+                                              "fields": {
+                                                "minItems": 1,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "description": "交齐就算核过的必填字段"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "fields"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "const": "reviewer"
+                                              },
+                                              "role": {
+                                                "type": "string",
+                                                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "role"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
                                                 "const": "human"
                                               }
                                             },
@@ -1322,7 +1663,7 @@
                                             "additionalProperties": false
                                           }
                                         ],
-                                        "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
+                                        "description": "怎么核（建任务时固定）：remind 提醒，不拦；fields 由程序核这几个必填字段；reviewer 交结果后由这个角色核。human、checker 只在升级前的任务里有"
                                       }
                                     },
                                     "required": [
@@ -1350,11 +1691,24 @@
                                         "pattern": "^skills\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
                                       },
                                       "version": {
-                                        "description": "技能写的显示版本；没写为空",
-                                        "type": [
-                                          "string",
-                                          "null"
-                                        ]
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 9007199254740991
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "第几版（数字）；算不出为空。升级前的任务是技能自己写的文字或空"
                                       },
                                       "description": {
                                         "type": "string",
@@ -1365,6 +1719,63 @@
                                       "id",
                                       "version",
                                       "description"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "playbook": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string",
+                                      "description": "做法或必读页的标识"
+                                    },
+                                    "version": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 9007199254740991
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "version"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "reads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "description": "做法或必读页的标识"
+                                      },
+                                      "version": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "version"
                                     ],
                                     "additionalProperties": false
                                   }
@@ -1672,6 +2083,92 @@
                   ],
                   "additionalProperties": false,
                   "title": "task.reclaimed"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "seq": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "账本序号，单调递增"
+                    },
+                    "ts": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "task.page_read"
+                    },
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    },
+                    "task_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "actor": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                    },
+                    "payload": {
+                      "type": "object",
+                      "properties": {
+                        "claim_id": {
+                          "type": "string",
+                          "pattern": "^c-[0-9a-f]{16}$",
+                          "description": "请求开始时的有效领取，写入时仍有效"
+                        },
+                        "id": {
+                          "type": "string",
+                          "description": "做法或必读页的标识"
+                        },
+                        "version": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "第几版：改动过这一页的提交有几次；算不出为空"
+                        },
+                        "content": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                          "description": "内容编号：笔记是文件的、技能是整个文件夹的 git 对象号"
+                        }
+                      },
+                      "required": [
+                        "claim_id",
+                        "id",
+                        "version",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "seq",
+                    "ts",
+                    "type",
+                    "workspace",
+                    "task_id",
+                    "actor",
+                    "payload"
+                  ],
+                  "additionalProperties": false,
+                  "title": "task.page_read"
                 },
                 {
                   "type": "object",
@@ -8377,7 +8874,8 @@
                             "enum": [
                               "chat",
                               "relayed",
-                              "flow"
+                              "flow",
+                              "norm_review"
                             ]
                           }
                         }

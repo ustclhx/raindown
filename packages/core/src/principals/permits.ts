@@ -1,4 +1,5 @@
 import { P10_MESSAGE, p10Satisfied } from '../kb/access.ts'
+import { canReadPage, type PageNeeds } from '../kb/pinned.ts'
 import type { SourceOrigin } from '../sources/schema.ts'
 import {
   type Capability,
@@ -27,7 +28,9 @@ import {
  * | P9 | 审查任务不能由被审结果单的交单人持有 | `permits` | `review_conflict` |
  * | P10 | 开了"写外部调研"的角色必须能读外部内容（add-reviewed-knowledge D7） | `roleFileConflicts`（判定 `kb/access.ts` 的 `p10Satisfied`） | `invalid_role` / `role_unavailable` |
  *
- * 取码顺序 P4 → P3 → P2 → P9（P2 要求只读、P3 要求不只读，两者不会同时不满足）。
+ * | P12 | 任务固定的做法、必读页和技能都要读得到（add-playbook-pages P4） | `permits` | `pages_unreadable` |
+ *
+ * 取码顺序 P4 → P3 → P2 → P9 → P12（P2 要求只读、P3 要求不只读，两者不会同时不满足）。
  */
 
 /** 判定用到的角色字段。`can` 在领取之后仍可能被改，所以每次动作都按此刻的文件判。 */
@@ -51,6 +54,8 @@ export interface PermitTask {
   trial?: 'main' | 'decoy' | null
   /** 审查任务被审结果单的交单人身份（`role:<标识>` 或 `user`）；不是审查任务为空。 */
   review_submitter?: string | null
+  /** 任务固定的做法、必读页和技能，各要进得了哪些项目（`kb/pinned.ts`）。 */
+  pages: readonly PageNeeds[]
 }
 
 /** 持有人（或要领的人）：使用者本人或某个角色。 */
@@ -61,14 +66,21 @@ export const PERMIT_CODES = [
   'external_reader_limit',
   'readonly_task',
   'review_conflict',
+  'pages_unreadable',
 ] as const
 export type PermitCode = (typeof PERMIT_CODES)[number]
+
+/** 角色读不到的是哪几页；写给使用者看的说明里用，不给角色。 */
+export const unreadablePages = (
+  role: Pick<PermitRole, 'workspaces'>,
+  task: Pick<PermitTask, 'pages'>,
+): string[] => task.pages.filter((p) => !canReadPage(p, role.workspaces)).map((p) => p.id)
 
 const holderActor = (h: PermitHolder) => (h.kind === 'user' ? 'user' : `role:${h.role.id}`)
 
 /**
  * 能不能持有这张任务（首次领取、重复领取、代交、提问、报卡住、报失败、交结果、`data_put` 时都调用）。
- * 调用方先判任务可见；这里按 P4 → P3 → P2 → P9 取第一个不满足的码，都满足返回 null。
+ * 调用方先判任务可见；这里按 P4 → P3 → P2 → P9 → P12 取第一个不满足的码，都满足返回 null。
  */
 export function permits(holder: PermitHolder, task: PermitTask): PermitCode | null {
   if (holder.kind === 'role') {
@@ -80,6 +92,8 @@ export function permits(holder: PermitHolder, task: PermitTask): PermitCode | nu
   }
   if (task.review_submitter && task.review_submitter === holderActor(holder))
     return 'review_conflict'
+  if (holder.kind === 'role' && unreadablePages(holder.role, task).length > 0)
+    return 'pages_unreadable'
   return null
 }
 
@@ -103,6 +117,7 @@ export const ASSIGNEE_FIX: Readonly<Record<PermitCode | 'role_not_authorized', s
   external_reader_limit: '这个角色能读外部内容，只能接只读任务：加上只读再试，或换一个角色',
   readonly_task: `这张任务只读，这个角色开了${quotedCapability('task_create')}，不能接：换一个没开${quotedCapability('task_create')}的角色`,
   review_conflict: '审查任务不能交给被审结果单的交单人：换一个角色',
+  pages_unreadable: '它读不到这张任务要用的页：给它加上那一页所属的项目或全局范围，或换一个角色',
 }
 
 /** 能读外部内容又开了"建任务"：写入时拒绝的说明（命令行与修改页用；网页新建表单另写勾选框的说法）。 */

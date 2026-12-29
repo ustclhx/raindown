@@ -57,7 +57,7 @@ describe('固定记录与版本', () => {
   })
   test('描述短副本不超过 200 字节，不切坏字形', () => {
     const desc = `${'é'.repeat(30)}${'👩🏽‍💻'.repeat(30)}`
-    const pin = pinSkill(header({ description: desc }), 't'.repeat(40))
+    const pin = pinSkill(header({ description: desc }), 't'.repeat(40), 1)
     expect(Buffer.byteLength(pin.description)).toBeLessThanOrEqual(200)
     expect(desc.startsWith(pin.description)).toBe(true)
     const units = graphemes(desc)
@@ -115,7 +115,7 @@ describe('技能节 512 字节', () => {
 })
 
 describe('按提交读固定记录（经 git-read）', () => {
-  test('只改附件时树编号变、metadata.version 不变；入口不合法或超长版本按不存在', async () => {
+  test('只改附件时树编号变、版本加一，不看 metadata.version；入口不合法按不存在', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'raindown-kb-skill-'))
     roots.push(dir)
     await git(dir, ['init', '-q', '-b', 'main'], opts)
@@ -125,29 +125,25 @@ describe('按提交读固定记录（经 git-read）', () => {
       '---\nname: hello\ndescription: 打招呼\nmetadata:\n  version: "2"\n---\n',
     )
     put(dir, 'skills/hello/scripts/run.sh', 'echo 1\n')
-    put(
-      dir,
-      'skills/bad/SKILL.md',
-      '---\nname: bad\ndescription: x\nmetadata:\n  version: "99999999999999999"\n---\n',
-    )
+    put(dir, 'skills/bad/SKILL.md', '---\nname: bad\n---\n')
     put(dir, 'skills/noversion/SKILL.md', '---\nname: noversion\ndescription: x\n---\n')
     put(dir, 'skills/orphan/notes.md', 'x\n')
     const c1 = await commitAll(dir)
     const p1 = await readSkillPin(dir, c1, 'hello', opts)
     expect(p1.ok && p1.data).toMatchObject({
       id: 'skills/hello',
-      version: '2',
+      version: 1,
       description: '打招呼',
     })
     put(dir, 'skills/hello/scripts/run.sh', 'echo 2\n')
     const c2 = await commitAll(dir)
     const p2 = await readSkillPin(dir, c2, 'hello', opts)
     expect(p1.ok && p2.ok && p1.data.tree !== p2.data.tree).toBe(true)
-    expect(p2.ok && p2.data.version).toBe('2')
+    expect(p2.ok && p2.data.version).toBe(2)
     const tree = (await git(dir, ['rev-parse', `${c2}:skills/hello`], opts)).stdout.trim()
     expect(p2.ok && p2.data.tree).toBe(tree)
     const none = await readSkillPin(dir, c2, 'noversion', opts)
-    expect(none.ok && none.data.version).toBeNull()
+    expect(none.ok && none.data.version).toBe(1)
     for (const name of ['bad', 'orphan', 'nope', 'Hello', '../x']) {
       const r = await readSkillPin(dir, c2, name, opts)
       expect(!r.ok && r.error.code).toBe('not_found')

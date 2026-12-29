@@ -148,6 +148,16 @@ const samples: Record<
     valid: { ...task, actor: 'role:demo-bot', payload: reclaimed },
     invalid: { ...task, payload: { ...reclaimed, credential: { kind: 'user' } } },
   },
+  'task.page_read': {
+    valid: {
+      ...task,
+      payload: { claim_id, id: 'internal/report-terms', version: 2, content: 'b'.repeat(40) },
+    },
+    invalid: {
+      ...task,
+      payload: { claim_id, id: 'norms/x', version: 2, content: 'b'.repeat(40) },
+    },
+  },
   'task.submitted': {
     valid: { ...task, payload: submitted },
     invalid: { ...task, payload: { ...submitted, submit_key: 'plain-key' } },
@@ -755,6 +765,11 @@ describe('事件触发的状态转换', () => {
     ],
     'task.pickup_overdue': [['queued', 'queued']],
     // 补话在没交、没结束时；断开时关闭手上在等的和同意了还没用的点头（add-conversation D11、D13）。
+    'task.page_read': [
+      ['running', 'running'],
+      ['blocked', 'blocked'],
+      ['verifying', 'verifying'],
+    ],
     'task.noted': [
       ['queued', 'queued'],
       ['running', 'running'],

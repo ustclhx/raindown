@@ -115,6 +115,38 @@ describe('每级的合法样例', () => {
     expect(okFile('research/demo/r-0123456789ab.md', file(research()))).toBe(true)
   })
 
+  test('规范的 check 三种写法都读得进；没写的旧规范照样合法；写成别的一律报错', () => {
+    const at = (check?: unknown) => issues('norms/x.md', file(norm({ check })))
+    for (const check of [
+      undefined,
+      'remind',
+      { checker: 'required_fields', fields: ['report', 'risk'] },
+      { reviewer: 'style-checker' },
+    ])
+      expect(at(check)).toEqual([])
+    for (const check of [
+      'human',
+      { checker: 'pull_request', fields: ['a'] },
+      { checker: 'required_fields' },
+      { checker: 'required_fields', fields: ['a', 'a'] },
+      { reviewer: '写手' },
+      { reviewer: 'aa', checker: 'required_fields' },
+    ])
+      expect(at(check).some((i) => i.field.startsWith('check'))).toBe(true)
+  })
+
+  test('资料库页另必填 updates、read_with；别的资源不受影响', () => {
+    const at = (over: Record<string, unknown>) =>
+      issues('internal/x.md', file(resource(over))).map((i) => i.field)
+    const both = { updates: '每天凌晨', read_with: '只读账号连报表库' }
+    expect(at({ resource_kind: 'dataset', ...both })).toEqual([])
+    expect(at({ resource_kind: 'dataset' })).toEqual(['updates', 'read_with'])
+    expect(at({ resource_kind: 'dataset', ...both, updates: '字'.repeat(201) })).toEqual([
+      'updates',
+    ])
+    expect(at({ resource_kind: 'service' })).toEqual([])
+  })
+
   test('resource 保留自定义字段，公共字段照验', () => {
     const r = validateKbFile(
       'internal/x.md',
@@ -302,7 +334,7 @@ describe('格式规则', () => {
     expect(okFile('norms/x.md', file(norm({ version: '1' })))).toBe(false)
     expect(okFile('norms/x.md', file(norm({ owner: 'role:x' })))).toBe(false)
   })
-  test('技能 metadata 只允许字符串；metadata.version 无前导零的正安全整数', () => {
+  test('技能 metadata 只允许字符串；写了 version 也不看', () => {
     expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { a: 1 } })))).toBe(false)
     expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { a: 'x'.repeat(201) } })))).toBe(
       false,
@@ -310,10 +342,7 @@ describe('格式规则', () => {
     expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { a: 'x'.repeat(200) } })))).toBe(
       true,
     )
-    for (const v of ['0', '01', '-1', '1.0', '9007199254740992', '12345678901234567', 'x']) {
-      expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { version: v } })))).toBe(false)
-    }
-    for (const v of ['1', '9007199254740991']) {
+    for (const v of ['1', '1.0', 'x']) {
       expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { version: v } })))).toBe(true)
     }
     expect(okFile('skills/hello/SKILL.md', file(skill({ metadata: { workspace: 'demo' } })))).toBe(

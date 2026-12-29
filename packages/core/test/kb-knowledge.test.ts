@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { stringify } from 'yaml'
 import { git } from '../src/git.ts'
 import {
+  EMPTY_KNOWLEDGE,
   type KnowledgeSnapshot,
   knowledgeSnapshots,
   normBudgetCheck,
@@ -83,7 +84,7 @@ describe('快照', () => {
     const brain = tempDir()
     await run(brain, ['init', '-q', '-b', 'main'])
     const snaps = knowledgeSnapshots(brain, opts)
-    expect(await snaps.take()).toEqual({ state: 'ok', commit: null, norms: [], skills: new Map() })
+    expect(await snaps.take()).toEqual(EMPTY_KNOWLEDGE)
     put(brain, 'norms/a.md', norm())
     const c1 = await commitAll(brain)
     const first = await snaps.take()
@@ -119,7 +120,14 @@ describe('快照', () => {
     expect(snap.skills.get('hello')).toEqual({
       name: 'hello',
       workspace: null,
-      pin: { id: 'skills/hello', tree, version: '3', description: '打个招呼' },
+      pin: {
+        id: 'skills/hello',
+        tree,
+        version: 1,
+        description: '打个招呼',
+        workspace: 'ws/global',
+      },
+      run: null,
     })
     expect(snap.skills.get('demo')?.workspace).toBe('ws/demo')
     expect(snap.skills.get('broken')?.pin).toBeNull()
@@ -153,7 +161,10 @@ describe('构造 knowledge', () => {
     state: 'ok',
     commit: 'c'.repeat(40),
     norms,
-    skills: new Map(skills.map(([n, ws]) => [n, { name: n, workspace: ws, pin: pin(n) }])),
+    notes: new Map(),
+    skills: new Map(
+      skills.map(([n, ws]) => [n, { name: n, workspace: ws, pin: pin(n), run: null }]),
+    ),
   })
 
   test('按当天、项目与约定判适用；检查方式按约定实际用的检查器', () => {
@@ -234,6 +245,7 @@ describe('写入收口', () => {
       tree: 'e'.repeat(40),
       version: null,
       description: '',
+      workspace: 'ws/global',
     })
     const withSkills = (names: string[]): TaskKnowledge => ({
       state: 'ok',

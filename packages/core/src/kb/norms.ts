@@ -15,12 +15,29 @@ import { jsonBytes } from './text.ts'
 export const NORMS_SECTION_MAX_BYTES = 3072
 
 /** 一条规范的检查方式（事件里的固定形态）：显示文字在建任务时固定，之后不按登记表重算。 */
-export type NormCheck = { kind: 'human' } | { kind: 'checker'; id: string; label: string }
+export type NormCheck =
+  | { kind: 'remind' }
+  | { kind: 'fields'; fields: string[] }
+  | { kind: 'reviewer'; role: string }
+  | { kind: 'human' }
+  | { kind: 'checker'; id: string; label: string }
 
 export const HUMAN_CHECK_TEXT = '需要人核对'
-/** 任务说明里的检查文字："需要人核对"或"由程序检查：<中文名>"。 */
-export const checkText = (check: NormCheck): string =>
-  check.kind === 'human' ? HUMAN_CHECK_TEXT : `由程序检查：${check.label}`
+/** 任务说明里的检查文字；`human`、`checker` 只在升级前的任务里有。 */
+export function checkText(check: NormCheck): string {
+  switch (check.kind) {
+    case 'remind':
+      return '提醒，不拦'
+    case 'fields':
+      return '由程序核'
+    case 'reviewer':
+      return '交后复核'
+    case 'human':
+      return HUMAN_CHECK_TEXT
+    case 'checker':
+      return `由程序检查：${check.label}`
+  }
+}
 
 /** 检查器的显示名。 */
 export interface NormLabels {

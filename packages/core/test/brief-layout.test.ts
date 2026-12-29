@@ -44,7 +44,9 @@ import {
   type NormPack,
   type NormPin,
 } from '../src/kb/norms.ts'
+import { classifyEntryId } from '../src/kb/paths.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES, type SkillPin } from '../src/kb/skills.ts'
+import { briefPlaybook, PLAYBOOK_SECTION_MAX_BYTES } from '../src/principals/brief.ts'
 import {
   BRIEF_GOAL_RESERVE_BYTES,
   BRIEF_PINNED_ITEM_SQUEEZED_BYTES,
@@ -340,7 +342,7 @@ const briefNorm = (n: NormPin) => ({
   version: n.version,
   effective_on: n.effective_on,
   text: n.text,
-  check: n.check.kind === 'human' ? HUMAN_CHECK_TEXT : `由程序检查：${n.check.label}`,
+  check: n.check.kind === 'checker' ? `由程序检查：${n.check.label}` : HUMAN_CHECK_TEXT,
 })
 
 /** 一组在任务说明里恰好凑满 3072 字节的规范（含转义与多字节字符），省略数取给定值。 */
@@ -1431,10 +1433,9 @@ describe('总入口派的一份：标题写进上下文的第一条', () => {
           ...plain,
           context: [{ text: NOTE, truncated: false }, ...plain.context],
         })
-        expect(roleContractOf(titled(o, basis, '写第二版'), undefined).context).toEqual([
-          NOTE,
-          ...('context' in o ? context : []),
-        ])
+        expect(roleContractOf(titled(o, basis, '写第二版'), undefined, () => true).context).toEqual(
+          [NOTE, ...('context' in o ? context : [])],
+        )
       }
     }
   })
@@ -1449,7 +1450,7 @@ describe('总入口派的一份：标题写进上下文的第一条', () => {
       titled({}, undefined, '写第二版'),
     ]) {
       expect(JSON.stringify(layout(task, [], ALPHA))).toBe(plain)
-      expect(roleContractOf(task, undefined).context).toEqual([])
+      expect(roleContractOf(task, undefined, () => true).context).toEqual([])
     }
   })
 
@@ -1853,4 +1854,88 @@ describe('另加的一段放不下时，规范和技能让位（add-conversation
       '53fe9bf6a5ebcac2',
     ])
   })
+})
+
+describe('做法一节（add-playbook-pages P9）', () => {
+  const longest = (n: number, version: number | null) => ({
+    id: `internal/${String(n).repeat(64)}/${'p'.repeat(64)}`,
+    version,
+  })
+  const PAGES = [
+    { id: `skills/${'s'.repeat(64)}`, version: Number.MAX_SAFE_INTEGER },
+    ...[1, 2, 3, 4, 5].map((n) => longest(n, Number.MAX_SAFE_INTEGER)),
+  ]
+
+  /** 用一种字把规范整节写满（差不到一个字）。 */
+  const filledNorms = (fill: string): NormPack => {
+    const frame = fieldCost('norms', { items: [briefNorm(norm(1, ''))], omitted: 0 })
+    const each = bytes(fill) - 2
+    const text = fill.repeat(Math.floor((NORMS_SECTION_MAX_BYTES - frame) / each))
+    return { pins: [norm(1, text)], omitted: 0 }
+  }
+
+  test('一页一条“标识 第几版”，前面写怎么读；算不出版本的只写标识；有页读不到只说有', () => {
+    const pages = [
+      { id: 'skills/weekly-report', version: 3 },
+      { id: 'internal/report-terms', version: null },
+    ]
+    expect(briefPlaybook(pages, false)).toEqual([
+      '动手前用 kb_get 带 task 逐页读，没读的交不了',
+      'skills/weekly-report 第3版',
+      'internal/report-terms',
+    ])
+    expect(briefPlaybook(pages.slice(1), true)).toEqual([
+      '动手前用 kb_get 带 task 逐页读，没读的交不了',
+      'internal/report-terms',
+      '有要读的页现在读不到，请报卡住',
+    ])
+  })
+
+  test('标识确实是能写的最长的', () => {
+    for (const { id } of PAGES) {
+      expect(classifyEntryId(id)?.id).toBe(id)
+      expect(classifyEntryId(`${id}x`)).toBeNull()
+    }
+  })
+
+  // 使用者写的话用三种字占满：单字节、三字节、要转义的。
+  test.each(['x', '字', '"'])(
+    '6 页的标识和版本都最长，规范、技能、四条置顶、目标都写满（%s）：一节不超过 1000 字节且完整，整份不超过 8192',
+    (fill) => {
+      for (const playbook of [briefPlaybook(PAGES, false), briefPlaybook(PAGES.slice(1), true)]) {
+        expect(fieldCost('playbook', playbook)).toBeLessThanOrEqual(PLAYBOOK_SECTION_MAX_BYTES)
+        const goal = fill.repeat(4000)
+        const ws = `ws/${'w'.repeat(250)}`
+        const id = 'T'.repeat(128)
+        const l = pinnedLedger(id, ws, 100)
+        const b = layout(
+          makeTask({
+            id,
+            workspace: ws,
+            goal,
+            context: FULL_CONTEXT,
+            spec: bigDeliverableSpec(),
+            claim: { claimant: 'role:alpha', claim: 2 },
+          }),
+          l.events,
+          principal('fr', true),
+          {
+            observation: observationInput(10, 'f'.repeat(32)),
+            knowledge: {
+              norms: filledNorms(fill),
+              skills: longSkills(),
+              experience: pack([1, 2, 3, 4, 5].map((n) => experience(n))),
+            },
+            extra: () => ({ playbook }),
+          },
+        )
+        checkLayout(b)
+        expect(b.playbook).toEqual(playbook)
+        expect(Object.keys(b.pinned).length).toBeGreaterThan(0)
+        // 让位了的写明去哪里读全。
+        const cut = (b.norms?.items ?? []).filter((n) => 'text' in n).length < 1
+        if (cut) expect(b.more).toContain('读全')
+      }
+    },
+  )
 })

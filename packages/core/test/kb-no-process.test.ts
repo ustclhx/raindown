@@ -27,6 +27,7 @@ const MESSAGE = '知识模块不得启动子进程，请用 core/src/kb/git-read
 const GIT_SPAWNERS = new Set([
   'execCommand',
   'git',
+  'gitSync',
   'gitInit',
   'hasCommits',
   'headState',
@@ -43,11 +44,11 @@ const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process'])
  * - `write/commit.ts`、`write/secret-store.ts`：现有统一写入口的提交；前者失败时另有 `reset`；
  * - `write/bot-archive.ts`：bot 存档的提交（读写暂存区、按原字节存对象、提交），固定参数，路径只经标准输入；
  * - `write/knowledge.ts`：批准知识差异与本人直接写的暂存（`add`）、提交与失败时的 `reset`（只这三个路径）；
- * - `kb/git-read.ts` 另有跨日恢复时只读已暂存日志（show :log.md）、读暂存区（`ls-files`）、按批准标记查历史（`log --grep`，先用 `rev-parse` 认出只有一部分的历史）、查条目最近改过没有（`log --name-only`）与查一个文件最近一次提交（`log -1`）几处只读调用；
+ * - `kb/git-read.ts` 另有跨日恢复时只读已暂存日志（show :log.md）、读暂存区（`ls-files`）、按批准标记查历史（`log --grep`，先用 `rev-parse` 认出只有一部分的历史）、查条目最近改过没有（`log --name-only`）与查一个文件最近一次提交（`log -1`）几处只读调用；全库各页改过几次（`log --name-only`）、这一页有没有没提交的改动、同步按树编号读技能入口（领取与上报的核对在账本的同步段里，不能等）；
  * - `write/secrets.ts`：写入前的密钥扫描。
  */
 const ALLOWED: Record<string, Record<string, number>> = {
-  'packages/core/src/kb/git-read.ts': { git: 12, headState: 2 },
+  'packages/core/src/kb/git-read.ts': { git: 15, gitSync: 2, headState: 2 },
   'packages/core/src/write/bot-archive.ts': { git: 4, gitCommit: 2 },
   'packages/core/src/write/commit.ts': { git: 2, gitCommit: 2 },
   'packages/core/src/write/knowledge.ts': { git: 3, gitCommit: 2 },

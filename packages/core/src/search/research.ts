@@ -240,6 +240,7 @@ export async function getResearch(
     return ok({
       id: checked.data.id,
       tier: 'research',
+      version: null,
       unverified: true,
       expired: header.expires_on < localDate(now),
       hint: RESEARCH_DATA_HINT,

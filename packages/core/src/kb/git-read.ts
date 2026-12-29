@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { researchHead } from '../entries.ts'
-import { git, headState, isRepoRoot } from '../git.ts'
+import { git, gitSync, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   classifyBrainPath,
@@ -171,8 +171,7 @@ export async function readPatrolTree(
   for (const e of tree.data) {
     if (e.type !== 'blob' || e.mode === '120000') continue
     const kind = classifyBrainPath(e.path).kind
-    if (scope === 'knowledge' && kind !== 'norm' && kind !== 'skill' && kind !== 'skill_file')
-      continue
+    if (scope === 'knowledge' && kind === 'research') continue
     if (kind === 'legacy' || kind === 'reserved' || kind === 'bot_archive') continue
     // 同一对象可能也被可信条目引用。只用于调研时不保留头部以后的字节。
     if (kind !== 'research') ids.set(e.oid, 'all')
@@ -377,6 +376,81 @@ export async function readPathChanges(
     })
   }
   return ok(out)
+}
+
+/**
+ * 从 `commit` 往回，每次提交改过哪些知识文件（add-playbook-pages P3）：一次取全库，给"第几版"用。合并只算它自己改出来的，
+ * 不重复算两边已有的提交。只取了一部分的历史数不准，为 null。
+ */
+export async function readTouchedPaths(
+  brainDir: string,
+  commit: string,
+  opts: GitReadOptions = {},
+): Promise<Result<string[][] | null>> {
+  if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const shallow = await git(brainDir, ['rev-parse', '--is-shallow-repository'], opts)
+  if (shallow.code !== 0) return gitFailed('历史')
+  if (shallow.stdout.trim() !== 'false') return ok(null)
+  const dirs = [TIER_DIRS.internal, TIER_DIRS.skill, TIER_DIRS.research]
+  const args = ['--cc', '--name-only', '--no-renames', '-z', '--format=%x1e%H']
+  const r = await git(
+    brainDir,
+    ['-c', 'log.showRoot=true', 'log', ...args, commit, '--', ...dirs],
+    opts,
+  )
+  if (r.code !== 0) return gitFailed('历史')
+  return ok(
+    r.stdout
+      .split('\x1e')
+      .slice(1)
+      .map((record) =>
+        record
+          .split('\0')
+          .slice(1)
+          .map((p) => p.replace(/^\n/, ''))
+          .filter((p) => p !== ''),
+      ),
+  )
+}
+
+/**
+ * 这一页（笔记的文件，或技能的整个文件夹）在工作区里和当前提交一样，没有没提交的改动；给了 `file` 时
+ * 再核刚读到的这份字节就是当前提交里的。
+ */
+export async function pageCommitted(
+  brainDir: string,
+  commit: string,
+  page: string,
+  file: { path: string; bytes: Uint8Array } | null,
+  opts: GitReadOptions = {},
+): Promise<boolean> {
+  if (file !== null) {
+    const at = await entryAt(brainDir, commit, file.path, opts)
+    if (!at.ok || at.data === null || blobObjectId(file.bytes, at.data.oid) !== at.data.oid)
+      return false
+  }
+  const r = await git(
+    brainDir,
+    [
+      '--no-optional-locks',
+      '--literal-pathspecs',
+      'status',
+      '--porcelain',
+      '--untracked-files=all',
+      '--',
+      page,
+    ],
+    opts,
+  )
+  return r.code === 0 && r.stdout === ''
+}
+
+/** 固定的那棵技能树里 `SKILL.md` 的全文；读不到为 null。只给不能等待的权限判断用，调用方按树编号缓存。 */
+export function readSkillEntrySync(brainDir: string, tree: string): string | null {
+  if (!OBJECT_ID_RE.test(tree) || !isRepoRoot(brainDir)) return null
+  const r = gitSync(brainDir, ['cat-file', 'blob', `${tree}:SKILL.md`])
+  return r.code === 0 ? r.stdout : null
 }
 
 /**

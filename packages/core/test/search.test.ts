@@ -147,6 +147,7 @@ describe('检索、读取与结构化查询', () => {
       title: '北边站',
       summary: '发货单产品与域名',
       body: '北边站提供发货单查询。\n',
+      version: null,
       fields: {
         type: 'project',
         workspace: 'ws/website-saas',

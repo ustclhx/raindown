@@ -116,11 +116,13 @@ export const taskCreateDeliveryOp = defineOperation({
   cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
   // 角色里只有总入口能建，替使用者交代给名单里的某一个（add-conversation D9）：约定一律是缺省那份，
   // 指给谁、重发号都必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
-  roleInput: taskCreateInput.omit({ readonly: true, owner: true, deliverable: true }).extend({
-    owner_sign_off: z.literal(true).optional(),
-    assignee: principalId,
-    idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
-  }),
+  roleInput: taskCreateInput
+    .omit({ readonly: true, owner: true, deliverable: true, playbook: true })
+    .extend({
+      owner_sign_off: z.literal(true).optional(),
+      assignee: principalId,
+      idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
+    }),
   roleParams: {
     goal: '',
     workspace: '形如 ws/<id>',
