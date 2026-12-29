@@ -393,7 +393,7 @@ rd task list --workspace=ws/demo
 rd task show <分诊任务> | grep '"readonly": true'
 ```
 
-**预期**输出一行 `"readonly": true`：这张任务是只读的，`triage-bot` 只能查和交说明。详情里"授权依据"写着它是中枢（不是你）开的。
+**预期**输出一行 `"readonly": true`：这张任务是只读的，`triage-bot` 只能查和交说明。详情里"授权依据"写着它是中枢（不是你）建的。
 
 **在网页上看**（先用 `bun run demo ui` 打印的链接登录）：
 
@@ -899,7 +899,7 @@ rd suggestion list
 git -C "$RAINDOWN_DEMO_HOME/brain" status --short
 ```
 
-**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。规范始终要你批；新写的笔记、给笔记或普通资源的文末补充，在你[开启自动生效](knowledge.md#自动生效哪些不用你批)以后、通过检查的才不用批，演示环境里没有开启。
+**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。规范始终要你批；新写的笔记、给笔记或普通资源（账号和资料库除外）的文末补充，在你[开启自动生效](knowledge.md#自动生效哪些不用你批)以后、通过检查的才不用批，演示环境里没有开启。
 
 **在网页上看**（可选）：**bot 和角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改了钟点，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复成每天 09:00。它提的差异出现在**知识**页的"待审的知识修改"里。
 

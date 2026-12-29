@@ -524,8 +524,8 @@ export interface PinnedPlaybook {
   reads: PinnedPage[]
 }
 
-/** 读不到知识库时按做法开不了单。 */
-export const PLAYBOOK_UNAVAILABLE_MESSAGE = '现在读不到知识库，按做法开不了单，请稍后再试'
+/** 读不到知识库时按做法建不了任务。 */
+export const PLAYBOOK_UNAVAILABLE_MESSAGE = '现在读不到知识库，按做法建不了任务，请稍后再试'
 
 const badPlaybook = (message: string): Result<never> =>
   fail('usage', 'invalid_arguments', message, [
@@ -570,7 +570,7 @@ export function playbookOf(
   return ok({ deliverable, playbook: pin(`skills/${name}`), reads: reads.map(pin) })
 }
 
-/** 读不到知识库时，不知道要守哪些规范，本人和角色都开不了单。 */
+/** 读不到知识库时，不知道要守哪些规范，本人和角色都建不了任务。 */
 export const NORMS_UNAVAILABLE_MESSAGE =
   '现在读不到知识库，没法知道这张任务要守哪些规范，请稍后再试'
 /** 规范说不清时的说明：哪一条、怎么改。 */

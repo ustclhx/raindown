@@ -4,12 +4,23 @@
  *
  * 旧程序是真的检出旧提交，新程序是当前的 HEAD（没提交的改动不算）。升级和退回跑的是 `docs/install.md` 里那两段原文，
  * 主目录、数据目录、代码都在临时沙盒里，只把装系统服务的 `raindown daemon` 换成空操作。不进常规测试：要检出旧提交、装依赖。
- * `--freeze` 把旧程序造的那份数据（去掉令牌和凭据）存成 `packages/hub/test/playbook-upgrade.test.ts` 用的样本。
+ * `--freeze` 把旧程序造的那份数据（去掉令牌和凭据）存成 `packages/hub/test/playbook-upgrade.test.ts` 用的样本；
+ * 目录要还不存在，已有的不删也不覆盖。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
 import { treeDigest } from './bot-access-e2e-fixtures.ts'
@@ -19,6 +30,11 @@ import { NOTE, type OldFixtures, type Seeded, seedEvidence, seedOld } from './up
 const { values: flags } = parseArgs({
   options: { old: { type: 'string', default: 'd31ae79c' }, freeze: { type: 'string' } },
 })
+const freezeTo = flags.freeze === undefined ? null : resolve(flags.freeze)
+if (freezeTo !== null && existsSync(freezeTo)) {
+  console.error(`${freezeTo} 已经有了，没有动它。请先自己移走，再运行一次`)
+  process.exit(2)
+}
 const REPO = join(import.meta.dir, '..')
 const HEAD = execFileSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 for (const k of Object.keys(process.env)) if (/_proxy$/i.test(k)) delete process.env[k]
@@ -28,22 +44,26 @@ const began = Date.now()
 const phase = (what: string) =>
   console.log(`==== ${what}（第 ${Math.round((Date.now() - began) / 1000)} 秒）`)
 const check = (what: string, got: unknown, want: unknown) => {
-  const same = Bun.deepEquals(got, want)
+  // 两边都没取到不算相同。
+  const same = want !== undefined && Bun.deepEquals(got, want)
   if (!same) failed++
   console.log(
     `${same ? '通过' : '不对'}  ${what}${same ? '' : `\n      得到 ${JSON.stringify(got)?.slice(0, 900)}\n      应为 ${JSON.stringify(want)?.slice(0, 400)}`}`,
   )
 }
-const note = (what: string, seen: unknown) =>
-  console.log(`记录  ${what}：${typeof seen === 'string' ? seen : JSON.stringify(seen)}`)
+const note = (what: string, seen: unknown) => console.log(`记录  ${what}：${JSON.stringify(seen)}`)
 
 // ---------- 沙盒：主目录下的 raindown-app 是旧提交，它的上游 main 是当前 HEAD ----------
 
-const stage = join(tmpdir(), `raindown-upgrade-${process.pid}`)
+const stage = realpathSync(mkdtempSync(join(tmpdir(), 'raindown-upgrade-')))
+// 克隆、装依赖、造沙盒中途失败，或被中断，也要清掉自己建的这个目录。
+process.on('exit', () => rmSync(stage, { recursive: true, force: true }))
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(1))
+const cache = { BUN_INSTALL_CACHE_DIR: join(stage, 'bun-cache') }
+Object.assign(process.env, cache)
 const app0 = join(stage, 'app')
 const run = (cwd: string, cmd: string, args: string[]) =>
   execFileSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
-mkdirSync(stage)
 run(stage, 'git', ['clone', '-q', '--bare', REPO, 'origin.git'])
 run(join(stage, 'origin.git'), 'git', ['update-ref', 'refs/heads/main', HEAD])
 run(stage, 'git', ['clone', '-q', '-b', 'main', join(stage, 'origin.git'), app0])
@@ -63,7 +83,7 @@ const stubs = join(stage, 'bin')
 mkdirSync(stubs)
 writeFileSync(
   join(stubs, 'raindown'),
-  `#!/bin/sh\n[ "$1" = daemon ] && exit 0\nexec bun '${app0}/packages/cli/src/main.ts' "$@"\n`,
+  `#!/bin/sh\ncase "$1" in daemon|hub) exit 0 ;; esac\nexec bun '${app0}/packages/cli/src/main.ts' "$@"\n`,
   { mode: 0o755 },
 )
 // 文档里的代码目录写死在主目录下；沙盒的主目录里放一个指过去的链接，旧夹具用的路径就不用跟着变。
@@ -71,10 +91,7 @@ run(w.sb.home, 'ln', ['-s', app0, 'raindown-app'])
 function runDoc(what: string, marker: string, input = '') {
   const block = blocks.find((b) => b.includes(marker))
   if (block === undefined) throw new Error(`docs/install.md 里找不到这一段：${what}`)
-  const env = w.sb.env({
-    RAINDOWN_HOME: w.home,
-    BUN_INSTALL_CACHE_DIR: join(homedir(), '.bun/install/cache'),
-  })
+  const env = w.sb.env({ RAINDOWN_HOME: w.home, ...cache })
   const r = spawnSync('/bin/zsh', ['-f', '-c', block], {
     cwd: w.sb.home,
     env: { ...env, PATH: `${stubs}:${env.PATH}` },
@@ -173,7 +190,7 @@ try {
   const wasEvents = await w.events()
   const wasDigest = treeDigest(w.home)
   note('旧数据', { 任务: Object.keys(s.tasks), 日报: s.reportDate, 事件: wasEvents.length })
-  if (flags.freeze !== undefined) await freeze(flags.freeze, s, before, oldReport)
+  if (freezeTo !== null) await freeze(freezeTo, s, before, oldReport, wasEvents.length)
 
   phase('2. 照文档升级')
   runDoc('升级', 'git pull --ff-only')
@@ -216,6 +233,12 @@ try {
   }
   const OWNER = ['verifying', 'waiting-human-review']
   check('等取证的，重启后等使用者', await shown(s.tasks.evidence as string), OWNER)
+  const [probe] = await w.ledgerRows(
+    'SELECT evidence FROM tasks WHERE id = ?',
+    s.tasks.evidence as string,
+  )
+  const { outcome, code } = JSON.parse(probe?.evidence ?? '{}')
+  check('那次取证算没测成', [outcome, code], ['unknown', 'interrupted'])
   const handed = async (k: string) => [
     said(await hand(s, k)),
     ...(await shown(s.tasks[k] as string)),
@@ -375,40 +398,62 @@ try {
     'ok',
   )
   await w.stop()
-  // 旧程序写过以后，再换回新程序。
-  run(app0, 'git', ['checkout', '-q', '--detach', HEAD])
-  run(app0, 'bun', ['install'])
-  try {
-    await w.start({ backup: false })
-    const r = await post('/v1/hub/rebuild')
-    note('旧程序写过以后换回新程序，重建', `${said(r)} ${r.body?.error?.message ?? ''}`)
-    await w.stop()
-  } catch (e) {
-    note('旧程序写过以后换回新程序', (e as Error).message)
-  }
+
+  phase('6. 旧程序写过以后，照文档换回新程序')
+  const misused = await w.events()
+  runDoc('换回新程序', 'raindown hub rebuild')
+  check('代码是新的提交', version(), HEAD)
+  await w.start({ backup: false })
+  const reopened = await projections()
+  check('重建成功', said(await post('/v1/hub/rebuild')), 'ok')
+  check('重建前后一致', await projections(), reopened)
+  check('旧程序写的事件都在', (await w.events()).slice(0, misused.length), misused)
+  check('旧程序收下的那张还是已完成', await status(task), 'done')
+  check('任务清单读得出', said(await w.api('GET', '/v1/tasks')), 'ok')
+  await w.stop()
 } finally {
   await site.close()
   await w.close()
-  rmSync(stage, { recursive: true, force: true })
 }
 phase('完')
 console.log(failed === 0 ? '全部通过' : `${failed} 处不对`)
 process.exit(failed === 0 ? 0 : 1)
 
-/** 把旧数据存成常规测试的样本：账本、知识库的提交历史、设置和要比对的编号；令牌、凭据、本机地址都不带。 */
-async function freeze(to: string, s: Seeded, before: Json, report: Json) {
-  rmSync(to, { recursive: true, force: true })
-  mkdirSync(to, { recursive: true })
+/**
+ * 把旧数据存成常规测试的样本：账本、知识库的提交历史、设置和要比对的编号；令牌、凭据、本机地址都不带。
+ * 先在自己的临时目录里做好、核过，再放到目标位置。
+ */
+async function freeze(to: string, s: Seeded, before: Json, report: Json, count: number) {
+  const made = join(stage, 'sample')
+  mkdirSync(made)
   const db = await openDatabase(paths.ledgerDb)
-  db.exec(`VACUUM INTO '${join(to, 'ledger.db')}'`)
+  db.exec(`VACUUM INTO '${join(made, 'ledger.db')}'`)
   db.close()
-  run(paths.brain, 'git', ['bundle', 'create', '-q', join(to, 'brain.bundle'), 'HEAD', 'main'])
+  run(paths.brain, 'git', ['bundle', 'create', '-q', join(made, 'brain.bundle'), 'HEAD', 'main'])
   for (const d of ['deliverables', 'flows', 'principals', 'sources'])
-    cpSync(join(paths.config, d), join(to, 'config', d), { recursive: true })
-  const { tokens: _, ...ids } = s
+    cpSync(join(paths.config, d), join(made, 'config', d), { recursive: true })
+  const { tokens, ...ids } = s
   const statuses = Object.fromEntries(
     Object.entries<Json>(before).map(([k, v]) => [k, v.task.status]),
   )
-  const text = JSON.stringify({ ...ids, statuses, report: report?.report }, null, 2)
-  writeFileSync(join(to, 'before.json'), `${text}\n`)
+  if (report?.report === undefined) throw new Error('没有取到旧日报，样本没有做成')
+  const text = JSON.stringify({ ...ids, statuses, report: report.report }, null, 2)
+  writeFileSync(join(made, 'before.json'), `${text}\n`)
+
+  // 打开会改写文件，所以核的是副本。
+  cpSync(join(made, 'ledger.db'), join(stage, 'sample-check.db'))
+  const copy = await openDatabase(join(stage, 'sample-check.db'))
+  const events = (copy.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n
+  copy.close()
+  if (events !== count) throw new Error('样本里的账本事件数对不上')
+  run(paths.brain, 'git', ['bundle', 'verify', '-q', join(made, 'brain.bundle')])
+  const files = readdirSync(made, { recursive: true, withFileTypes: true }).filter((f) =>
+    f.isFile(),
+  )
+  for (const f of files) {
+    const bytes = readFileSync(join(f.parentPath, f.name))
+    if (Object.values(tokens).some((t) => bytes.includes(t)))
+      throw new Error(`样本里有令牌：${f.name}`)
+  }
+  cpSync(made, to, { recursive: true, force: false, errorOnExist: true })
 }

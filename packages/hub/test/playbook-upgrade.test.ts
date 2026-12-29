@@ -1,9 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
-import { copyFileSync, cpSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, openDatabase, raindownPaths } from '@raindown/core'
 import { PROJECTION_KEYS, PROJECTION_TABLES } from '../src/index.ts'
 import { hubBrowser } from './hub-browser.ts'
+import { type ProbeTarget, startTarget } from './probe-target.ts'
 import {
   cleanRoots,
   roleRecord,
@@ -26,8 +27,10 @@ const secretOf = (role: string) => roleSecret(PEOPLE.indexOf(role) + 1)
 
 const roots: string[] = []
 let h: WakeHub
+let target: ProbeTarget | undefined
 afterEach(async () => {
   await h?.stop()
+  await target?.close()
   cleanRoots(roots)
 })
 
@@ -53,6 +56,12 @@ async function upgraded() {
   copyFileSync(join(FIXTURE, 'ledger.db'), ledgerDb)
   const events = await eventRows()
   cpSync(join(FIXTURE, 'config'), config, { recursive: true })
+  // 样本里的探测地址是造它时的本机端口，现在可能被别的程序占着：换成自己起的靶子。
+  target = await startTarget()
+  const site = join(config, 'sources', 'site.yaml')
+  const probed = readFileSync(site, 'utf8').replace(/^( *url: ).+$/m, `$1${target.url('/healthz')}`)
+  expect(probed).toContain(target.url('/healthz'))
+  writeFileSync(site, probed)
   rmSync(brain, { recursive: true })
   const cloned = await git(h.home, ['clone', '-q', join(FIXTURE, 'brain.bundle'), brain])
   if (cloned.code !== 0) throw new Error(cloned.stderr)
@@ -108,6 +117,8 @@ test('旧事件逐条不变，重建前后一致；旧任务、运行、日报�
     expect([name, (await now(name))[0]]).toEqual([name, old.statuses[name]])
     expect([name, (await web.get(`/ui/tasks/${id}`)).status]).toEqual([name, 200])
   }
+  const report = await get(`/v1/reports/daily?date=${old.reportDate}`)
+  expect(report.body.data.report).toEqual(old.report)
   for (const path of [`/ui/runs/${old.run}`, `/ui/reports/${old.reportDate}`, '/ui/knowledge'])
     expect([path, (await web.get(path)).status]).toEqual([path, 200])
   const pages = [
@@ -130,7 +141,9 @@ test('旧任务照旧交得成，标着“需要人核对”的规范不拦它�
   const { claim } = got.body.data
   old.held.queued = { role: 'bb', task: old.tasks.queued, claim: claim.claim_id }
   expect(await hand('queued')).toEqual(DONE)
-  expect((await now('evidence'))[0]).toBe('verifying')
+  expect(await now('evidence')).toEqual(OWNER.slice(1))
+  const [probe] = await rows(`SELECT evidence FROM tasks WHERE id = '${old.tasks.evidence}'`)
+  expect(JSON.parse(probe?.evidence)).toMatchObject({ outcome: 'unknown', code: 'interrupted' })
 })
 
 test('只能进一个项目的角色交不了带全局技能的旧任务，给它加上全局就行', async () => {

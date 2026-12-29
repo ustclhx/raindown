@@ -747,7 +747,7 @@ export function reportTailLines(
   const auto: string[] = []
   if (a.opened.length > 0) {
     auto.push(
-      `开了 ${a.opened.length} 张任务：${a.opened.map((o) => `${o.task}（${o.role} 的规则 ${o.rule}${subjectText(o.subject_key)}）`).join('、')}`,
+      `建了 ${a.opened.length} 张任务：${a.opened.map((o) => `${o.task}（${o.role} 的规则 ${o.rule}${subjectText(o.subject_key)}）`).join('、')}`,
     )
   }
   if (a.observations > 0) auto.push(`往已有任务上加了 ${a.observations} 条监测记录`)

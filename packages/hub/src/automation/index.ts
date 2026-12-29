@@ -922,7 +922,7 @@ export function createAutomation(d: AutomationDeps): Automation {
       check: () =>
         latest() === submissionId
           ? ok(null)
-          : fail('failure', 'stale_submission', '这份结果单已经不是最新的，不再开审查'),
+          : fail('failure', 'stale_submission', '这份结果单已经不是最新的，不再建审查任务'),
     })
     if (!written.ok) {
       if (written.error.code === 'stale_submission') return ok({ written: 0 })
