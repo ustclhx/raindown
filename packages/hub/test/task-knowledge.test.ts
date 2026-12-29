@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   git,
@@ -7,7 +7,6 @@ import {
   localDate,
   raindownPaths,
   SKILL_FILE_NOTE,
-  SKILLS_UNAVAILABLE_MESSAGE,
 } from '@raindown/core'
 import { stringify } from 'yaml'
 import { normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
@@ -280,7 +279,7 @@ describe('建任务时固定规范', () => {
       1,
       '第一版：写明怎么核对',
     ])
-    expect(brief.norms.items[0].check).toBe('需要人核对')
+    expect(brief.norms.items[0].check).toBe('提醒，不拦')
     const direct = await asRole(h, BB, 'POST', '/v1/kb/get', { id: NORM })
     expect([direct.status, direct.body.error.code]).toEqual([404, 'not_found'])
 
@@ -384,35 +383,6 @@ describe('建任务时固定规范', () => {
       [400, 'invalid_arguments'],
       [400, 'invalid_arguments'],
       [400, 'invalid_arguments'],
-    ])
-    expect((await h.events()).length).toBe(before)
-  }, 30_000)
-
-  test('知识库读不到：不指定技能照常建（unavailable），指定了技能拒绝', async () => {
-    const h = await start()
-    writeNorm(h.home, 1, '规范')
-    writeSkill(h.home, 'hello', 'echo hi\n')
-    await commitBrain(h.home)
-    const brain = raindownPaths(h.home).brain
-    renameSync(join(brain, '.git'), join(brain, '.git-moved'))
-    const a = await createTask(h)
-    expect(await knowledgeOf(h, a)).toEqual({
-      state: 'unavailable',
-      commit: null,
-      norms: [],
-      norms_omitted: 0,
-      skills: [],
-    })
-    const before = (await h.events()).length
-    const withSkill = await user(h, 'POST', '/v1/delivery-tasks', {
-      goal: '要技能',
-      workspace: WS,
-      skills: ['hello'],
-    })
-    expect([withSkill.status, withSkill.body.error.code, withSkill.body.error.message]).toEqual([
-      400,
-      'invalid_arguments',
-      SKILLS_UNAVAILABLE_MESSAGE,
     ])
     expect((await h.events()).length).toBe(before)
   }, 30_000)

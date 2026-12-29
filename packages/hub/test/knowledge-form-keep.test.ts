@@ -15,7 +15,7 @@ const CHANGE: Record<keyof KbFormValues, Change> = {
   aliases: { to: '改', keys: ['aliases'] },
   workspace: { to: 'ws/other', keys: ['workspace'] },
   deliverables: { to: ['改'], keys: ['deliverables'] },
-  check: { to: 'policy:other', keys: ['enforced_by'] },
+  check: { to: 'remind', keys: ['check'] },
   sources: { to: '改', keys: ['sources'] },
   verified_on: { to: '2026-12-09', keys: ['verified_on'] },
   superseded_by: { to: 'internal/other', keys: ['superseded_by'] },
@@ -69,8 +69,8 @@ aliases: # 注释五
 deliverables: # 注释六
   - review
   - code
-enforced_by: # 注释七
-  policy: some.action # 注释八
+check: # 注释七
+  reviewer: editor # 注释八
 `,
   note: `type: note # 种类\n${common}verified_on: null # 还没核实\n`,
   resource: `type: resource # 种类\n${common}verified_on: null # 还没核实

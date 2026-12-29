@@ -90,7 +90,7 @@ export const docOf = (header: Record<string, unknown>, body = '正文\n') =>
     .map(([k, v]) => `${k}: ${JSON.stringify(v)}\n`)
     .join('')}---\n${body}`
 
-/** 一条规范的全文（缺省全局、需要人核对）。 */
+/** 一条规范的全文（缺省全局、提醒）。 */
 export const normDoc = (version: number, body: string, over: Record<string, unknown> = {}) =>
   docOf(
     {
@@ -99,6 +99,7 @@ export const normDoc = (version: number, body: string, over: Record<string, unkn
       version,
       effective_on: '2026-12-01',
       owner: 'user',
+      check: 'remind',
       ...over,
     },
     `${body}\n`,

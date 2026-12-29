@@ -97,7 +97,7 @@ const hub = (...ids: string[]) => doc(project(), `${ids.map((i) => `[[${i}]]`).j
 const bigNorm = (n: number, over: Record<string, unknown> = {}) =>
   doc(norm(over), `${'a'.repeat(n)}\n`)
 
-describe('八类各有只触发这一类的最小反例和合法对照', () => {
+describe('九类各有只触发这一类的最小反例和合法对照', () => {
   test('invalid：缺 summary 报；字段齐全的规范不报', () => {
     const { summary: _s, ...bad } = norm()
     expect(shape(run({ 'norms/a.md': doc(bad) }))).toEqual([['invalid', 'norms/a', null]])
@@ -235,6 +235,63 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
       'norms/b.md': doc(bad, `${'a'.repeat(1500)}\n`),
     })
     expect(shape(out)).toEqual([['invalid', 'norms/b', null]])
+  })
+
+  test('playbook_broken：写法不对、必读页没有或被取代、规范要的字段不是必填都报；写对的不报', () => {
+    const gives = (extra = '') =>
+      `kind: weekly-report\ngives:\n  - { name: report, label: 正文, type: text, max_length: 2000, required: true }\n${extra}reads: [internal/terms]\n`
+    const book = (run: string) =>
+      doc(
+        { name: 'weekly', description: '周报', metadata: { workspace: 'ws/demo' } },
+        `\`\`\`yaml raindown-run\n${run}\`\`\`\n`,
+      )
+    const terms = doc(resource())
+    const base = { 'skills/weekly/SKILL.md': book(gives()), 'internal/terms.md': terms }
+    // 必读页只有做法指着它，也不算孤页；规范写做法的 kind，不算没登记的约定。
+    const checked = (field: string, over: Record<string, unknown> = {}) =>
+      doc(
+        norm({
+          check: { checker: 'required_fields', fields: [field] },
+          deliverables: ['weekly-report'],
+          ...over,
+        }),
+      )
+    expect(run(base)).toEqual([])
+    expect(run({ ...base, 'norms/a.md': checked('report') })).toEqual([])
+    expect(
+      run({ ...base, 'norms/a.md': checked('how', { effective_on: '2026-12-01' }) }).map((i) => [
+        i.kind,
+        i.id,
+        i.target?.includes('norms/a') && i.target.includes('how'),
+      ]),
+    ).toEqual([['playbook_broken', 'skills/weekly', true]])
+    const said = (files: Record<string, string>) =>
+      run(files).map((i) => [i.kind, i.id, i.target ?? ''] as const)
+
+    const typo = said({ ...base, 'skills/weekly/SKILL.md': book(gives('wrong: 1\n')) })
+    expect(typo.map(([k, id]) => [k, id])).toEqual([['playbook_broken', 'skills/weekly']])
+    expect(typo[0]?.[2]).toMatch(/第 \d+ 行.*wrong/)
+
+    const { 'internal/terms.md': _gone, ...missing } = base
+    expect(said(missing).map(([k, id, t]) => [k, id, t.includes('internal/terms')])).toEqual([
+      ['playbook_broken', 'skills/weekly', true],
+    ])
+
+    // 被取代的必读页：问题报在做法上，写明换成新的那一页；那一页自己没有问题。
+    const replaced = said({
+      ...base,
+      'internal/p.md': hub('internal/terms-2'),
+      'internal/terms.md': doc(resource({ superseded_by: 'internal/terms-2' })),
+      'internal/terms-2.md': terms,
+    })
+    expect(replaced.map(([k, id, t]) => [k, id, t.includes('换成新的')])).toEqual([
+      ['playbook_broken', 'skills/weekly', true],
+    ])
+
+    // 没有“怎么跑”的技能不是做法。
+    expect(run({ 'skills/plain/SKILL.md': doc({ name: 'plain', description: '技能' }) })).toEqual(
+      [],
+    )
   })
 
   test('broken_link：指向不存在条目的链接报；指向存在条目、代码块、行内代码里的不报', () => {

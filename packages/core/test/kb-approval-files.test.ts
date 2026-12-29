@@ -29,7 +29,7 @@ afterEach(() => {
 })
 const id = 'norms/check-ready'
 const after =
-  '---\ntitle: 发布规则\nsummary: 发布前确认测试\nowner: user\nversion: 1\neffective_on: 2026-11-01\n---\n运行测试'
+  '---\ntitle: 发布规则\nsummary: 发布前确认测试\nowner: user\nversion: 1\neffective_on: 2026-11-01\ncheck: remind\n---\n运行测试'
 const suggestion: KbDiffRecord = {
   id: 'sg-123456789abc',
   digest: '0'.repeat(64),

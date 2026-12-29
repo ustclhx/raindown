@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { KbReader } from '../src/kb/access.ts'
 import { readKnowledgeAt, taskKnowledgeOf } from '../src/kb/knowledge.ts'
-import { DEFAULT_NORM_LABELS } from '../src/kb/norms.ts'
 import { supersededFields } from '../src/kb/superseded.ts'
 import { getEntry, queryIndex } from '../src/search/index-db.ts'
 import { renderEntry, transferResource, writeEntry } from '../src/write/api.ts'
@@ -160,7 +159,6 @@ describe('写时核对', () => {
       deliverable: { name: 'any', spec: { checks: [] } } as never,
       today: '2026-12-26',
       creator: { kind: 'user' },
-      labels: DEFAULT_NORM_LABELS,
     })
     if (!k.ok) throw new Error(k.error.message)
     expect(k.data.norms.map((n) => [n.id, n.version])).toEqual([['norms/x', 2]])

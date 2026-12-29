@@ -27,7 +27,7 @@ export type NormCheck =
   | { kind: 'checker'; id: string; label: string }
 
 /** 没写 `check` 的旧规范和写了提醒的，都固定成这一种。 */
-const REMIND: NormCheck = { kind: 'remind' }
+const REMIND: NormCheck = { kind: 'hint' }
 
 /** 任务说明里的检查文字；`human`、`checker` 只在升级前的任务里有。 */
 export function checkText(check: NormCheck): string {

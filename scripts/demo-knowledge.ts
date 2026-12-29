@@ -43,6 +43,7 @@ export const normText = (version: number, body: string = NORM_BASE_BODY): string
     `version: ${version}`,
     `effective_on: ${NORM_EFFECTIVE_ON}`,
     'owner: user',
+    'check: remind',
     '---',
     body,
     '',

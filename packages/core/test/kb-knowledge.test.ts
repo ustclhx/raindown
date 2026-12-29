@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { stringify } from 'yaml'
@@ -8,14 +8,20 @@ import {
   EMPTY_KNOWLEDGE,
   type KnowledgeSnapshot,
   knowledgeSnapshots,
+  NORMS_UNAVAILABLE_MESSAGE,
   normBudgetCheck,
-  SKILLS_UNAVAILABLE_MESSAGE,
+  publicTaskKnowledge,
   type TaskKnowledge,
   taskKnowledgeOf,
   taskKnowledgeWriteProblem,
   UNAVAILABLE_KNOWLEDGE,
 } from '../src/kb/knowledge.ts'
-import { NORMS_SECTION_MAX_BYTES, type NormRecord, normsSectionBytes } from '../src/kb/norms.ts'
+import {
+  checkText,
+  NORMS_SECTION_MAX_BYTES,
+  type NormRecord,
+  normsSectionBytes,
+} from '../src/kb/norms.ts'
 import { toEventOut } from '../src/ledger/protocol.ts'
 
 /**
@@ -68,7 +74,12 @@ const skill = (name: string, over: Record<string, unknown> = {}) =>
 
 const DELIVERABLE = {
   name: 'general',
-  spec: { checks: [{ checker: 'required_fields' }, { checker: 'human_confirm' }] },
+  spec: {
+    checks: [
+      { checker: 'required_fields', params: { fields: ['verification'] } },
+      { checker: 'human_confirm' },
+    ],
+  },
 } as unknown as Parameters<typeof taskKnowledgeOf>[1]['deliverable']
 
 const input = (over: Partial<Parameters<typeof taskKnowledgeOf>[1]> = {}) => ({
@@ -134,6 +145,26 @@ describe('快照', () => {
   })
 })
 
+describe('写坏的规范', () => {
+  test('格式不对、超长、不是普通文件的都记下来，不带原文', async () => {
+    const brain = tempDir()
+    await run(brain, ['init', '-q', '-b', 'main'])
+    put(brain, 'norms/good.md', norm())
+    put(brain, 'norms/bad.md', norm({ check: '保密的写法', workspace: 'ws/demo' }))
+    put(brain, 'norms/long.md', norm({}, 'x'.repeat(1501)))
+    symlinkSync('good.md', join(brain, 'norms/link.md'))
+    await commitAll(brain)
+    const snap = await knowledgeSnapshots(brain, opts).take()
+    if (snap.state !== 'ok') throw new Error('快照不可用')
+    expect(snap.norms.map((n) => n.id)).toEqual(['norms/good'])
+    expect(snap.norms_broken.map((n) => n.id)).toEqual(['norms/bad', 'norms/link', 'norms/long'])
+    const [bad] = snap.norms_broken
+    expect(bad?.header).toEqual({ workspace: 'ws/demo', effective_on: '2026-12-01' })
+    expect(bad?.problem).toContain('check 只有三种写法')
+    expect(JSON.stringify(snap.norms_broken)).not.toContain('保密的写法')
+  })
+})
+
 describe('构造 knowledge', () => {
   const record = (id: string, over: Record<string, unknown> = {}, text = '正文'): NormRecord => ({
     id,
@@ -161,44 +192,60 @@ describe('构造 knowledge', () => {
     state: 'ok',
     commit: 'c'.repeat(40),
     norms,
+    norms_broken: [],
     notes: new Map(),
     skills: new Map(
       skills.map(([n, ws]) => [n, { name: n, workspace: ws, pin: pin(n), run: null }]),
     ),
   })
 
-  test('按当天、项目与约定判适用；检查方式按约定实际用的检查器', () => {
+  test('按当天、项目与约定判适用；旧规范按提醒', () => {
     const s = snap([
       record('norms/a'),
-      record('norms/b', { effective_on: '2026-12-22' }),
+      record('norms/b', { effective_on: '2027-12-22' }),
       record('norms/c', { workspace: 'ws/other' }),
       record('norms/d', { deliverables: ['review'] }),
-      record('norms/e', { enforced_by: { checker: 'required_fields' } }),
-      record('norms/g', { enforced_by: { checker: 'hub_probe' } }),
+      record('norms/e', { enforced_by: { checker: 'hub_probe' } }),
+      record('norms/f', { check: { reviewer: 'editor' } }),
     ])
     const r = taskKnowledgeOf(s, input())
     if (!r.ok) throw new Error(r.error.code)
-    expect(r.data.norms.map((n) => [n.id, n.check.kind])).toEqual([
-      ['norms/a', 'human'],
-      ['norms/e', 'checker'],
-      ['norms/g', 'human'],
+    expect(r.data.norms.map((n) => [n.id, checkText(n.check)])).toEqual([
+      ['norms/a', '提醒，不拦'],
+      ['norms/e', '提醒，不拦'],
+      ['norms/f', '交后复核'],
     ])
     expect([r.data.state, r.data.commit, r.data.norms_omitted]).toEqual(['ok', 'c'.repeat(40), 0])
   })
 
-  test('手改超了预算：按排序只放完整条目，其余计入 norms_omitted，不截短', () => {
+  test('有带不上的：本人和角色被拒、写明是哪一条；中枢照建，记进 norms_broken，不截短', () => {
     const long = 'x'.repeat(1300)
-    const s = snap(['a', 'b', 'c', 'd'].map((n) => record(`norms/${n}`, {}, long)))
-    const r = taskKnowledgeOf(s, input())
-    if (!r.ok) throw new Error(r.error.code)
+    const s = {
+      ...snap(['a', 'b', 'c', 'd'].map((n) => record(`norms/${n}`, {}, long))),
+      norms_broken: [{ id: 'norms/z', header: {}, problem: 'check 写错了' }],
+    } as KnowledgeSnapshot
+    for (const creator of [
+      { kind: 'user' as const },
+      { kind: 'role' as const, workspaces: ['ws/demo'] },
+    ]) {
+      const refused = taskKnowledgeOf(s, input({ creator }))
+      if (refused.ok) throw new Error('不该建成')
+      expect([refused.error.kind, refused.error.code]).toEqual(['failure', 'norms_unclear'])
+      expect(refused.error.message).toContain('norms/z：check 写错了')
+      expect(refused.error.message).toContain('norms/c：')
+    }
+    const r = taskKnowledgeOf(s, input({ creator: { kind: 'hub' } }))
+    if (!r.ok || r.data.state !== 'ok') throw new Error('中枢该建成')
     expect([r.data.norms.length, r.data.norms_omitted]).toEqual([2, 2])
+    expect(r.data.norms_broken?.map((n) => n.id)).toEqual(['norms/z', 'norms/c', 'norms/d'])
     expect(r.data.norms.every((n) => n.text === long)).toBe(true)
     expect(normsSectionBytes(r.data.norms, r.data.norms_omitted) <= NORMS_SECTION_MAX_BYTES).toBe(
       true,
     )
+    expect(JSON.stringify(publicTaskKnowledge(r.data, () => true))).not.toContain('norms/z')
   })
 
-  test('技能：存在、项目对、对建任务的人可见；读不到知识库时指定技能拒绝、不指定照常', () => {
+  test('技能：存在、项目对、对建任务的人可见；读不到知识库时本人开不了、中枢照常', () => {
     const s = snap(
       [],
       [
@@ -223,11 +270,14 @@ describe('构造 knowledge', () => {
       'skills/demo',
     ])
     const down: KnowledgeSnapshot = { state: 'unavailable' }
-    expect(taskKnowledgeOf(down, input())).toEqual({ ok: true, data: UNAVAILABLE_KNOWLEDGE })
-    const refused = taskKnowledgeOf(down, input({ skills: ['hello'] }))
-    expect(refused.ok ? null : [refused.error.code, refused.error.message]).toEqual([
-      'invalid_arguments',
-      SKILLS_UNAVAILABLE_MESSAGE,
+    expect(taskKnowledgeOf(down, input({ creator: { kind: 'hub' } }))).toEqual({
+      ok: true,
+      data: UNAVAILABLE_KNOWLEDGE,
+    })
+    const refused = taskKnowledgeOf(down, input())
+    expect(refused.ok ? null : [refused.error.kind, refused.error.message]).toEqual([
+      'retryable',
+      NORMS_UNAVAILABLE_MESSAGE,
     ])
   })
 })

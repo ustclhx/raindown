@@ -142,6 +142,7 @@ checks:
             state: 'ok',
             commit: 'f'.repeat(40),
             notes: new Map(),
+            norms_broken: [],
             norms: [
               {
                 id: 'norms/count',

@@ -32,6 +32,7 @@ const KINDS = [
   'invalid',
   'legacy',
   'norm_too_long',
+  'playbook_broken',
   'broken_link',
   'no_source',
   'stale',
@@ -73,6 +74,13 @@ const BAD: Record<Kind, Record<string, string>> = {
   norm_too_long: {
     'norms/a.md': normDoc(1, 'a'.repeat(1500)),
     'norms/b.md': normDoc(1, 'b'.repeat(1500)),
+  },
+  // 做法的必读页不在库里。
+  playbook_broken: {
+    'skills/weekly/SKILL.md': docOf(
+      { name: 'weekly', description: '周报' },
+      '```yaml raindown-run\nkind: weekly-report\ngives:\n  - { name: report, label: 正文, type: text, max_length: 2000, required: true }\nreads: [internal/nope]\n```\n',
+    ),
   },
   broken_link: {
     'internal/n.md': docOf(

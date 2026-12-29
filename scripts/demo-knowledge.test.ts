@@ -153,10 +153,9 @@ describe('init 建知识样例', () => {
     const { fakeHome, home, port, init } = await freshDemo()
     const brain = raindownPaths(home).brain
 
-    // 全局规范：第 1 版，需要人核对（没有 enforced_by），不写项目。
+    // 全局规范：第 1 版，提醒，不写项目。
     const norm = readFileSync(join(brain, 'norms/report-how-verified.md'), 'utf8')
     expect(norm).toBe(normText(1))
-    expect(norm.includes('enforced_by')).toBe(false)
     expect(norm.includes('workspace:')).toBe(false)
     expect(readFileSync(join(brain, 'internal/demo-project.md'), 'utf8')).toContain(
       'workspace: ws/demo',

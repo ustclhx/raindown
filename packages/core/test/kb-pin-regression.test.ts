@@ -106,6 +106,7 @@ test('不可见技能与不存在的技能给角色同样的公开副本和建�
       state: 'ok' as const,
       commit: (hidden ? 'a' : 'b').repeat(40),
       norms: [],
+      norms_broken: [],
       skills,
       notes: new Map(),
     }

@@ -124,6 +124,7 @@ export const normHeaderOf = (over: Record<string, unknown> = {}) => ({
   version: 1,
   effective_on: '2026-12-01',
   owner: 'user',
+  check: 'remind',
   ...over,
 })
 
