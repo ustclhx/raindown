@@ -73,6 +73,11 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
           listSuggestions: () => [],
           autoAppliedSuggestions: () => [],
           dailyReport: () => null,
+          getTask: () => null,
+          taskEvents: () => [],
+          tasksPinning: () => [],
+          latestTaskEvent: () => null,
+          taskObservation: () => null,
         },
       },
       {
@@ -86,7 +91,7 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
     expect(/name="deliverables" value="removed" checked/.test(norm)).toBe(true)
     const patrol = tidyHtml(await (await app.request('/ui/knowledge/patrol')).text())
     expect(patrol.includes('internal/bad')).toBe(true)
-    expect(patrol.includes('href="/ui/knowledge/entry/internal/bad"')).toBe(false)
+    expect(patrol.includes('href="/ui/knowledge/entry/internal/bad"')).toBe(true)
     const path = '/ui/knowledge/entry/skills/demo/edit'
     const html = tidyHtml(await (await app.request(path)).text())
     const base = html.match(/name="_base" value="([^"]+)/)?.[1] ?? ''
@@ -131,6 +136,11 @@ test('未登录时条目是否存在不影响任何知识路由的响应', async
         listSuggestions: () => [],
         autoAppliedSuggestions: () => [],
         dailyReport: () => null,
+        getTask: () => null,
+        taskEvents: () => [],
+        tasksPinning: () => [],
+        latestTaskEvent: () => null,
+        taskObservation: () => null,
       },
     },
     {

@@ -11,14 +11,14 @@ import {
 import { fragment } from '../src/ui/render.ts'
 import { KnowledgeLine } from '../src/ui/report-views.tsx'
 import { TaskKnowledge } from '../src/ui/task-about-view.tsx'
-import type { TaskKnowledgeView } from '../src/ui/task-views.tsx'
+import type { TaskKnowledgeView } from '../src/ui/task-knowledge.ts'
 import { inShell } from './bare-page.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
  * 知识页的几处固定说法（add-reviewed-knowledge 8B）：审知识修改的六种状态各一句话、各配能点的东西；
- * 任务页"规范与技能"三种来路的说法不同；日报"知识"一行在没有统计时写"不知道"，不写成没有问题。
+ * 任务页"按哪几页做"三种来路的说法不同；日报"知识"一行在没有统计时写"不知道"，不写成没有问题。
  * 真实环境走不到或要停机才能造出的状态（补记批准、历史对不上）在这里按模板逐一核对，其余状态的真实走法在 ui-knowledge.test.ts。
  */
 
@@ -116,32 +116,46 @@ describe('审知识修改的六种状态', () => {
   })
 })
 
-describe('任务页"规范与技能"的三种来路', () => {
-  const view = (k: TaskKnowledgeView) => text(html(<TaskKnowledge k={k} />))
+const NONE = {
+  state: 'ok' as const,
+  playbook: null,
+  reads: [],
+  norms: [],
+  omitted: 0,
+  broken: [],
+  skills: [],
+  earlier: [],
+}
+const section = (k: TaskKnowledgeView) =>
+  html(
+    <TaskKnowledge
+      k={k}
+      names={new Map()}
+      now={Date.parse('2026-12-02T00:00:00.000Z')}
+      external={false}
+    />,
+  )
+
+describe('任务页"按哪几页做"的三种来路', () => {
+  const view = (k: TaskKnowledgeView) => text(section(k))
   test('旧任务、读不到知识库、有规范没放进来：说法各不相同，都不写成"没有规范"', () => {
     const missing = view({ state: 'missing' })
     const unavailable = view({ state: 'unavailable' })
-    const omitted = view({ state: 'ok', norms: [], omitted: 2, skills: [] })
+    const omitted = view({ ...NONE, omitted: 2 })
     // 规范和技能都没有时，这一节不出。
-    expect(view({ state: 'ok', norms: [], omitted: 0, skills: [] }).trim()).toBe('')
+    expect(view(NONE).trim()).toBe('')
     expect([
       missing.includes('知识库启用之前'),
       unavailable.includes('建任务时读不到知识库，这张任务没带规范'),
-      omitted.includes('还有 2 条适用的规范因字数超限没带进这张任务'),
+      omitted.includes('有 2 条规范太长，没放进这张任务'),
     ]).toEqual([true, true, true])
   })
 
   test('技能已不在：列着但不链到当前版', () => {
-    const h = html(
-      <TaskKnowledge
-        k={{
-          state: 'ok',
-          norms: [],
-          omitted: 0,
-          skills: [{ id: 'skills/weekly', version: '3', description: '', now: 'gone' }],
-        }}
-      />,
-    )
+    const h = section({
+      ...NONE,
+      skills: [{ id: 'skills/weekly', version: '3', description: '', now: 'gone' }],
+    })
     expect([
       h.includes('data-skill="skills/weekly"'),
       h.includes('href="/ui/knowledge/entry/skills/weekly"'),
@@ -192,26 +206,21 @@ test('差异被遮住时不提供批准入口，仍能驳回', () => {
 })
 
 test('任务里叫 edit 的规范、技能链接到内容页', () => {
-  const h = html(
-    <TaskKnowledge
-      k={{
-        state: 'ok',
-        omitted: 0,
-        norms: [
-          {
-            id: 'norms/edit',
-            title: null,
-            text: '说明',
-            version: 1,
-            effective_on: '2026-01-01',
-            checked_by: null,
-            now: 'same',
-          },
-        ],
-        skills: [{ id: 'skills/edit', version: '1', description: '', now: 'same' }],
-      }}
-    />,
-  )
+  const h = section({
+    ...NONE,
+    norms: [
+      {
+        id: 'norms/edit',
+        title: null,
+        text: '说明',
+        version: 1,
+        effective_on: '2026-01-01',
+        outcome: { kind: 'remind' },
+        now: 'same',
+      },
+    ],
+    skills: [{ id: 'skills/edit', version: 1, description: '', now: 'same' }],
+  })
   for (const tier of ['norms', 'skills'])
     expect(h.includes(`href="/ui/knowledge/entry/${tier}%2Fedit"`)).toBe(true)
 })

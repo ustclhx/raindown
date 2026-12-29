@@ -15,7 +15,9 @@ for (const key of Object.getOwnPropertyNames(w))
 
 // 组件加载时会看有没有浏览器，所以先有浏览器再加载。
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { AlertDialog, CopyBlock, Disclosure, Field, Select } = await import('../src/index.ts')
+const { AlertDialog, Chosen, CopyBlock, Disclosure, Field, Select } = await import(
+  '../src/index.ts'
+)
 const confirm = (trigger: string) => (
   <AlertDialog trigger={trigger} title="取消这张任务？" confirm="取消" action="/cancel" />
 )
@@ -205,6 +207,29 @@ document.body.innerHTML =
         <Disclosure summary="更多" openWith="external">
           里面
         </Disclosure>
+      </form>
+      <form id="随所选显示">
+        <Select
+          name="project"
+          defaultValue="a"
+          options={[
+            { value: 'a', label: '甲项目' },
+            { value: 'b', label: '乙项目' },
+          ]}
+        />
+        <Select
+          name="way"
+          defaultValue=""
+          placeholder="请选择"
+          dependsOn="project"
+          options={[
+            { label: '甲能用的', when: 'a', options: [{ value: 'week', label: '周报' }] },
+            { label: '都能用的', options: [{ value: 'plain', label: '普通' }] },
+          ]}
+        />
+        <Chosen of="way" value="week" now="">
+          要交周报
+        </Chosen>
       </form>
       <div id="复制的">
         <CopyBlock copy="复制命令">{'第一行 "引号"\n  第二行 <尖括号>'}</CopyBlock>
@@ -453,6 +478,27 @@ for (const value of ['x', 'y', 'x']) {
   opens.push(more.open)
 }
 out.随选项展开 = opens
+
+// 选了哪一项就显示哪一项的；换了项目选的退回没选，说明跟着收起。
+const [where, way] = document.getElementById('随所选显示').querySelectorAll('select')
+const notes = () =>
+  [...document.querySelectorAll('#随所选显示 [data-slot=chosen]')]
+    .filter((el) => el.hasAttribute('data-on'))
+    .map((el) => el.textContent)
+    .join(' ')
+const shownWith = [[way.value, notes()]]
+for (const [select, value] of [
+  [way, 'week'],
+  [where, 'b'],
+  [way, 'plain'],
+  [where, 'a'],
+]) {
+  select.value = value
+  select.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await wait()
+  shownWith.push([way.value, notes()])
+}
+out.随所选显示 = shownWith
 
 // 复制：写进剪贴板的和页面上的一字不差；浏览器不让写时选中文字，请人自己复制。
 const copied: string[] = []

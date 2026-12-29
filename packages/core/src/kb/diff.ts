@@ -7,8 +7,11 @@ import { classifyEntryId, entryIdToPath, SKILL_ENTRY, skillRootOf } from './path
  * 读 git、写文件都不在这里。
  */
 
-/** 头部里写的项目：规范、内部知识取 `workspace`，技能入口取 `metadata.workspace`。读不出为 null。 */
-export function headerWorkspace(path: string, text: string | null): string | null {
+const written = (ws: unknown): string | null =>
+  ws === undefined ? null : typeof ws === 'string' ? ws : ''
+
+/** 头部里写的项目：规范、内部知识取 `workspace`，技能入口取 `metadata.workspace`。没写、读不出为 null；写了但不是文字为空字符串。 */
+function headerWorkspace(path: string, text: string | null): string | null {
   if (text === null) return null
   const parsed = parseFrontmatter(text)
   if (!parsed.ok) return null
@@ -20,10 +23,10 @@ export function headerWorkspace(path: string, text: string | null): string | nul
       meta !== null && typeof meta === 'object'
         ? (meta as Record<string, unknown>).workspace
         : undefined
-    return typeof ws === 'string' ? ws : null
+    return written(ws)
   }
   const ws = header.workspace
-  return typeof ws === 'string' ? ws : null
+  return written(ws)
 }
 
 /**
@@ -44,8 +47,9 @@ export function kbDiffWorkspace(
     const rootId = skillRootOf(path) as string
     return headerWorkspace(rootId, root) ?? GLOBAL_WORKSPACE_REF
   }
-  const from = current ?? after
-  return headerWorkspace(path, from) ?? GLOBAL_WORKSPACE_REF
+  // 已有条目的项目写坏了，不当成全局：否则管全局的角色会从回答里知道有这一条。
+  if (current !== null) return headerWorkspace(path, current) ?? GLOBAL_WORKSPACE_REF
+  return headerWorkspace(path, after) || GLOBAL_WORKSPACE_REF
 }
 
 /** 技能里的文件对应的技能根入口文件路径（`skills/<名>/SKILL.md`）；不是技能为 null。 */

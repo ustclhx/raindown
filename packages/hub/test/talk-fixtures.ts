@@ -59,6 +59,14 @@ export function probed(home: string, url: string) {
   )
 }
 
+/** 一份会发布、不带人工确认的约定，叫 `release`。 */
+export function releasing(home: string) {
+  writeFileSync(
+    join(home, 'config', 'deliverables', 'release.yaml'),
+    'title: 发布新版\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\nacts: [publish]\n',
+  )
+}
+
 export type TalkEnv = Awaited<ReturnType<typeof talkEnv>>
 
 export async function talkEnv(

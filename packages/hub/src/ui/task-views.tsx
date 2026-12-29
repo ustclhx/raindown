@@ -8,6 +8,7 @@ import {
   type PlatformSignOffStatus,
   type ReportQuestion,
   resumedText,
+  type SignOffReason,
   type SubmissionView,
   type TaskDeliveryDetail,
   type TaskStage,
@@ -57,6 +58,7 @@ import {
   Unclaimed,
   UndeliveredList,
 } from './task-actions-view.tsx'
+import type { TaskKnowledgeView } from './task-knowledge.ts'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
 import {
   expiredBlock,
@@ -267,8 +269,10 @@ export interface TaskPageModel {
     /** 没写对象名（数据源整体）为 null。 */
     subject: string | null
   }[]
-  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；试单为 null。 */
+  /** 按哪几页做；试单为 null。 */
   knowledge: TaskKnowledgeView | null
+  /** 为什么要你签收，不用你看为 null：等你签收的那一份按它写的重要的事算，没有就按约定算。 */
+  why: SignOffReason | null
   /** 结果单里写到的知识条目的标题；查不到的没有。 */
   entry_titles: ReadonlyMap<string, string>
   /** 这张任务提出的建议、出处里写了这张任务的决策的度量（add-decision-outcomes D8）；没接上时为 null。 */
@@ -283,41 +287,6 @@ export interface TaskPageModel {
 
 /** 参考资料里的一条：能认出是什么的带种类、名称和链接，其余原样显示。 */
 export type ContextRef = { text: string } | { kind: string; name: string; href: string }
-
-/** 固定的一条规范，加上它在知识库当前提交里的情况。 */
-export interface PinnedNormView {
-  id: string
-  /** 知识库里现在的标题；已删除或读不到时为 null。 */
-  title: string | null
-  version: number
-  effective_on: string
-  text: string
-  /** 由程序检查时的检查名；需要人核对为 null。 */
-  checked_by: string | null
-  /** 当前提交里：`same` 还是这一版，`newer` 已有新版，`gone` 已不在，`unknown` 现在读不到知识库。 */
-  now: 'same' | 'newer' | 'gone' | 'unknown'
-}
-
-export interface PinnedSkillView {
-  id: string
-  version: string | number | null
-  description: string
-  now: 'same' | 'newer' | 'gone' | 'unknown'
-}
-
-/**
- * 任务页"规范与技能"一节的三种来路（add-reviewed-knowledge D15）：建单事件里没有 `knowledge`（知识库启用前的旧任务）、
- * 建单时读不到知识库、正常固定（其中可能有放不下没带的规范）。三种说法不同，不能把"不知道"写成"没有"。
- */
-export type TaskKnowledgeView =
-  | { state: 'missing' }
-  | { state: 'unavailable' }
-  | {
-      state: 'ok'
-      norms: PinnedNormView[]
-      omitted: number
-      skills: PinnedSkillView[]
-    }
 
 /** 一份结果单的一条审查记录（D15）：没开、已开待交、受限没开、被取代、失败、已完成。 */
 export type ReviewLine =
@@ -611,7 +580,14 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           ) : null}
           <About model={model} goal={folded || title === goal.trim() ? null : goal} />
           {arranged ? null : <Arrange model={model} />}
-          {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
+          {model.knowledge ? (
+            <TaskKnowledge
+              k={model.knowledge}
+              names={model.names}
+              now={now}
+              external={model.external}
+            />
+          ) : null}
           <History model={model} shown={shown} />
           <Details model={model} />
         </div>

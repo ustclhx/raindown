@@ -2129,7 +2129,7 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
                   <div data-rule-problems="">
                     <Alert
                       variant="danger"
-                      title="这条规则的配置有问题，满足条件也不会开任务。请按下面改好："
+                      title="这条规则的配置有问题，满足条件也不会建任务。请按下面改好："
                     >
                       <ul className={list}>
                         {r.problems.map((p) => (

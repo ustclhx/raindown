@@ -6,6 +6,9 @@ import { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { AffectedGroups } from '../src/ui/role-views.tsx'
+import { AutoAccepted } from '../src/ui/task-actions-view.tsx'
+import type { NormOutcome, TaskNormView } from '../src/ui/task-knowledge.ts'
+import type { TaskPageModel } from '../src/ui/task-views.tsx'
 import { inShell } from './bare-page.ts'
 import { WS } from './delivery-fixtures.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
@@ -83,7 +86,7 @@ describe('新建任务页的"我要亲自看"', () => {
     expect(page.html).toContain('name="sign_off" value="yes" class=')
     const t = await text(e, '/ui/tasks/new')
     expect(t).toContain('检查都通过就自动完成')
-    expect(t).toMatch(/“要人看的约定”[^。]*里有人工确认，不勾也会等你签收/)
+    expect(t).toMatch(/“要人看的约定”[^。]*本来就要你签收，不勾也一样/)
     const form = {
       _key: e.hidden(page.html, '_key'),
       workspace: WS,
@@ -116,7 +119,7 @@ describe('新建任务页的"我要亲自看"', () => {
     await submit(e, task.id)
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-why="human_confirm"')
-    expect(await text(e, `/ui/tasks/${task.id}`)).toContain('要你签收（交付约定里有人工确认）')
+    expect(await text(e, `/ui/tasks/${task.id}`)).toContain('要你签收（这类活都要你签收）')
   })
 })
 
@@ -152,6 +155,50 @@ describe('自动完成的任务', () => {
       auto_accepted?: boolean
     }[]
     expect(list.filter((x) => x.auto_accepted).map((x) => x.id)).toEqual([auto.id])
+  })
+
+  test('任务带的规范没核对的分开说：只作提醒的，和没核成的；能点到“按哪几页做”', () => {
+    const norm = (id: string, outcome: NormOutcome): TaskNormView => ({
+      id: `norms/${id}`,
+      title: null,
+      version: 1,
+      effective_on: '2026-12-01',
+      text: '正文',
+      outcome,
+      now: 'same',
+    })
+    const remind = norm('a', { kind: 'remind' })
+    const missed = norm('b', { kind: 'review', role: 'editor', state: 'none' })
+    const passed = norm('c', { kind: 'program', done: true })
+    const said = (norms: TaskNormView[]) => {
+      const model = {
+        auto_accepted: 's-1',
+        submissions: [{ submission_id: 's-1', submitted_by: 'role:bot', checks: [] }],
+        knowledge: {
+          state: 'ok',
+          playbook: null,
+          reads: [],
+          norms,
+          omitted: 0,
+          broken: [],
+          skills: [],
+        },
+        task: { id: 't-1', contract: {}, basis: null },
+        names: new Map(),
+        talk: undefined,
+        run: null,
+      } as unknown as TaskPageModel
+      return fragment(<AutoAccepted model={model} />)
+    }
+    expect(said([passed])).not.toContain('data-norms-unchecked')
+    expect(visibleText(said([passed, remind]))).toMatch(
+      /有 1 条规范只作提醒，没有核对 *，具体见 *按哪几页做/,
+    )
+    expect(visibleText(said([missed]))).toMatch(/有 1 条规范没核成 *，具体见/)
+    expect(visibleText(said([remind, missed]))).toContain(
+      '有 1 条规范没核成，另有 1 条只作提醒，没有核对',
+    )
+    expect(said([remind])).toContain('href="#knowledge"')
   })
 
   test('退回要写原因；退回后指回原来的角色并显示原因；另一个旧窗口再退回不写入', async () => {

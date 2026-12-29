@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { UiProvider } from './components/provider.tsx'
-import { followSelects, openDisclosures, switchOptions } from './depends.ts'
+import { followSelects, openDisclosures, showChosen, switchOptions } from './depends.ts'
 import type { NativeElement } from './dom.ts'
 import { keepDrafts } from './drafts.ts'
 import { type LiveElement, startLive } from './live.ts'
@@ -58,6 +58,7 @@ function releaseIn(within: Within) {
 
 followSelects()
 switchOptions()
+showChosen()
 openDisclosures()
 keepDrafts()
 // 先记下服务端给的样子，再接管。

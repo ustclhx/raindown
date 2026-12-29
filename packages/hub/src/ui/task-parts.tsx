@@ -9,8 +9,15 @@ import { cn, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { rulesOf } from '../delivery/run-page.ts'
 import type { TaskRun } from './flow-words.ts'
-import { AbsoluteTime } from './page.tsx'
-import type { RoleNames } from './task-shared.tsx'
+import { AbsoluteTime, kbEntryHref } from './page.tsx'
+import {
+  type NormOutcome,
+  outcomeKey,
+  outcomeText,
+  outcomeWhy,
+  type PinNow,
+} from './task-knowledge.ts'
+import { external, type RoleNames } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
 
 /** 任务页几个文件共用的小块。 */
@@ -128,3 +135,35 @@ export const OnPlatform: FC<{ platform: string; at: string }> = ({ platform, at 
 /** 框旁的错误，给 `Field`、`RadioGroup` 的 `error`；没有问题时不算出错。 */
 export const fieldError = (list: readonly string[] | undefined): ReactNode =>
   list && list.length > 0 ? <span data-problems="">{list.join('；')}</span> : undefined
+
+/** 一条规范核得怎么样：结论是 Raindown 写的；角色写的理由另起一行，外部来的任务里收起来。 */
+export const NormVerdict: FC<{ outcome: NormOutcome; names: RoleNames; external: boolean }> = ({
+  outcome,
+  names,
+  external: outside,
+}) => {
+  const why = outcomeWhy(outcome)
+  return (
+    <>
+      <p className={mutedNote} data-norm-outcome={outcomeKey(outcome)}>
+        {outcomeText(outcome, (role) => names.get(role) || role)}
+      </p>
+      {why === null
+        ? null
+        : external(
+            outside,
+            <p className="text-note wrap-anywhere whitespace-pre-wrap" data-norm-why="">
+              {why}
+            </p>,
+          )}
+    </>
+  )
+}
+
+/** 任务固定的一条知识叫什么；还在知识库里的能点进去。 */
+export const Pinned: FC<{ id: string; label: string; now: PinNow }> = ({ id, label, now }) =>
+  now === 'gone' ? (
+    <span className="font-medium">{label}</span>
+  ) : (
+    <TextLink href={kbEntryHref(id)}>{label}</TextLink>
+  )

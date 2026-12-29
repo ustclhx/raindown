@@ -114,10 +114,11 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     // 提的人写名字，不带标识；是 0 的数量不写。
     expect(home.text).toContain('整理员提的')
     expect(home.text).not.toContain('curator')
-    expect(rowsOf(home.html, 'data-tier=')).toEqual([
+    expect(rowsOf(home.html, 'data-shelf=')).toEqual([
       ['/ui/knowledge/norms', '规范 1'],
+      ['/ui/knowledge/skills#playbooks', '做法'],
       ['/ui/knowledge/internal', '内部知识'],
-      ['/ui/knowledge/skills', '技能'],
+      ['/ui/knowledge/skills#skills', '供参考的技能'],
       ['/ui/knowledge/research', '外部调研'],
     ])
 
@@ -698,7 +699,7 @@ describe('编辑', () => {
   })
 })
 
-describe('任务页的规范与技能、新建任务选技能', () => {
+describe('任务页按哪几页做、新建任务选技能', () => {
   test('旧任务看到旧版本：规范升到 v2 后，任务页仍是 v1 并标"已有新版"', async () => {
     const e = await setup()
     await withNorm(e)
@@ -707,7 +708,7 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     checks({
       有一节: before.html.includes('data-section="knowledge"'),
       v1: before.text.includes('第 1 版') && before.text.includes('结果单写明怎么核实。'),
-      需要人核对: before.text.includes('需要人核对'),
+      照当时的标注: before.text.includes('只提醒，不核对'),
       没有新版标记: !before.html.includes('data-pin-now'),
     })
     put(e.e, NORM_FILE, norm(2, V2))
@@ -715,7 +716,7 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     const after = await open(e, `/ui/tasks/${task.id}`)
     checks({
       仍是v1: after.text.includes('第 1 版') && !after.text.includes('附上截图'),
-      已有新版: after.text.includes('已有新版，这张任务仍按建立时的版本'),
+      已有新版: after.text.includes('已有新版，这张任务仍按建任务时的版本'),
     })
   })
 
@@ -747,7 +748,7 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     })
   })
 
-  test('检查里列出"需要人核对"的规范', async () => {
+  test('签收区再列一次没核过的规范', async () => {
     const e = await setup()
     await withNorm(e)
     const { task } = await e.verifying()
@@ -755,7 +756,9 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     const shown = /data-section="checks"[\s\S]*?<\/section>/.exec(page.html)?.[0] ?? ''
     checks({
       检查里有:
-        shown.includes('data-norm=') && shown.includes('要你自己核对：结果单写明怎么核实。'),
+        shown.includes('data-norm=') &&
+        shown.includes('结果单写明怎么核实。') &&
+        shown.includes('只提醒，不核对'),
     })
   })
 
@@ -769,7 +772,7 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     await commitBrain(e.e)
     const form = await open(e, '/ui/tasks/new')
     checks({
-      有技能: form.html.includes('name="skills" value="weekly"') && form.text.includes('版本 3'),
+      有技能: form.html.includes('name="skills" value="weekly"') && form.text.includes('第 1 版'),
     })
     const r = await e.post('/ui/tasks', {
       _key: e.hidden(form.html, '_key'),
@@ -927,7 +930,7 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
     const form = await open(e, '/ui/knowledge/new?tier=internal&type=note&workspace=ws%2Fglobal')
     expect(form.html).toContain('<option value="ws/global" selected')
     expect(form.html.match(/>所有项目<\/option>/g)).toHaveLength(1)
-    const skillForm = await open(e, '/ui/knowledge/new?tier=skills')
+    const skillForm = await open(e, '/ui/knowledge/new?tier=skills&kind=plain')
     expect(skillForm.html).toContain('>所有项目</option>')
     expect(skillForm.html).toContain('全局（仅限全局项目的任务）')
   })
@@ -1034,7 +1037,10 @@ describe('搜索和筛选', () => {
     })
     const empty = await open(e, '/ui/knowledge/skills')
     checks({
-      本来就没有: empty.html.includes('data-empty="empty"') && empty.text.includes('还没有技能'),
+      两组都写还没有:
+        empty.html.includes('data-empty-shelf') &&
+        empty.text.includes('还没有做法') &&
+        empty.text.includes('还没有供参考的技能'),
       没有筛选: !empty.html.includes('data-form="find"'),
     })
   })

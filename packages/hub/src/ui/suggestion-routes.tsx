@@ -49,6 +49,7 @@ import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } fro
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
+import { normLinks } from './norm-links.ts'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
@@ -616,10 +617,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           deliverable: titles.get(cand.deliverable.name) ?? cand.deliverable.name,
           readonly: cand.readonly,
           sign_off: !cand.owner_sign_off
-            ? signOffText(
-                signOffReason(
-                  { owner_sign_off: false },
-                  valid.find((v) => v.name === cand?.deliverable.name),
+            ? webWording(
+                signOffText(
+                  signOffReason(
+                    { owner_sign_off: false },
+                    valid.find((v) => v.name === cand?.deliverable.name),
+                  ),
                 ),
               )
             : content.task.owner_sign_off === true
@@ -849,7 +852,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     if (code === 'not_found') return notFound(c)
-    return render(c, id, query, statusOf(code, r.error.kind), { error: pageError(r.error), note })
+    return render(c, id, query, statusOf(code, r.error.kind), {
+      error: {
+        ...pageError(r.error),
+        ...(await normLinks({ home: deps.home, today: localDate(deps.now()), hide }, r.error)),
+      },
+      note,
+    })
   })
 
   write('/suggestions/:id/reject', async (c, form) => {

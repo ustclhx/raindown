@@ -23,6 +23,11 @@ export const MARKS = [
   'wake-url',
   'wake-command',
   'secret',
+  // 规范怎么核：由程序核、由角色核
+  'check-fields',
+  'check-role',
+  // 资源的种类：资料库
+  'dataset',
   // 退回文件：只补缺的行（只看同一个 `data-file` 里选的）
   'lines',
   // 新对话选的项目：没有总入口、有但现在不能用

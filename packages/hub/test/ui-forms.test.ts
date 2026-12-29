@@ -205,7 +205,9 @@ describe('建任务时约定与项目必须由使用者选定', () => {
       bad.html.indexOf('name="deliverable"'),
       bad.html.indexOf('</select>', bad.html.indexOf('name="deliverable"')),
     )
-    expect(select).toMatch(/<option value=""[^>]* selected=""[^>]*>请重新选择交付约定<\/option>/)
+    expect(select).toMatch(
+      /<option value=""[^>]* selected=""[^>]*>请重新选一页做法或交付约定<\/option>/,
+    )
     expect(select).toContain('<option value="general">')
     expect(select.match(/selected=""/g)).toHaveLength(1)
     expect(bad.html).toContain('原来选的交付约定「monthly」现在不可用')
@@ -220,7 +222,7 @@ describe('建任务时约定与项目必须由使用者选定', () => {
         ...(deliverable === undefined ? {} : { deliverable }),
       })
       expect(resent.status).toBe(400)
-      expect(resent.html).toContain('请选择交付约定')
+      expect(resent.html).toContain('请选一页做法或交付约定')
       expect(resent.html).toContain('写十二月的月报')
     }
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
@@ -250,7 +252,7 @@ describe('建任务时约定与项目必须由使用者选定', () => {
     expect(r.status).toBeGreaterThanOrEqual(400)
     expect(r.html).toContain('请重新选择项目')
     expect(r.html).toContain('原来选的项目「gone」现在不可用')
-    expect(r.html).toContain('请重新选择交付约定')
+    expect(r.html).toContain('请重新选一页做法或交付约定')
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
     const noWs = await e.post('/ui/tasks', {
       _key: e.hidden(r.html, '_key'),

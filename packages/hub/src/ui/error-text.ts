@@ -31,6 +31,7 @@ const BY_CODE: Record<string, (e: ErrorLike) => string | null> = {
   connect_request_gone: () => '这个申请不在了。',
   unknown_deliverable: () => '所选的交付约定已经不能用了，请重新选择后再创建。',
   invalid_deliverable: () => '所选的交付约定写得有问题，暂时不能用。请换一个，或先改好约定文件。',
+  norms_unclear: () => '这次没有生效：有规范要先改好。',
   submission_rejected: (e) => {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
     return n ? `结果单有 ${n} 个问题，还没有提交。请按下面的红字改好后再提交。` : e.message
@@ -146,7 +147,7 @@ export const FILLED: Readonly<Record<string, string>> = {
   context: '参考资料',
   parent: '上级任务',
   summary: '结论',
-  skills: '技能',
+  skills: '另外要参考的技能',
 }
 
 /** 只留原因：去掉接口说明里的字段名（"summary：不能为空" → "不能为空"），写在输入框旁边用。 */

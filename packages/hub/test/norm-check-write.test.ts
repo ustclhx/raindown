@@ -168,3 +168,44 @@ test('第 9 条由角色核的：存不进，写明哪个项目、哪类活超�
   // 改已有的一条不算多一条。
   e.must(await save('norms/r8', by({ version: 2 })))
 })
+
+/** 库里原来的项目怎么写，手改放进去并提交。 */
+const inBrain = async (e: KbEnv, over: Record<string, unknown>) => {
+  put(e, `${NORM}.md`, normDoc(1, '正文\n', over))
+  await commitBrain(e)
+}
+const BROKEN: [string, unknown][] = [
+  ['写成别的字', 'website'],
+  ['写成列表', [WS]],
+  ['留空', null],
+]
+test.each(BROKEN)('原来的项目%s：本人重选存得进', async (_, workspace) => {
+  const { e, save } = await start()
+  await inBrain(e, { workspace })
+  e.must(await save(NORM, normDoc(2, '正文\n', { workspace: WS })))
+  expect(readBrain(e, `${NORM}.md`)).toContain(`workspace: ${WS}`)
+})
+
+test.each([
+  ['没写项目（管全局）', {}],
+  ['写得对、只是项目已经不在', { workspace: 'ws/gone' }],
+])('原来%s：本人也不能换项目', async (_, over) => {
+  const { e, refused } = await start()
+  await inBrain(e, over)
+  await refused(NORM, normDoc(2, '正文\n', { workspace: WS }), 'workspace_changed')
+})
+
+test.each(BROKEN)('原来的项目%s：角色改不了，回答和范围外的条目一样', async (_, workspace) => {
+  const { e } = await start()
+  await inBrain(e, { workspace: 'ws/website-saas' })
+  const ask = async (ws?: string) => {
+    const r = await proposeKb(e, CURATOR, NORM, normDoc(2, '新的\n', ws ? { workspace: ws } : {}))
+    return [r.status, r.body.error]
+  }
+  const outside = await ask(WS)
+  expect(JSON.stringify(outside)).toContain('unknown_workspace')
+  await inBrain(e, { workspace })
+  const before = await commits(e)
+  expect([await ask(WS), await ask()]).toEqual([outside, outside])
+  expect(await commits(e)).toBe(before)
+})

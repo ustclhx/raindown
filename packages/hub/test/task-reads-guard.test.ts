@@ -87,6 +87,7 @@ const TASK_READS = [
   'taskRev',
   'taskRound',
   'taskSubmissions',
+  'tasksPinning',
   'trialRun',
   'withTaskSnapshot',
 ] as const
@@ -498,17 +499,23 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ui/source-routes.tsx': [OWNER, { chats: 1, listSuggestions: 2 }],
   'hub/src/ui/source-views.tsx': [OWNER, { chats: 1 }],
   'hub/src/ui/suggestion-routes.tsx': [OWNER, { getSuggestion: 7, listSuggestions: 1 }],
+  'hub/src/ui/knowledge-pages.ts': [
+    OWNER,
+    { getTask: 1, latestTaskEvent: 1, taskObservation: 1, tasksPinning: 1 },
+  ],
+  'hub/src/ui/task-knowledge.ts': [OWNER, { eventsBetween: 1, taskEvents: 1 }],
   'hub/src/ui/task-routes.tsx': [
     OWNER,
     {
       getSuggestion: 1,
-      getTask: 12,
+      getTask: 13,
       latestTaskEvent: 2,
       pendingSubmission: 1,
       reviewOf: 1,
       reviewRecords: 1,
+      taskClaims: 1,
       taskEvents: 2,
-      taskObservation: 2,
+      taskObservation: 3,
       taskObservations: 1,
       taskSubmissions: 2,
     },

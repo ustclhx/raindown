@@ -72,12 +72,6 @@ export const DECISION_RESERVED_MESSAGE = VERDICT_REJECT_MESSAGE
 export const WRITER_RE = /^(?:user|role:[a-z][a-z0-9-]{1,23})$/
 export const TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
-/** `metadata.version`：无前导零的十进制正整数字符串，最多 16 位（只用于显示）。 */
-export const SKILL_VERSION_RE = /^[1-9][0-9]{0,15}$/
-
-/** `metadata.version` 是否合法：`SKILL_VERSION_RE` 且不大于最大安全整数 9007199254740991。 */
-export const isSkillVersion = (v: unknown): v is string =>
-  typeof v === 'string' && SKILL_VERSION_RE.test(v) && Number(v) <= Number.MAX_SAFE_INTEGER
 
 // ---------- 字段积木 ----------
 

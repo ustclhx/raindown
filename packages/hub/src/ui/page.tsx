@@ -39,6 +39,7 @@ export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
 
 /** 知识页"自动生效"那一块。 */
 export const KB_AUTO = '/ui/knowledge#auto'
+export const NORMS_HREF = '/ui/knowledge/norms'
 /** 知识页"需要整理"。 */
 export const KB_PATROL = '/ui/knowledge/patrol'
 

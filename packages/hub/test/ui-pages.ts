@@ -51,7 +51,7 @@ import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES } from './ui-pages-inbox.ts'
  */
 
 /** 导航里的六项，名称和页面上一样。 */
-export type Section = '看板' | '对话' | '项目' | '知识' | '日报' | 'bot 和角色'
+export type Section = '看板' | '项目' | '知识' | '日报' | 'bot 和角色'
 
 export interface UiPage {
   /** 走查时用它指定只走哪几页，也是截图的文件名。 */
@@ -85,6 +85,10 @@ export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
 const KB_GUIDE = 'internal/release-guide'
 const KB_DEEP = 'internal/deep-notes'
 const KB_SKILL = 'skills/weekly-report'
+const KB_BOOK = 'skills/monthly-report'
+const KB_NORM_BROKEN = 'norms/short-paragraphs'
+const KB_BOOK_BROKEN = 'skills/tidy-feedback'
+const KB_DATASET = 'internal/orders-db'
 const KB_OLD = 'internal/renew-domain-old'
 const KB_NEW = 'internal/renew-domain'
 const KB_AUTO_NOTE = 'internal/list-paging'
@@ -133,6 +137,51 @@ const PROGRESS: ProgressView = {
   ],
   not_shown: { needs_owner: 0, open: 0, closed: 0 },
 }
+
+/** 一页做法：交三项、必读一页；写坏的那页把类型写错了。 */
+const BOOK = `先列这个月做成了什么，再写哪里没做到、下个月先做什么。
+
+\`\`\`yaml raindown-run
+kind: monthly-report
+gives:
+  - { name: report, label: 月报正文, type: doc, required: true }
+  - { name: mood, label: 这个月整体如何, type: choice, options: [顺利, 一般, 有风险], required: true }
+  - { name: links, label: 相关链接, type: evidence }
+reads: [${KB_GUIDE}]
+\`\`\`
+`
+const BOOK_HEADER = skillHeaderOf('monthly-report', {
+  description: '写一份月报',
+  metadata: { workspace: WS },
+})
+const BOOK_BROKEN = `把反馈一条条归好类。
+
+\`\`\`yaml raindown-run
+kind: tidy-feedback
+gives:
+  - { name: list, label: 归好类的反馈, type: table, required: true }
+\`\`\`
+`
+const ORDERS = `## 里面有什么
+
+orders（订单）、refunds（退款）。
+
+## 字段
+
+orders.paid_at 是付款时间，北京时间。
+
+## 口径
+
+收入按付款那天算，退款单独列。测试订单的金额是 0，要去掉。
+
+## 谁能写
+
+只有下单系统会写，角色只读。
+
+## 常用查询
+
+12 月 1 日的收入：按 paid_at 的日期求和，正确结果是 3200 元。
+`
 
 /** 列表和引用一层套一层、标题写在引用里。 */
 const DEEP = `> ##### 引用里的标题
@@ -435,6 +484,37 @@ export async function pageWorld(port?: number) {
   )
   put(o, `${KB_SKILL}/templates/page.md`, '# 周报\n\n- 做完了什么\n- 卡在哪里\n')
   put(o, `${KB_SKILL}/scripts/sum.sh`, '#!/bin/sh\ncat reports/*.txt | sort | uniq -c\n')
+  put(o, `${KB_BOOK}/SKILL.md`, doc(BOOK_HEADER, BOOK))
+  put(
+    o,
+    `${KB_BOOK_BROKEN}/SKILL.md`,
+    doc(skillHeaderOf('tidy-feedback', { description: '整理一批反馈' }), BOOK_BROKEN),
+  )
+  put(
+    o,
+    `${KB_DATASET}.md`,
+    doc(
+      internalHeaderOf('resource', {
+        title: '订单库',
+        summary: '每一笔订单和退款。',
+        workspace: WS,
+        resource_kind: 'dataset',
+        updates: '每小时',
+        read_with: '用只读账号查，账号找负责数据的人要',
+      }),
+      ORDERS,
+    ),
+  )
+  for (const [id, title, check] of [
+    ['numbers-have-source', '数字写明出处', { reviewer: 'bot2' }],
+    ['say-how-it-went', '写明整体如何', { checker: 'required_fields', fields: ['mood'] }],
+    ['no-names', '不写用户的名字', 'remind'],
+  ] as const)
+    put(
+      o,
+      `norms/${id}.md`,
+      normDoc(1, `${title}。\n`, { title, deliverables: ['monthly-report'], check }),
+    )
   await o.commit()
   const kbSuggestion = await proposedKb(
     o,
@@ -548,6 +628,63 @@ export async function pageWorld(port?: number) {
       ...body,
     })
   }
+  // 按一页做法开的两张：一张读了一半，一张交了等签收，这之后做法又改过一版。
+  const byBook = async (goal: string, body: object = {}) => {
+    const r = await o.call('POST', '/v1/delivery-tasks', {
+      goal,
+      workspace: WS,
+      playbook: 'monthly-report',
+      assignee: 'bot',
+      ...body,
+    })
+    if (r.status !== 201) throw new Error(`按做法建任务：${JSON.stringify(r.body)}`)
+    const id = r.body.data.task.id as string
+    const got = await o.roleCall(2, 'POST', `/v1/tasks/${id}/claim`, {})
+    return { id, claim_id: got.body.data.claim.claim_id as string }
+  }
+  const readPage = async (task: string, id: string) => {
+    const r = await o.roleCall(2, 'POST', '/v1/kb/get', { id, task })
+    if (r.status !== 200) throw new Error(`读 ${id}：${r.text}`)
+  }
+  const reading = await byBook('写十二月的月报')
+  await readPage(reading.id, KB_BOOK)
+  const written = await byBook('写十一月的月报', { owner_sign_off: true })
+  for (const id of [KB_BOOK, KB_GUIDE]) await readPage(written.id, id)
+  const wrote = await o.roleCall(2, 'POST', `/v1/tasks/${written.id}/report`, {
+    claim_id: written.claim_id,
+    status: 'ready',
+    summary: '十一月的月报写好了。',
+    fields: { report: '做成了三件事，一件没做到。', mood: '一般' },
+    idempotency_key: 'k-book',
+  })
+  if (wrote.status >= 300) throw new Error(`交月报：${wrote.text}`)
+  put(
+    o,
+    `${KB_BOOK}/SKILL.md`,
+    doc(BOOK_HEADER, BOOK.replace('下个月先做什么', '下个月先做哪三件')),
+  )
+  // 过一阵才要守的规范：一条写得对，一条写坏了（没到日子，不挡别的任务）。
+  put(
+    o,
+    'norms/attach-chart.md',
+    normDoc(1, '有数字的地方配一张图。\n', {
+      title: '数字配图',
+      deliverables: ['monthly-report'],
+      check: 'remind',
+      effective_on: '2027-03-01',
+    }),
+  )
+  put(
+    o,
+    `${KB_NORM_BROKEN}.md`,
+    normDoc(1, '每一段不超过五行。\n', {
+      title: '段落要短',
+      check: 'strict',
+      workspace: 'product-app',
+      effective_on: '2027-03-01',
+    }),
+  )
+  await o.commit()
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
     workspace: WS,
     kind: 'task',
@@ -585,6 +722,8 @@ export async function pageWorld(port?: number) {
       flowTodo,
       flowFailed,
       flowDone,
+      reading: reading.id,
+      written: written.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       kbExternal,
@@ -647,6 +786,13 @@ export const PAGES: UiPage[] = [
   ]),
   ...pages('看板', [
     ['task-new', 'GET /ui/tasks/new', page('/ui/tasks/new')],
+    [
+      'task-new-playbook',
+      'GET /ui/tasks/new',
+      page(`/ui/tasks/new?workspace=${encodeURIComponent(WS)}&playbook=monthly-report`),
+    ],
+    ['task-playbook', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.reading}`)],
+    ['task-playbook-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.written}`)],
     ['task-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.todo}`)],
     ['task-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.review}`)],
     ['task-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.done}`)],
@@ -763,7 +909,7 @@ export const PAGES: UiPage[] = [
   ]),
   ...pages('项目', FLOW_PAGES),
   ...pages('项目', REAL_ENTRY_PAGES),
-  ...pages('对话', REAL_CHAT_PAGES),
+  ...pages('看板', REAL_CHAT_PAGES),
   ...pages('日报', [
     ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
     ['report-empty', 'GET /ui/reports/:date', page(`/ui/reports/${dec(10)}`)],
@@ -895,6 +1041,49 @@ export const PAGES: UiPage[] = [
     ],
     ['knowledge-search', 'GET /ui/knowledge', page('/ui/knowledge?q=上线')],
     ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
+    ['knowledge-tier-skills', 'GET /ui/knowledge/:tier', page('/ui/knowledge/skills')],
+    ['knowledge-playbook', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_BOOK}`)],
+    [
+      'knowledge-playbook-broken',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_BOOK_BROKEN}`),
+    ],
+    [
+      'knowledge-norm-broken',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_NORM_BROKEN}`),
+    ],
+    [
+      'knowledge-norm-broken-edit',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_NORM_BROKEN}/edit#kb-workspace`),
+    ],
+    ['knowledge-dataset', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_DATASET}`)],
+    [
+      'knowledge-new-skill',
+      'GET /ui/knowledge/new',
+      page('/ui/knowledge/new?tier=skills&kind=plain'),
+    ],
+    [
+      'knowledge-new-playbook',
+      'GET /ui/knowledge/new',
+      page('/ui/knowledge/new?tier=skills&kind=playbook'),
+    ],
+    [
+      'knowledge-new-playbook-rejected',
+      'POST /ui/knowledge/new',
+      rejected('/ui/knowledge/new', {
+        tier: 'skill',
+        name: 'tidy-inbox',
+        description: '整理收件箱',
+        body: BOOK_BROKEN,
+      }),
+    ],
+    [
+      'knowledge-new-dataset',
+      'GET /ui/knowledge/new',
+      page('/ui/knowledge/new?tier=internal&type=resource&kind=dataset'),
+    ],
     ['knowledge-tier-partial', 'GET /ui/knowledge/:tier', page('/ui/knowledge/internal')],
     [
       'knowledge-search-sentence',
@@ -954,6 +1143,16 @@ export const PAGES: UiPage[] = [
       page((i) => `/ui/knowledge/entry/${i.researchId}`),
     ],
     ['knowledge-edit', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}/edit`)],
+    [
+      'knowledge-edit-check-role',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/norms/numbers-have-source/edit#kb-check_role'),
+    ],
+    [
+      'knowledge-edit-check-fields',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/norms/say-how-it-went/edit#kb-check_fields-mood'),
+    ],
     [
       'knowledge-edit-decision',
       'GET /ui/knowledge/entry/*',

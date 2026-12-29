@@ -50,6 +50,7 @@ import { MissingPage, Quiet } from './source-parts.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { external, taskHref } from './task-shared.tsx'
+import { buildTaskWords } from './wording.tsx'
 
 /**
  * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：先是总的一句，再是自动完成的和成效，
@@ -135,13 +136,16 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
   return (
     <>
       <div data-section="summary" data-all-clear={clear ? 'true' : undefined}>
-        <Alert variant={clear ? 'done' : r.attention ? 'waiting' : 'info'} title={head.text}>
+        <Alert
+          variant={clear ? 'done' : r.attention ? 'waiting' : 'info'}
+          title={buildTaskWords(head.text)}
+        >
           {head.reasons.length > 0 || directoryUnavailable ? (
             <>
               {head.reasons.length > 0 ? (
                 <ul data-reasons="" className="flex list-disc flex-col gap-1 pt-1 pl-4">
                   {head.reasons.map((x) => (
-                    <li key={x}>{x}</li>
+                    <li key={x}>{buildTaskWords(x)}</li>
                   ))}
                 </ul>
               ) : null}
@@ -160,7 +164,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
       <Section title="任务、知识和 bot" data-section="tail">
         <div className="flex flex-col gap-3 text-body wrap-anywhere">
           {reportTailLines(r, null).map((line) => (
-            <p key={line}>{line}</p>
+            <p key={line}>{buildTaskWords(line)}</p>
           ))}
           <KnowledgeLine report={r} />
           <AutoLines report={r} />

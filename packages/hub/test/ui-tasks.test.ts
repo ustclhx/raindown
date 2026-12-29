@@ -100,16 +100,16 @@ describe('新建任务页：列不出来的和收起来的', () => {
   test('约定文件写错：写明哪几份没列出来；一份能用的也没有时写明建不了和怎么恢复', async () => {
     const e = await setup()
     const fine = (await e.get('/ui/tasks/new')).html
-    expect(fine).not.toContain('data-deliverables-unread')
+    expect(fine).not.toContain('data-ways-unread')
     writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
     const some = (await e.get('/ui/tasks/new')).html
-    expect(some).toContain('data-deliverables-unread="some"')
+    expect(some).toContain('data-ways-unread="some"')
     expect(some).toContain('broken.yaml 暂时读不出来，没有列在这里')
     const dir = join(e.home, 'config', 'deliverables')
     for (const f of readdirSync(dir)) writeFileSync(join(dir, f), 'title: [\n')
     const none = (await e.get('/ui/tasks/new')).html
-    expect(none).toContain('data-deliverables-unread="all"')
-    expect(none).toContain('现在没有能用的交付约定，建不了任务')
+    expect(none).toContain('data-ways-unread="all"')
+    expect(none).toContain('现在没有能用的做法和交付约定，建不了任务')
     expect(none).toContain('general.yaml')
     rmSync(dir, { recursive: true })
     expect((await e.get('/ui/tasks/new')).html).toContain('raindown init')

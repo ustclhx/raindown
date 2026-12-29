@@ -138,7 +138,7 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
       expect([page.status, page.html.includes('data-section="knowledge"')]).toEqual([200, true])
       return {
         newer: page.html.includes('data-pin-now="newer"'),
-        text: page.html.includes('已有新版，这张任务仍按建立时的版本'),
+        text: page.html.includes('已有新版，这张任务仍按建任务时的版本'),
         any: page.html.includes('data-pin-now'),
       }
     }

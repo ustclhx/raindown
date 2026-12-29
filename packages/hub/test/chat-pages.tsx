@@ -142,6 +142,7 @@ export async function chatWorld(o: { port?: number } = {}) {
       readonly: readonly.has(id),
     }),
     backupDays: () => setup.backup_keep,
+    norm_links: async () => ({}),
     projects: async () => projects,
     names: async () => names,
     candidates: async (workspace) => {
@@ -460,6 +461,7 @@ function taskPageOf(
     auto_accepted: null,
     withdrawable: null,
     sign_off: null,
+    why: null,
     withdrawn: new Map(),
     decision: null,
     evidence: null,
@@ -484,7 +486,7 @@ function taskPageOf(
 
 export interface ChatPageStop {
   name: string
-  section: '对话' | '项目' | '看板'
+  section: '看板' | '项目'
   open: (w: ChatWorld) => Promise<{ status: number; html: string; url: string | null }>
 }
 const at =
@@ -570,10 +572,10 @@ const patched =
   }
 
 export const CHAT_PAGES: ChatPageStop[] = [
-  { name: 'chats', section: '对话', open: at('/ui/chats') },
+  { name: 'chats', section: '看板', open: at('/ui/chats') },
   {
     name: 'chats-empty',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       w.view.nothing = true
       const { status, html } = await w.get('/ui/chats')
@@ -581,38 +583,38 @@ export const CHAT_PAGES: ChatPageStop[] = [
       return { status, html, url: null }
     },
   },
-  { name: 'chats-no-entry', section: '对话', open: at(`/ui/chats?workspace=${W.plain}`) },
-  { name: 'chats-entry-paused', section: '对话', open: at(`/ui/chats?workspace=${W.paused}`) },
+  { name: 'chats-no-entry', section: '看板', open: at(`/ui/chats?workspace=${W.plain}`) },
+  { name: 'chats-entry-paused', section: '看板', open: at(`/ui/chats?workspace=${W.paused}`) },
   {
     name: 'chats-rejected',
-    section: '对话',
+    section: '看板',
     open: sent('/ui/chats', { workspace: W.plain, _to: `${W.plain}:`, _text: '帮我看看' }),
   },
   ...Object.entries(C).map(
     ([name, id]): ChatPageStop => ({
       name: `chat-${name.replaceAll('_', '-')}`,
-      section: '对话',
+      section: '看板',
       open: at(chatAt(id)),
     }),
   ),
-  { name: 'chat-question', section: '对话', open: patched(C.dispatched, 0, QUESTION) },
-  { name: 'chat-card-own', section: '对话', open: patched(C.dispatched, 0, OWN) },
-  { name: 'chat-card-stopped', section: '对话', open: patched(C.dispatched, 0, STOPPED) },
-  { name: 'chat-missing', section: '对话', open: at('/ui/chats/h-ffffffffffffffff') },
+  { name: 'chat-question', section: '看板', open: patched(C.dispatched, 0, QUESTION) },
+  { name: 'chat-card-own', section: '看板', open: patched(C.dispatched, 0, OWN) },
+  { name: 'chat-card-stopped', section: '看板', open: patched(C.dispatched, 0, STOPPED) },
+  { name: 'chat-missing', section: '看板', open: at('/ui/chats/h-ffffffffffffffff') },
   {
     name: 'chat-send-rejected',
-    section: '对话',
+    section: '看板',
     open: sent(`/ui/chats/${C.replied}/messages`, { _to: 'aa', _text: ' ' }),
   },
-  { name: 'chat-pick-task', section: '对话', open: at((w) => pickAt(w, C.routed, 'task', 1)) },
+  { name: 'chat-pick-task', section: '看板', open: at((w) => pickAt(w, C.routed, 'task', 1)) },
   {
     name: 'chat-pick-forward',
-    section: '对话',
+    section: '看板',
     open: at((w) => pickAt(w, C.external, 'forward', 2)),
   },
   {
     name: 'chat-pick-rejected',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       await w.get(pickAt(w, C.external, 'forward'))
       return sent(`/ui/chats/${C.external}/forward`, {
@@ -624,7 +626,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
   },
   {
     name: 'chat-pick-changed',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       const { status, html } = await w.get(`/ui/chats/${C.rest}/task?n=1&seen=1`)
       return { status, html, url: null }
@@ -632,12 +634,12 @@ export const CHAT_PAGES: ChatPageStop[] = [
   },
   {
     name: 'chats-cleaning',
-    section: '对话',
+    section: '看板',
     open: at('/ui/chats?removed=cleaning'),
   },
   {
     name: 'chat-undelivered',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       await w.get(chatAt(C.disconnected))
       const id = first(w, C.disconnected)
@@ -651,7 +653,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
   },
   {
     name: 'chats-gone',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       const { status, html } = await w.get('/ui/chats?workspace=ws%2Fdemo-closed')
       return { status, html, url: null }
@@ -660,7 +662,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
   {
     // 上一份补话没收下，又在输入框里写了一段更长的。
     name: 'chat-two-drafts',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       await w.get(chatAt(C.dispatched))
       const id = first(w, C.dispatched)
@@ -680,7 +682,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
   },
   {
     name: 'chat-external-failed',
-    section: '对话',
+    section: '看板',
     open: async (w) => {
       await w.fail(C.claimed, '那个网站打不开，页面上写着“请先登录”')
       return at(chatAt(C.claimed))(w)
@@ -749,17 +751,17 @@ export const CHAT_PAGES: ChatPageStop[] = [
   },
   {
     name: 'chat-card-handed',
-    section: '对话',
+    section: '看板',
     open: after(C.dispatched, (w, id) => w.fake.owner.handOff(id, 'cc')),
   },
   {
     name: 'chat-card-mine',
-    section: '对话',
+    section: '看板',
     open: after(C.dispatched, (w, id) => w.takeover(id)),
   },
   {
     name: 'chat-card-expired',
-    section: '对话',
+    section: '看板',
     open: after(C.dispatched, async (w, id) => {
       await w.fake.owner.handOff(id, 'cc')
       await w.fake.bot.expire(id)

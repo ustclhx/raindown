@@ -82,6 +82,7 @@ import {
   external,
   isEntryOwn,
   type PageError,
+  PageProblems,
   type RoleNames,
   relayedText,
   taskHref,
@@ -302,8 +303,9 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
 }
 
 export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
-  <SitePage current="chats" title="对话">
+  <SitePage current="board" title="对话" crumbs={[sectionCrumb('board')]}>
     <PageBody>
+      <PageHeader title="对话" />
       <ErrorBanner error={model.error} />
       {/* 一个能收的项目都没有，没有表单可填回去。 */}
       {model.projects.length === 0 && model.draft?.text ? (
@@ -1083,9 +1085,9 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
   const below = (draft?.text ?? '') !== ''
   return (
     <SitePage
-      current="chats"
+      current="board"
       title={title}
-      crumbs={[sectionCrumb('chats')]}
+      crumbs={[sectionCrumb('board'), { label: '对话', href: '/ui/chats' }]}
       project={view.workspace}
     >
       <PageBody
@@ -1170,6 +1172,8 @@ export interface PickModel {
   text: string
   /** 填错的地方。 */
   problem: string | null
+  /** 要先改好的规范。 */
+  links?: PageError['links']
   key: string
   now: number
 }
@@ -1211,9 +1215,13 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
   )
   return (
     <SitePage
-      current="chats"
+      current="board"
       title={words.title}
-      crumbs={[sectionCrumb('chats'), { label: chatTitle(view), href: `${base}#end` }]}
+      crumbs={[
+        sectionCrumb('board'),
+        { label: '对话', href: '/ui/chats' },
+        { label: chatTitle(view), href: `${base}#end` },
+      ]}
       project={view.workspace}
     >
       <PageBody width="form">
@@ -1272,9 +1280,10 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
             </Field>
           ) : null}
           {model.problem === null ? null : (
-            <p role="alert" className="text-destructive" data-problems="">
-              {model.problem}
-            </p>
+            <div role="alert" className="text-destructive" data-problems="">
+              <p>{model.problem}</p>
+              <PageProblems list={[]} links={model.links} />
+            </div>
           )}
           <div className="flex gap-2">
             <Button variant="primary">{words.button}</Button>

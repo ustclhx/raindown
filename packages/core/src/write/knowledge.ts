@@ -897,7 +897,11 @@ async function changeIssues(
   after: string | null,
   o: GitReadOptions,
   /** `owner`：批准与本人直接写再查决策度量的数据源（只给本人，D1），角色提差异不查。 */
-  { owner = false, restoring = false }: { owner?: boolean; restoring?: boolean } = {},
+  {
+    owner = false,
+    restoring = false,
+    fixWorkspace = false,
+  }: { owner?: boolean; restoring?: boolean; fixWorkspace?: boolean } = {},
 ): Promise<Result<null>> {
   const brain = raindownPaths(home).brain
   const ws = await loadWorkspaces(home)
@@ -915,6 +919,7 @@ async function changeIssues(
       : {}),
     ownerChange: false,
     restoring,
+    fixWorkspace,
     head: async (path) => {
       if (head === null) return null
       const r = await textAt(brain, head, path, o)
@@ -1184,6 +1189,7 @@ async function applyChange(
   const checked = await changeIssues(home, view.data, filePath, facts.data.current, plan.after, o, {
     owner: true,
     restoring: plan.op === 'revert',
+    fixWorkspace: plan.op === 'write',
   })
   if (!checked.ok) return checked
   if (plan.after !== null) {

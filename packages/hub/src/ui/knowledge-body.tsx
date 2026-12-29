@@ -1,7 +1,8 @@
-import { entryIdToPath, markdownTarget, wikiTarget } from '@raindown/core'
+import { entryIdToPath, markdownTarget, PLAYBOOK_FENCE, wikiTarget } from '@raindown/core'
 import {
   CheckIcon,
   cn,
+  Disclosure,
   Table,
   TableBody,
   TableCell,
@@ -268,6 +269,13 @@ function block(token: Token, at: Place): ReactNode {
         </p>
       )
     case 'code':
+      // 做法页上面已经拆开写过这一段。
+      if (t.lang === PLAYBOOK_FENCE)
+        return (
+          <Disclosure summary="原文">
+            <CodeBlock label="原文">{t.text}</CodeBlock>
+          </Disclosure>
+        )
       return <CodeBlock label={t.lang ? `代码（${t.lang}）` : '代码'}>{t.text}</CodeBlock>
     case 'blockquote':
       return (

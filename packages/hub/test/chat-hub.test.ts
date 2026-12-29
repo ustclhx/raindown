@@ -8,6 +8,7 @@ import {
 import { type ChatHub, chatHub, WS } from './chat-hub-rig.ts'
 import { said, sayTo, setEntryOn } from './hub-browser.ts'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
+import { currentOf, navOf, tabsOf } from './shell-html.ts'
 
 /**
  * 对话在用起来的中枢里真的接上了（add-conversation 7.1、7.3）：清扫、等你的数、只能在网页上点的几样，
@@ -74,6 +75,23 @@ test('没人来取满 15 分钟：清扫开出提醒，看板和导航按轮次�
     c.ok(await c.report('aa', pack, { status: 'reply', summary: '看过了' }))
   }
   expect((await chatEvents('inbox.item_closed')).length).toBe(2)
+})
+
+test('导航里没有对话；手机和桌面都能从看板的卡片打开原来的对话，照常接着说', async () => {
+  await start()
+  const chat = await sayTo(c.web, { workspace: WS, to: 'aa', text: '在吗' })
+  await c.h.clock.advance(CHAT_OVERDUE_MINUTES * MIN + SWEEP)
+  const board = await c.web.get('/ui/board')
+  // 侧栏和底部栏是同一页里的两份导航：都没有对话，正文里的卡片两边共用。
+  expect(navOf(board.html).map((n) => n.label)).not.toContain('对话')
+  expect(tabsOf(board.html).map((n) => n.label)).toEqual(['看板', '项目', '知识', 'bot'])
+  const main = board.html.slice(board.html.indexOf('<main'))
+  expect(main).toContain(`href="/ui/chats/${chat}`)
+  const opened = await c.web.get(`/ui/chats/${chat}`)
+  expect(said(opened.html)).toContain('在吗')
+  expect(currentOf(opened.html)).toEqual(['看板'])
+  await sayTo(c.web, { workspace: WS, to: 'aa', text: '再问一句', chat_id: chat })
+  expect(said((await c.web.get(`/ui/chats/${chat}`)).html)).toContain('再问一句')
 })
 
 test('取走以后没回：不用打开页面，清扫自己记作废，页面写明，再回的不收', async () => {

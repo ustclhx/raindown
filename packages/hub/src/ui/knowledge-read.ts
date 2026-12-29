@@ -7,16 +7,12 @@ import {
   readFileAt,
   readHeadCommit,
   readPatrolTree,
-  readSkillPin,
   researchHead,
   researchHeader,
-  type TaskKnowledge,
   type TreeEntry,
   type TrustedEntry,
   trustedEntryOf,
 } from '@raindown/core'
-import type { PinnedNormView, PinnedSkillView, TaskKnowledgeView } from './task-views.tsx'
-import { webWording } from './wording.tsx'
 
 /**
  * 知识页读的是 `brain` 的**当前提交**（add-reviewed-knowledge D16）：任务固定规范与技能、批准知识修改都以提交为准，
@@ -171,67 +167,4 @@ export async function readAttachmentText(
   const r = await readFileAt(brain, { commit }, id)
   if (r.ok) return { text: r.data.text }
   return r.error.code === 'not_text' ? 'not_text' : null
-}
-
-/**
- * 任务页"规范与技能"（add-reviewed-knowledge D9、D10）：建单事件里固定的那份，加上每一项在知识库当前提交里的情况
- * （还是这一版、已有新版、已不在、现在读不到）。旧任务没有 `knowledge` 时是 `missing`，不当作"没有规范"。
- */
-export async function taskKnowledgeView(
-  home: string,
-  today: string,
-  fixed: TaskKnowledge | undefined,
-): Promise<TaskKnowledgeView> {
-  if (fixed === undefined) return { state: 'missing' }
-  if (fixed.state === 'unavailable') return { state: 'unavailable' }
-  const snap =
-    fixed.norms.length > 0 || fixed.skills.length > 0 ? await readKbSnapshot(home, today) : null
-  const current = snap?.ok ? snap : null
-  const normNow = (id: string, version: number): PinnedNormView['now'] => {
-    if (current === null) return 'unknown'
-    const e = current.entries.find((x) => x.id === id)
-    if (e?.tier !== 'norm') return 'gone'
-    return e.header.version > version ? 'newer' : 'same'
-  }
-  const skills: PinnedSkillView[] = []
-  for (const s of fixed.skills) {
-    let now: PinnedSkillView['now'] = 'unknown'
-    if (current !== null) {
-      if (current.commit === null) now = 'gone'
-      else {
-        const pin = await readSkillPin(
-          raindownPaths(home).brain,
-          current.commit,
-          s.id.slice('skills/'.length),
-        )
-        now = pin.ok
-          ? pin.data.tree === s.tree
-            ? 'same'
-            : 'newer'
-          : pin.error.code === 'not_found'
-            ? 'gone'
-            : 'unknown'
-      }
-    }
-    skills.push({ id: s.id, version: s.version, description: s.description, now })
-  }
-  // 规范的标题：建单时没存，取知识库里现在的（读不到或已删时为 null，页面写标识）。
-  const titleOf = (id: string): string | null => {
-    const e = current?.entries.find((x) => x.id === id)
-    return e?.tier === 'norm' ? e.header.title : null
-  }
-  return {
-    state: 'ok',
-    norms: fixed.norms.map((n) => ({
-      id: n.id,
-      title: titleOf(n.id),
-      version: n.version,
-      effective_on: n.effective_on,
-      text: n.text,
-      checked_by: n.check.kind === 'checker' ? webWording(n.check.label) : null,
-      now: normNow(n.id, n.version),
-    })),
-    omitted: fixed.norms_omitted,
-    skills,
-  }
 }

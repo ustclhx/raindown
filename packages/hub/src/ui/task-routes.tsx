@@ -13,7 +13,9 @@ import {
   hideSecrets,
   isQueueEvent,
   isTerminalStatus,
+  type KnowledgeSnapshot,
   knowledgeEntryIds,
+  knowledgeSnapshots,
   listDeliverables,
   listPrincipals,
   localDate,
@@ -28,9 +30,9 @@ import {
   type SubmissionView,
   sanitizeExternal,
   signOffReason,
-  skillVersionOf,
   subjectLabel,
   type TaskView,
+  type TrustedEntry,
   taskAssignee,
   taskStageNote,
   visibilityOfTask,
@@ -41,7 +43,12 @@ import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
 import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
-import type { ApprovalService, NoteService } from '../delivery/approval.ts'
+import {
+  type ApprovalService,
+  actsOf,
+  type NoteService,
+  submittedVerdict,
+} from '../delivery/approval.ts'
 import { awaitAdvice } from '../delivery/claim-again.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import { talkOf } from '../delivery/notes.ts'
@@ -81,13 +88,16 @@ import {
   sheetRequestFromForm,
   TOO_LARGE,
 } from './forms.ts'
-import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
-import { type NewTaskModel, NewTaskPage } from './new-task-views.tsx'
+import { brokenPlaybooks, entryTitle, playbooksFor } from './knowledge-pages.ts'
+import { entryWorkspace, readKbSnapshot } from './knowledge-read.ts'
+import { type NewTaskModel, NewTaskPage, playbookIn, playbookValue } from './new-task-views.tsx'
+import { normLinks } from './norm-links.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
 import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
+import { type TaskKnowledgeView, taskKnowledgeView } from './task-knowledge.ts'
 import { nameOf as personName, seenAt } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
 import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
@@ -101,7 +111,6 @@ import {
   type ReviewSection,
   type ReviewTaskInfo,
   type SubmitFormModel,
-  type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
   type TaskTalk,
@@ -239,6 +248,7 @@ export function mountTaskPages(
   gate: UiGate,
 ): (task: TaskView) => Promise<TaskDetail> {
   const { ledger } = deps
+  const knowledge = knowledgeSnapshots(raindownPaths(deps.home).brain)
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideDeep = <T,>(value: T): T => redactDeep(value, hide)
 
@@ -294,6 +304,37 @@ export function mountTaskPages(
 
   // ---------- 新建任务 ----------
 
+  /** 知识库里现在的条目。 */
+  const entriesNow = async (): Promise<ReadonlyMap<string, TrustedEntry>> => {
+    const snap = await readKbSnapshot(deps.home, localDate(new Date(deps.now())))
+    return new Map(snap.ok ? snap.entries.map((e) => [e.id, e] as const) : [])
+  }
+  /** 一条知识现在叫什么；查不到为 null。 */
+  const entryTitleOf = async (know: KnowledgeSnapshot): Promise<(id: string) => string | null> => {
+    const entries = await entriesNow()
+    return (id) => {
+      const e = entries.get(id)
+      return e === undefined ? null : entryTitle(e, know)
+    }
+  }
+
+  /** 几页叫什么、各在哪个项目：“周报”（项目甲）、“术语表”（全局）。 */
+  const pagesWithProject = async (ids: readonly string[]): Promise<string> => {
+    const [entries, know, projects] = [
+      await entriesNow(),
+      await knowledge.take(),
+      await projectNames(),
+    ]
+    return ids
+      .map((id) => {
+        const e = entries.get(id)
+        return e === undefined
+          ? `“${id}”`
+          : `“${hide(entryTitle(e, know))}”（${projects.of(entryWorkspace(e) ?? GLOBAL_REF)}）`
+      })
+      .join('、')
+  }
+
   const newTaskModel = async (
     values: NewTaskModel['values'],
     error: PageError | null = null,
@@ -310,7 +351,7 @@ export function mountTaskPages(
               name: e.name,
               title: e.title,
               version: e.version,
-              // 没勾"我要亲自看"时，用这份约定的任务也要你看（约定里有人工确认）。
+              // 没勾"我要亲自看"时，用这份约定的任务也要你看（约定里写了要你签收）。
               human_confirm: signOffReason({ owner_sign_off: false }, { spec: e.spec }) !== null,
             },
           ]
@@ -332,23 +373,28 @@ export function mountTaskPages(
           })),
       }))
       .filter((g) => g.roles.length > 0)
-    // 可选的技能：知识库当前提交里的合法技能（与建任务时固定的来源相同）；读不到时这一项写明。
-    const snap = await readKbSnapshot(deps.home, localDate(new Date(deps.now())))
-    const skills = snap.ok
-      ? snap.entries.flatMap((e) =>
-          e.tier === 'skill'
-            ? [
-                {
-                  name: e.id.slice('skills/'.length),
-                  version: skillVersionOf(e.header),
-                  description: e.header.description,
-                },
-              ]
-            : [],
-        )
-      : null
+    // 做法和可选的技能取自知识库的当前提交，和建任务时固定的来源相同；读不到时没有做法，技能那一项写明。
+    const know = await knowledge.take()
+    const titleOf = know.state === 'ok' ? await entryTitleOf(know) : () => null
+    const skills =
+      know.state === 'ok'
+        ? [...know.skills.values()].flatMap(({ name, pin, run }) =>
+            pin && run === null
+              ? [{ name, version: pin.version, description: pin.description }]
+              : [],
+          )
+        : null
     return {
       projects,
+      playbooks: hideDeep(
+        playbooksFor(know, {
+          workspaces: projects.refs,
+          today: localDate(new Date(deps.now())),
+          titleOf,
+        }),
+      ),
+      playbooks_broken: hideDeep(brokenPlaybooks(know)),
+      role_names: namesOf(roles),
       skills: hideDeep(skills),
       deliverables: hideDeep(deliverables),
       deliverables_unread: {
@@ -367,11 +413,12 @@ export function mountTaskPages(
   // 必须在 `/tasks/:id` 之前登记。
   app.get('/tasks/new', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
+    const playbook = c.req.query('playbook')
     const model = await newTaskModel({
-      // 没指定项目时预选第一个，和浏览器原本的默认一致；约定预选 general。
+      // 没指定项目时预选第一个，和浏览器原本的默认一致；从做法页来的预选那一页，否则预选 general。
       workspace: c.req.query('workspace') ?? GLOBAL_REF,
       goal: '',
-      deliverable: 'general',
+      deliverable: playbook ? playbookValue(playbook) : 'general',
       context: '',
       parent: c.req.query('parent') ?? '',
       assignee: '',
@@ -735,6 +782,10 @@ export function mountTaskPages(
       extra.reply?.block === String(blocked.seq)
     if (!replyOpen) lost.push(reply)
     if (handoff === null || !sameHandoff) lost.push(extra.handoff?.note ?? '')
+    const pendingId =
+      task.status === 'verifying'
+        ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
+        : null
     const model: Omit<
       TaskPageModel,
       | 'submit'
@@ -770,10 +821,7 @@ export function mountTaskPages(
       blocked: clean(blocked),
       resumed: clean(resumed),
       reply_draft: replyOpen ? reply : '',
-      pending:
-        task.status === 'verifying'
-          ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
-          : null,
+      pending: pendingId,
       auto_accepted:
         task.status === 'done' && detail.record.auto_accepted === true
           ? (detail.record.submitted?.submission_id ?? null)
@@ -784,6 +832,11 @@ export function mountTaskPages(
         latestSubmission.decision?.platform_answer
           ? latestSubmission.submission_id
           : null,
+      why: signOffReason(
+        task.contract,
+        task.deliverable,
+        pendingId === null ? undefined : actsOf(submittedVerdict(events, pendingId)),
+      ),
       sign_off: stage === 'waiting-human-review' ? signOffOf(task) : null,
       evidence,
       reviews:
@@ -889,12 +942,22 @@ export function mountTaskPages(
     }
   }
 
-  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）：试单没有。 */
+  /** 按哪几页做（add-playbook-pages P10）：试单没有。 */
   const knowledgeOf = async (task: TaskView): Promise<TaskKnowledgeView | null> => {
     if (task.contract.trial !== undefined) return null
-    const created = ledger.taskEvents(task.id).find((e) => e.type === 'task.created')
-    const fixed = created?.type === 'task.created' ? created.payload.knowledge : undefined
-    return hideDeep(await taskKnowledgeView(deps.home, localDate(new Date(deps.now())), fixed))
+    const know = await knowledge.take()
+    const titleOf = await entryTitleOf(know)
+    const view = taskKnowledgeView({
+      task: ledger.getTask(task.id) ?? task,
+      events: ledger.taskEvents(task.id),
+      claims: ledger.taskClaims(task.id),
+      ledger,
+      know,
+      titleOf,
+      hide,
+    })
+    const external = ledger.taskObservation(task.id)?.external != null
+    return external ? redactDeep(view, (text) => hide(sanitizeExternal(text))) : hideDeep(view)
   }
 
   /** 结果单里写到的知识条目现在的标题；已经不在、写坏了的查不到。 */
@@ -1195,30 +1258,6 @@ export function mountTaskPages(
   }
 
   write('/tasks', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    // 只认表单里的这几项：带试单标记（trial）或其他不认识的项按未知字段拒绝，不建任务（D13）。
-    const unknown = [...form.keys()].filter((k) => !CREATE_FORM_FIELDS.has(k))
-    if (unknown.length > 0) {
-      const model = await newTaskModel(
-        {
-          workspace: formValue(form, 'workspace') ?? '',
-          goal: formValue(form, 'goal') ?? '',
-          deliverable: formValue(form, 'deliverable') ?? '',
-          context: formValue(form, 'context') ?? '',
-          parent: (formValue(form, 'parent') ?? '').trim(),
-          assignee: (formValue(form, 'assignee') ?? '').trim(),
-          readonly: formValue(form, 'readonly') === 'yes',
-          sign_off: formValue(form, 'sign_off') === 'yes',
-          skills: form.get('skills') ?? [],
-        },
-        {
-          code: 'invalid_arguments',
-          message: `表单里有 ${unknown.length} 项不认识的内容，任务没有创建。请刷新页面后重新填写。`,
-          problems: [],
-        },
-        true,
-      )
-      return gate.page(c, <NewTaskPage model={model} />, 400)
-    }
     const values = {
       workspace: formValue(form, 'workspace') ?? '',
       goal: formValue(form, 'goal') ?? '',
@@ -1230,13 +1269,27 @@ export function mountTaskPages(
       sign_off: formValue(form, 'sign_off') === 'yes',
       skills: form.get('skills') ?? [],
     }
+    // 只认表单里的这几项：带试单标记（trial）或其他不认识的项按未知字段拒绝，不建任务（D13）。
+    const unknown = [...form.keys()].filter((k) => !CREATE_FORM_FIELDS.has(k))
+    if (unknown.length > 0) {
+      const model = await newTaskModel(
+        values,
+        {
+          code: 'invalid_arguments',
+          message: `表单里有 ${unknown.length} 项不认识的内容，任务没有创建。请刷新页面后重新填写。`,
+          problems: [],
+        },
+        true,
+      )
+      return gate.page(c, <NewTaskPage model={model} />, 400)
+    }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
     // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口的缺省约定 general 上。
     const missing = [
       ...(values.workspace.trim() ? [] : ['请选择项目']),
       ...(values.goal.trim() ? [] : ['请填写目标']),
-      ...(values.deliverable.trim() ? [] : ['请选择交付约定']),
+      ...(values.deliverable.trim() ? [] : ['请选一页做法或交付约定']),
     ]
     if (missing.length > 0) {
       const model = await newTaskModel(
@@ -1246,11 +1299,12 @@ export function mountTaskPages(
       )
       return gate.page(c, <NewTaskPage model={model} />, 400)
     }
+    const playbook = playbookIn(values.deliverable)
     const r = await deps.delivery.createTask(
       {
         workspace: values.workspace,
         goal: values.goal,
-        deliverable: values.deliverable,
+        ...(playbook === null ? { deliverable: values.deliverable } : { playbook }),
         ...(context.length > 0 ? { context } : {}),
         ...(values.parent ? { parent: values.parent } : {}),
         // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。
@@ -1259,7 +1313,7 @@ export function mountTaskPages(
         ...(values.readonly ? { readonly: true } : {}),
         // 要不要你亲自看（add-auto-accept D2）：缺省不用，检查都通过就自动完成。
         ...(values.sign_off ? { owner_sign_off: true } : {}),
-        // 技能（add-reviewed-knowledge D10）：建任务时由服务固定当时审过的版本；个数上限与是否存在由服务核对。
+        // 技能：建任务时由服务固定当时的版本；个数上限与是否存在由服务核对。
         ...(values.skills.length > 0 ? { skills: values.skills } : {}),
         ...(key ? { idempotency_key: key } : {}),
       },
@@ -1267,7 +1321,10 @@ export function mountTaskPages(
     )
     if (r.ok) return done(c, r.data.task.id)
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
+    const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
+    const pages = Array.isArray(details) ? [] : (details?.pages ?? [])
     const permitText: Record<string, string> = {
+      pages_unreadable: `任务没有创建：所选角色读不到${await pagesWithProject(pages)}。请换一个角色，或给它加上对应的项目（或全局）。`,
       external_reader_limit:
         '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
       readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
@@ -1276,8 +1333,12 @@ export function mountTaskPages(
       Object.hasOwn(permitText, r.error.code) ||
       r.error.code === 'role_not_authorized' ||
       (r.error.code === 'invalid_arguments' &&
-        Array.isArray(r.error.details) &&
-        (r.error.details as { field?: unknown }[]).some((p) => p?.field === 'assignee'))
+        Array.isArray(details) &&
+        details.some((p) => p?.field === 'assignee'))
+    const playbookRejected =
+      r.error.code === 'invalid_arguments' &&
+      Array.isArray(details) &&
+      details.some((p) => p?.field === 'playbook')
     const error = assigneeRejected
       ? {
           code: r.error.code,
@@ -1287,8 +1348,27 @@ export function mountTaskPages(
               ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
               : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
           problems: [],
+          ...(r.error.code === 'pages_unreadable'
+            ? { links: [{ href: '/ui/roles', title: 'bot 和角色', text: '去这里给它加项目' }] }
+            : {}),
         }
-      : pageError(r.error)
+      : playbookRejected
+        ? {
+            code: r.error.code,
+            message:
+              '任务没有创建：“按什么做”选的做法在这个项目里用不了，或者写坏了、已经不在了。请重新选一个；想看哪里不对，到“知识”里打开那一页。',
+            problems: [],
+          }
+        : r.error.code === 'norms_unclear'
+          ? {
+              ...pageError(r.error),
+              message: '任务没有创建：有规范要先改好。',
+              ...(await normLinks(
+                { home: deps.home, today: localDate(new Date(deps.now())), hide },
+                r.error,
+              )),
+            }
+          : pageError(r.error)
     const model = await newTaskModel(values, error, true)
     return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
   })

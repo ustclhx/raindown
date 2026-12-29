@@ -42,8 +42,13 @@ export const claimSeq = (events: readonly LedgerEvent[], claimId: string): numbe
         e.payload.claim_id === claimId,
   )?.seq
 
-export const pageRead = (events: readonly LedgerEvent[], claimId: string, id: string): boolean =>
-  events.some(
+/** 这次领取读这一页的那条记录；没读过为 undefined。 */
+export const pageRead = (
+  events: readonly LedgerEvent[],
+  claimId: string,
+  id: string,
+): LedgerEvent | undefined =>
+  events.find(
     (e) => e.type === 'task.page_read' && e.payload.claim_id === claimId && e.payload.id === id,
   )
 

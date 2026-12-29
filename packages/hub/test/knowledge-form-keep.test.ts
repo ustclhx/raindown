@@ -16,17 +16,20 @@ const CHANGE: Record<keyof KbFormValues, Change> = {
   workspace: { to: 'ws/other', keys: ['workspace'] },
   deliverables: { to: ['改'], keys: ['deliverables'] },
   check: { to: 'remind', keys: ['check'] },
+  check_fields: { to: ['other'], keys: ['fields'] },
+  check_role: { to: 'writer', keys: ['reviewer'] },
   sources: { to: '改', keys: ['sources'] },
   verified_on: { to: '2026-12-09', keys: ['verified_on'] },
   superseded_by: { to: 'internal/other', keys: ['superseded_by'] },
-  resource_kind: { to: 'repo', keys: ['resource_kind'] },
+  resource_kind: { to: 'repo', keys: ['resource_kind', 'updates', 'read_with'] },
+  updates: { to: '每小时', keys: ['updates'] },
+  read_with: { to: '只读账号', keys: ['read_with'] },
   status: { to: 'proposed', keys: ['status'] },
   expected_outcome: { to: '改', keys: ['expected_outcome'] },
   decided_on: { to: '2026-12-09', keys: ['decided_on'] },
   description: { to: '改', keys: ['description'] },
   license: { to: '改', keys: ['license'] },
   compatibility: { to: '改', keys: ['compatibility'] },
-  skill_version: { to: '9', keys: ['version'] },
   m_metric: { to: 'fail_rate', keys: ['metric', 'threshold'] },
   m_source: { to: 'other', keys: ['source'] },
   m_subject: { to: 'cart', keys: ['subject'] },
@@ -70,7 +73,17 @@ deliverables: # 注释六
   - review
   - code
 check: # 注释七
-  reviewer: editor # 注释八
+  checker: required_fields # 注释八
+  fields: # 注释九
+    - verified_how
+`,
+  reviewed: `title: 标题 # 注释一
+summary: 摘要
+version: 3
+effective_on: 2026-01-01
+owner: user
+check: # 注释二
+  reviewer: editor # 注释三
 `,
   note: `type: note # 种类\n${common}verified_on: null # 还没核实\n`,
   resource: `type: resource # 种类\n${common}verified_on: null # 还没核实
@@ -78,6 +91,11 @@ resource_kind: domain # 域名
 registrar: " 自己加的 " # 注释八
 nested:
   a: 1 # 注释九
+`,
+  dataset: `type: resource # 种类\n${common}verified_on: 2026-12-01 # 核实
+resource_kind: dataset # 资料库
+updates: " 每天 " # 多久
+read_with: " 只读 " # 怎么读
 `,
   decision: `type: decision # 种类\n${common}verified_on: 2026-12-01 # 核实
 status: superseded # 状态
@@ -115,7 +133,8 @@ type Sample = keyof typeof RAW
 const SAMPLES = Object.fromEntries(
   Object.entries(RAW).map(([k, yaml]) => [k, parseDocument(yaml).toString({ lineWidth: 0 })]),
 ) as Record<Sample, string>
-const tierOf = (s: Sample) => (s === 'norm' || s === 'skill' ? s : 'internal')
+const tierOf = (s: Sample) =>
+  s === 'reviewed' ? 'norm' : s === 'norm' || s === 'skill' ? s : 'internal'
 
 /** 去掉这几个键和它们下面缩进更深的行。 */
 function without(yaml: string, keys: readonly string[]): string {
@@ -152,11 +171,10 @@ function saved(
 describe('只改一项，其余原样', () => {
   for (const sample of Object.keys(SAMPLES) as Sample[]) {
     const source = SAMPLES[sample]
-    const bumped = sample === 'norm' ? ['version', 'effective_on'] : []
+    const bumped = tierOf(sample) === 'norm' ? ['version', 'effective_on'] : []
     for (const [field, change] of Object.entries(CHANGE)) {
       if (change === null) continue
       if (change.keys.some((k) => !new RegExp(`^ *${k}:`, 'm').test(source))) continue
-      if (field === 'skill_version' && sample !== 'skill') continue
       test(`${sample}：${field}`, () => {
         const next = saved(sample, { [field]: change.to })
         const ignore = [...change.keys, ...bumped]
@@ -178,7 +196,7 @@ describe('只改一项，其余原样', () => {
 })
 
 test('什么都没改：规范只换成新的一版，其余几种一个字不变', () => {
-  for (const sample of ['note', 'resource', 'decision', 'skill'] as const)
+  for (const sample of ['note', 'resource', 'dataset', 'decision', 'skill'] as const)
     expect(saved(sample, {})).toBe(SAMPLES[sample])
   const norm = saved('norm', {})
   expect(norm).toContain('version: 4\neffective_on: 2026-12-27\n')
@@ -188,7 +206,8 @@ test('什么都没改：规范只换成新的一版，其余几种一个字不�
 })
 
 describe('表单里显示不出原样的值，没动过也照留', () => {
-  for (const sample of Object.keys(SAMPLES) as Sample[]) {
+  // 规范不算：空值就是写坏了，要能改好，见 ui-playbook.test.ts 的“写坏的规范”。
+  for (const sample of (Object.keys(SAMPLES) as Sample[]).filter((s) => tierOf(s) !== 'norm')) {
     const keys = [...SAMPLES[sample].matchAll(/^([\w-]+):/gm)].map((m) => m[1] as string)
     // 版本和生效日期本来就要换；名字建好后不能改；读不懂的成效目标要重选或移除。
     const skip = ['version', 'effective_on', 'owner', 'name', 'measure', 'judge_on']

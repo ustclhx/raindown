@@ -46,6 +46,14 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '总入口转告的要求给别人看之前先遮蔽',
   ],
+  "hub/src/ui/task-knowledge.ts: return basis?.kind === 'norm_review' &&": [
+    1,
+    '任务页找出核这份结果的那几张，写核得怎样',
+  ],
+  "hub/src/ui/task-knowledge.ts: const reviewing = task.basis?.kind === 'norm_review'": [
+    1,
+    '复核任务自己的页面不写核得怎样',
+  ],
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || isSelfClosing(created.payload, [created])) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],

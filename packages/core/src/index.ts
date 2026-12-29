@@ -81,8 +81,10 @@ export {
   type InternalHeader,
   type InternalType,
   isCurrent,
+  type KbIssue,
   type NormHeader,
   normCheckRule,
+  normHeader,
   RESOURCE_KINDS,
   type ResearchHeader,
   researchHeader,
@@ -90,7 +92,7 @@ export {
   skillAliases,
   validateKbFile,
 } from './kb/schema.ts'
-export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
+export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX } from './kb/skills.ts'
 export * from './kb/superseded.ts'
 export { currentPageVersion, pageVersionsAt } from './kb/versions.ts'
 export * from './ledger/index.ts'

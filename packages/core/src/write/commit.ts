@@ -32,6 +32,7 @@ import {
   measureSourceWords,
 } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { workspaceRef } from '../schema/common.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
 import {
@@ -240,6 +241,8 @@ export interface EntryCheckContext {
   ownerChange: boolean
   /** 退回以前的内容：旧规范没写怎么核也放行。 */
   restoring?: boolean
+  /** 本人直接保存：原来的项目写了但不合格式（写坏了）时，改成对的不算换项目。 */
+  fixWorkspace?: boolean
   /**
    * 读决策度量指向的数据源（不存在或读不出为 null）。只有本人写入与批准知识差异的路径提供；
    * 不提供就不查（角色提差异时不能从说明里打听数据源，add-decision-outcomes D1）。
@@ -347,7 +350,10 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     const before = headerOf(headText)
     if (before === null) continue
     const transfer = ctx.ownerChange && file.tier === 'internal' && header.type === 'resource'
-    if (workspaceOf(path, before) !== ws && !transfer) {
+    const was = workspaceOf(path, before)
+    const fixing =
+      ctx.fixWorkspace === true && was !== undefined && !workspaceRef.safeParse(was).success
+    if (was !== ws && !transfer && !fixing) {
       at(
         path,
         'workspace',
