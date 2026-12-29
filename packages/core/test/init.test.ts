@@ -13,8 +13,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { loadDeliverable } from '../src/deliverables/load.ts'
-import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
+import { builtinDeliverable } from '../src/deliverables/builtin.ts'
 import { findExecutable } from '../src/doctor.ts'
 import { git, gitCommit, raindownAuthor } from '../src/git.ts'
 import { resolveRaindownHome } from '../src/home.ts'
@@ -86,7 +85,7 @@ describe('raindown init', () => {
     await init(home)
     const config = join(home, 'config')
     const files = (await git(config, ['ls-files'])).stdout.trim().split('\n')
-    expect(files).toContain('deliverables/general.yaml')
+    expect(files.filter((f) => f.startsWith('deliverables/'))).toEqual([])
     expect(files.filter((f) => /^(roles\/|policies\.yaml|node\.yaml)/.test(f))).toEqual([])
     const hits = files.filter((f) =>
       /supervisor|merger|pr-merge|主管|代答|代批|代回复|自动合并|执行器|托管任务/i.test(
@@ -179,72 +178,37 @@ describe.skipIf(!findExecutable('gitleaks'))('提交前钩子（需要 gitleaks�
   })
 })
 
-describe('默认交付约定', () => {
-  test('首次初始化：general.yaml 存在、能加载、两个字段且 output 必填、有中文注释', async () => {
+describe('交付约定随程序走，不写进数据目录', () => {
+  test('首次初始化不写约定文件；自带的 general 两个字段、output 必填、查过就完成', async () => {
     const home = tempHome('raindown-init-deliv-')
-    const r = await init(home)
-    expect(r.created).toContain('config/deliverables/general.yaml')
-    const file = join(home, 'config/deliverables/general.yaml')
-    expect(readFileSync(file, 'utf8')).toMatch(/^# 通用交付约定/)
-    const loaded = loadDeliverable(home, 'general', { registeredSecrets: NO_REGISTERED_SECRETS })
-    if (!loaded.ok) throw new Error(loaded.error.message)
-    // 默认约定的版本固定：模板被改动时这里会提醒同步设计文档 D2。
-    expect(loaded.data.version).toBe('6584c6d6fc1d3184')
-    const spec = loaded.data.spec
+    await init(home)
+    expect(existsSync(join(home, 'config/deliverables'))).toBe(false)
+    const { version, spec } = builtinDeliverable('general')
+    // 版本固定：改了自带的约定，升级前没动过它的人也会在体检里看到提示，这里提醒一声。
+    expect(version).toBe('6584c6d6fc1d3184')
     expect(spec.fields.map((f) => f.name)).toEqual(['output', 'evidence'])
     const required = spec.checks.find((c) => c.checker === 'required_fields')
     expect(required?.params).toEqual({ fields: ['output'] })
-    // 查过就完成（add-auto-accept D4）：默认约定不要求人工确认，要亲自看由建任务时定。
     expect(spec.checks.map((c) => c.checker)).toEqual(['required_fields'])
-    expect((await git(join(home, 'config'), ['ls-files'])).stdout).toContain(
-      'deliverables/general.yaml',
-    )
   })
 
-  test('已有数据目录补齐：缺失的约定被补写并报告，已有约定与其他文件不变', async () => {
+  test('升级前留下的约定文件一个字节不动，目录是链接的也不碰', async () => {
     const home = tempHome('raindown-init-deliv-')
-    await init(home)
-    const dir = join(home, 'config/deliverables')
-    writeFileSync(join(dir, 'mine.yaml'), '我自己的\n')
-    rmSync(join(dir, 'general.yaml'))
+    const file = join(home, 'config/deliverables/general.yaml')
+    mkdirSync(join(home, 'config/deliverables'), { recursive: true })
+    writeFileSync(file, '原有内容\n')
     const r = await init(home)
-    expect(r.created).toEqual(['config/deliverables/general.yaml'])
-    expect(formatInitReport(r)).toContain('+ config/deliverables/general.yaml')
-    expect(readFileSync(join(dir, 'mine.yaml'), 'utf8')).toBe('我自己的\n')
-    // 已有同名文件不覆盖。
-    writeFileSync(join(dir, 'general.yaml'), '用户改过\n')
-    const again = await init(home)
-    expect(again.created).toEqual([])
-    expect(readFileSync(join(dir, 'general.yaml'), 'utf8')).toBe('用户改过\n')
-  })
+    expect(r.created.filter((f) => f.includes('deliverables'))).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe('原有内容\n')
 
-  test('约定目录是指向别处的链接：拒绝补写、链接保留、目标仍为空，并说明路径', async () => {
-    const home = tempHome('raindown-init-deliv-')
+    const linked = tempHome('raindown-init-deliv-')
     const outside = tempHome('raindown-init-outside-')
     mkdirSync(outside, { recursive: true })
-    mkdirSync(join(home, 'config'), { recursive: true })
-    symlinkSync(outside, join(home, 'config/deliverables'))
-    const r = await init(home)
+    mkdirSync(join(linked, 'config'), { recursive: true })
+    symlinkSync(outside, join(linked, 'config/deliverables'))
+    expect((await init(linked)).created).not.toContain('config/deliverables')
+    expect(readlinkSync(join(linked, 'config/deliverables'))).toBe(outside)
     expect(readdirSync(outside)).toEqual([])
-    expect(lstatSync(join(home, 'config/deliverables')).isSymbolicLink()).toBe(true)
-    expect(readlinkSync(join(home, 'config/deliverables'))).toBe(outside)
-    expect(r.created).not.toContain('config/deliverables/general.yaml')
-    expect(r.skipped).toHaveLength(1)
-    expect(r.skipped[0]?.path).toBe(join(home, 'config/deliverables'))
-    expect(formatInitReport(r)).toContain(join(home, 'config/deliverables'))
-    expect(r.complete).toBe(false)
-    // 其余默认文件照常补齐，链接仍在。
-    expect(existsSync(join(home, 'config/.gitleaks.toml'))).toBe(true)
-    expect(readdirSync(outside)).toEqual([])
-  })
-
-  test('约定目录是普通目录且已有同名文件：不覆盖', async () => {
-    const home = tempHome('raindown-init-deliv-')
-    mkdirSync(join(home, 'config/deliverables'), { recursive: true })
-    writeFileSync(join(home, 'config/deliverables/general.yaml'), '原有内容\n')
-    const r = await init(home)
-    expect(r.skipped).toEqual([])
-    expect(readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')).toBe('原有内容\n')
   })
 })
 

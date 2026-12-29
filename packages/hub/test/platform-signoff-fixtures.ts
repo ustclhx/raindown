@@ -16,6 +16,7 @@ import type { HubBotProgress } from '../src/bot-progress/service.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { type RunHubOptions, type RunningHub, runHub } from '../src/index.ts'
 import type { HubPlatformSignOff } from '../src/platform-signoff/service.ts'
+import { specPage } from './brain-pages.ts'
 import { browserForms, type FormFields } from './browser-form.ts'
 import { must } from './ledger-helpers.ts'
 import {
@@ -174,6 +175,8 @@ export async function signOffWorld(
       )
       const id = task.id as string
       const claim_id = (await good(bot(cred, `/v1/tasks/${id}/claim`))).claim.claim_id as string
+      if (over.playbook)
+        await good(bot(cred, '/v1/kb/get', { id: `skills/${over.playbook}`, task: id }))
       const submit = async (claim = claim_id, summary = '做好了') => {
         const { submission } = await good(
           bot(cred, `/v1/tasks/${id}/report`, {
@@ -273,13 +276,14 @@ export function asked(
 /** 带中枢取证的约定 `probed`，查的是 `url`。 */
 export const withProbe = (url: string) => (home: string) => {
   const config = join(home, 'config')
-  for (const dir of ['sources', 'deliverables']) mkdirSync(join(config, dir), { recursive: true })
+  mkdirSync(join(config, 'sources'), { recursive: true })
   writeFileSync(
     join(config, 'sources', 'site.yaml'),
     `name: 站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${url}\n  every_minutes: 1440\n`,
   )
-  writeFileSync(
-    join(config, 'deliverables', 'probed.yaml'),
+  specPage(
+    { home, workspace: WS },
+    'probed',
     'title: 测试约定\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n  - { checker: hub_probe, params: { source: site } }\n',
   )
 }

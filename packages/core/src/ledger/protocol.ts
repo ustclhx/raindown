@@ -326,6 +326,8 @@ export const PROTOCOL_ERRORS = {
   probe_not_configured: { status: 409, kind: 'failure' },
   /** 建议的内容或候选组合变了，指纹对不上：请刷新后再批。 */
   suggestion_changed: { status: 409, kind: 'failure' },
+  /** 改的这一页做法在用，影响和他看到的不同：没有写入，`details.impact` 是最新的（`PlaybookImpact`，没有哪里在用为 null）。 */
+  impact_changed: { status: 409, kind: 'failure' },
   /** 建议已经批准、驳回或被取代。 */
   suggestion_closed: { status: 409, kind: 'failure' },
   /** 这个角色在这个项目里的待批建议已满。 */

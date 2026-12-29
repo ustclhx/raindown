@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
+import { isBuiltinDeliverable, retiredSuggestionText } from '../deliverables/builtin.ts'
+import { impactLines } from '../kb/impact.ts'
 import {
   type KbRevertView,
   REJECT_VERDICT_TEXT,
@@ -13,6 +15,7 @@ import {
 } from '../ledger/observation-protocol.ts'
 import { CAPABILITY_TOOLS } from '../principals/types.ts'
 import { AUTO_HELD_TEXT } from '../write/auto-apply.ts'
+import { impactParam, withImpactHint } from './impact.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -57,11 +60,6 @@ export const taskProposeOp = defineOperation({
   input: z.strictObject({
     workspace: z.string().max(200).meta({ description: '哪个项目（ws/<id>）' }),
     goal: z.string().max(4000).meta({ description: '要做成什么' }),
-    deliverable: z
-      .string()
-      .max(200)
-      .optional()
-      .meta({ description: '交付约定名；不写按建任务的规则' }),
     assignee: z
       .string()
       .max(200)
@@ -87,7 +85,6 @@ export const taskProposeOp = defineOperation({
   roleParams: {
     workspace: '形如 ws/<id>',
     goal: '要做成什么',
-    deliverable: '交付约定名（小写英文），一般不写',
     assignee: '建议由哪个角色做（角色标识）',
     owner_sign_off: '',
     why: '',
@@ -103,7 +100,6 @@ export const taskProposeOp = defineOperation({
     input: {
       workspace: string
       goal: string
-      deliverable?: string
       assignee?: string
       owner_sign_off?: true
       why: string
@@ -114,13 +110,12 @@ export const taskProposeOp = defineOperation({
     },
     ctx,
   ) => {
-    const { goal, deliverable, assignee, owner_sign_off, ...rest } = input
+    const { goal, assignee, owner_sign_off, ...rest } = input
     return client(ctx).request('suggestions-create', {
       ...rest,
       kind: 'task',
       task: {
         goal,
-        ...(deliverable === undefined ? {} : { deliverable }),
         ...(assignee === undefined ? {} : { assignee }),
         ...(owner_sign_off === undefined ? {} : { owner_sign_off }),
       },
@@ -174,17 +169,19 @@ function describeSuggestion(d: ShowData): string {
       : '',
     candidate
       ? [
-          `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}；${candidate.owner_sign_off ? '交了之后要你亲自看' : '检查都通过就自动完成（约定里有人工确认的仍等你）'}`,
+          `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；${candidate.readonly ? '只读' : '可改动'}；${candidate.owner_sign_off ? '交了之后要你亲自看' : '检查都通过就自动完成'}`,
           c.task.owner_sign_off ? '提议要求你亲自看，批准时不能去掉。' : '',
           d.suggestion.external
             ? '只有确认目标全文可信时才批准。新任务会以你的名义创建，目标不再标为外部内容。'
             : '',
-          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee} --deliverable ${candidate.deliverable.name}${candidate.readonly ? ' --readonly' : ''}${candidate.owner_sign_off ? ' --sign-off' : ''}`,
+          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee}${candidate.readonly ? ' --readonly' : ''}${candidate.owner_sign_off ? ' --sign-off' : ''}`,
         ]
           .filter(Boolean)
           .join('\n')
       : d.suggestion.state === 'pending'
-        ? '只有本人能批准。若本人看不到批准命令，请用 --assignee 或 --deliverable 换执行人或交付约定再看。'
+        ? c.task.deliverable !== undefined && !isBuiltinDeliverable(c.task.deliverable)
+          ? retiredSuggestionText(c.task.deliverable)
+          : '只有本人能批准。若本人看不到批准命令，请用 --assignee 换执行人再看。'
         : '',
   ]
     .filter(Boolean)
@@ -251,11 +248,14 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
     d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
     d.revert ? describeRevert(d.suggestion.id, d.revert) : '',
     review ? REVIEW_TEXT[review.state] : '',
+    review?.impact
+      ? ['这一页有地方在用，批准以后：', ...impactLines(review.impact)].join('\n')
+      : '',
     review?.auto ? `${AUTO_HELD_TEXT[review.auto]}。` : '',
     review?.fingerprint && d.suggestion.state === 'pending'
       ? [
           d.suggestion.external ? '只有确认全文可信时才批准。写进知识库的文件不带外部标记。' : '',
-          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${review.fingerprint}`,
+          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${review.fingerprint}${review.impact ? ` --impact ${review.impact.seen}` : ''}`,
         ]
           .filter(Boolean)
           .join('\n')
@@ -272,7 +272,7 @@ export const suggestionShowOp = defineOperation({
   name: 'suggestion_show',
   cli: 'suggestion show',
   summary:
-    '查看一条建议的全文；使用者本人另看到批准后要建的任务和指纹，可换执行人、交付约定、只读、要不要亲自看，看另一种组合，批准时带上这里给的指纹',
+    '查看一条建议的全文；使用者本人另看到批准后要建的任务和指纹，可换执行人、只读、要不要亲自看，看另一种组合，批准时带上这里给的指纹',
   input: z.strictObject({
     id: z.string().max(200),
     assignee: z
@@ -280,7 +280,6 @@ export const suggestionShowOp = defineOperation({
       .max(200)
       .optional()
       .meta({ description: '换一个执行人（角色标识，none 表示不指派）' }),
-    deliverable: z.string().max(200).optional().meta({ description: '换一个交付约定' }),
     readonly: z.boolean().optional().meta({ description: '按只读任务看' }),
     owner_sign_off: z.boolean().optional().meta({ description: '按"要你亲自看"看' }),
   }),
@@ -291,7 +290,6 @@ export const suggestionShowOp = defineOperation({
     input: {
       id: string
       assignee?: string
-      deliverable?: string
       readonly?: boolean
       owner_sign_off?: boolean
     },
@@ -324,12 +322,12 @@ export const suggestionApproveOp = defineOperation({
       .max(200)
       .optional()
       .meta({ description: '执行人（角色标识）；不写或写 none 表示不指派' }),
-    deliverable: z.string().max(200).optional().meta({ description: '交付约定' }),
     readonly: z.boolean().optional().meta({ description: '建只读任务' }),
     owner_sign_off: z
       .boolean()
       .optional()
       .meta({ description: '你要亲自看过才算完成；提议里已经要求的不能去掉' }),
+    impact: impactParam,
   }),
   positional: ['id'],
   cliFlags: { owner_sign_off: 'sign-off' },
@@ -339,9 +337,9 @@ export const suggestionApproveOp = defineOperation({
       id: string
       fingerprint: string
       assignee?: string
-      deliverable?: string
       readonly?: boolean
       owner_sign_off?: boolean
+      impact?: string
     },
     ctx,
   ) => {
@@ -349,7 +347,7 @@ export const suggestionApproveOp = defineOperation({
     if (!denied.ok) return denied
     // 只带写了的项：知识修改只收指纹（批的就是显示的那份）；任务建议没写的执行人、只读由中枢按不指派、可改动处理。
     const { id, ...rest } = input
-    return client(ctx).request('suggestions-approve', rest, { id })
+    return withImpactHint(await client(ctx).request('suggestions-approve', rest, { id }))
   },
   human: (d: ApproveData) =>
     d.effect.kind === 'kb_diff'

@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   loadPrincipal,
   type Principal,
@@ -16,7 +14,7 @@ import { actOnInbox } from '../src/inbox/actions.ts'
 import type { AppendOptions, EventInput } from '../src/ledger/store.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
-import { testApprovalUrl } from './ledger-helpers.ts'
+import { must, testApprovalUrl } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -415,22 +413,6 @@ describe('批的是当时显示的那一件事', () => {
     expect((await approve(e, id, { fingerprint: fresh, assignee: 'aa' })).status).toBe(200)
   })
 
-  test('交付约定换了版本：新旧指纹不同，旧指纹批准返回 suggestion_changed', async () => {
-    const e = await setup()
-    const id = await proposed(e)
-    const old = await fingerprint(e, id)
-    const file = join(e.home, 'config', 'deliverables', 'general.yaml')
-    writeFileSync(file, readFileSync(file, 'utf8').replace(/^title: .*$/m, 'title: 改过的通用约定'))
-    const fresh = await fingerprint(e, id)
-    expect(old === fresh).toBe(false)
-    const r = await approve(e, id, { fingerprint: old })
-    expect([r.status, r.body.error?.code, tasksFrom(e, id).length]).toEqual([
-      409,
-      'suggestion_changed',
-      0,
-    ])
-  })
-
   test('执行人只能接只读任务：不勾只读批准返回 403 external_reader_limit、账本不变；勾上只读重新取指纹后成功，任务只读', async () => {
     const e = await setup()
     const id = await proposed(e, TRIAGE, { task: { goal: GOAL, assignee: 'fr' } })
@@ -653,31 +635,39 @@ test('执行人已移出项目不能用旧指纹批准，改为不指派后可�
   expect((await approve(e, id, { fingerprint: fresh })).status).toBe(200)
 })
 
-test('换约定需重看，按新指纹批准仍要通过取证数据源检查', async () => {
+test('旧的写法：写着自带约定名的照批，用通用约定；写着自定义约定的看得到原因、批不了，能驳回', async () => {
   const e = await setup()
-  const id = await proposed(e)
-  const old = await fingerprint(e, id)
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', 'probe-check.yaml'),
-    `title: 修好官网
-fields:
-  - { name: output, label: 产出, type: text }
-checks:
-  - { checker: required_fields, params: { fields: [output] } }
-  - { checker: hub_probe, params: { source: site } }
-`,
+  const plain = await proposed(e, TRIAGE, { task: { goal: GOAL, deliverable: 'review' } })
+  const ok = await approve(e, plain, { fingerprint: await fingerprint(e, plain) })
+  expect(ok.status).toBe(200)
+  expect(e.store.getTask(ok.body.data.effect.task)?.deliverable?.name).toBe('general')
+
+  // 现在提不进自定义的；升级前提好、还没批的直接在账本里。
+  const like = e.store.getSuggestion(await proposed(e))
+  if (like?.payload.kind !== 'task') throw new Error('不是任务建议')
+  const id = 'sg-0123456789ab'
+  must(
+    e.store.append(
+      {
+        type: 'suggestion.created',
+        workspace: like.workspace,
+        payload: {
+          ...like.payload,
+          id,
+          task: { ...like.payload.task, deliverable: 'long-gone' },
+        },
+      } as never,
+      { actor: 'role:triage' },
+    ),
   )
-  const fresh = await fingerprint(e, id, '?deliverable=probe-check')
-  expect(old === fresh).toBe(false)
-  for (const [fp, code] of [
-    [old, 'suggestion_changed'],
-    [fresh, 'invalid_deliverable'],
-  ] as const) {
-    const r = await approve(e, id, { deliverable: 'probe-check', fingerprint: fp })
-    expect(r.body.error?.code).toBe(code)
-  }
-  expect(tasksFrom(e, id)).toHaveLength(0)
-  expect(state(e, id)).toBe('pending')
+  const shown = await e.call('GET', `/v1/suggestions/${id}`)
+  expect([shown.status, shown.body.data.candidate]).toEqual([200, undefined])
+  const before = seq(e)
+  const r = await approve(e, id, { fingerprint: '0'.repeat(64) })
+  expect(r.body.error?.code).toBe('unknown_deliverable')
+  expect(r.body.error?.message).toContain('批准不了：请驳回')
+  expect([seq(e), tasksFrom(e, id).length, state(e, id)]).toEqual([before, 0, 'pending'])
+  expect((await e.call('POST', `/v1/suggestions/${id}/reject`, {})).status).toBe(200)
 })
 
 test('看过建议后原任务新增外部上报，只批准原先看到的目标', async () => {

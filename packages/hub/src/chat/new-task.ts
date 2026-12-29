@@ -102,7 +102,7 @@ export function createTaskMaker(d: NewTaskDeps) {
     if (!before.ok) return before
     const [snapshot, probe] = await Promise.all([
       knowledge.take(),
-      hubProbeSnapshot(d.home, deliverable, workspace, load),
+      hubProbeSnapshot(d.home, before.data, workspace),
     ])
     if (!probe.ok) return probe
     return ok((i) => {

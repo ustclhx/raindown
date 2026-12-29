@@ -58,6 +58,8 @@ export {
   type TreeEntry,
 } from './kb/git-read.ts'
 export { rewriteHeader, splitKbText } from './kb/header-edit.ts'
+export * from './kb/impact.ts'
+export * from './kb/impact-read.ts'
 export * from './kb/knowledge.ts'
 export { bodyLinks, markdownTarget, sourceLinks, wikiTarget } from './kb/links.ts'
 export { checkText, NORM_REVIEWS_MAX, normCheck } from './kb/norms.ts'

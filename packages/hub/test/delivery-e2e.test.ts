@@ -491,48 +491,6 @@ describe('8.1 全流程', () => {
   }, 30_000)
 })
 
-// ---------- 8.2 ----------
-
-describe('8.2 约定改动只影响之后建的任务', () => {
-  test('建 A 后给 general 加必填字段再建 B：A 不要求、B 要求，版本不同', async () => {
-    await freshHome()
-    await startHub()
-    const a = await newTask('任务 A')
-    const file = join(home, 'config', 'deliverables', 'general.yaml')
-    const original = readFileSync(file, 'utf8')
-    const changed = original
-      .replace('checks:', '  - name: link\n    label: 链接\n    type: text\nchecks:')
-      .replace('fields: [output]', 'fields: [output, link]')
-    expect(changed).not.toBe(original)
-    writeFileSync(file, changed)
-    const b = await newTask('任务 B')
-
-    const showA = (await cli('task', 'show', a)).doc.data.task.deliverable
-    const showB = (await cli('task', 'show', b)).doc.data.task.deliverable
-    expect(showA.name).toBe('general')
-    expect(showB.name).toBe('general')
-    expect(showA.version).not.toBe(showB.version)
-    expect(showA.spec.fields.map((f: Json) => f.name)).toEqual(['output', 'evidence'])
-    expect(showB.spec.fields.map((f: Json) => f.name)).toEqual(['output', 'evidence', 'link'])
-
-    // A 不填 link 照样交上；B 不填 link 被拒、没有新事件。
-    const ca = await claim(a)
-    const ra = await report(ready(a, ca, { output: '交了' }))
-    expect(ra.exit).toBe(0)
-    expect(status(a)).toBe('verifying')
-    const cb = await claim(b)
-    const seq = lastSeq()
-    const rb = await report(ready(b, cb, { output: '交了' }))
-    expect(rb.exit).toBe(1)
-    expect(rb.doc.error.code).toBe('submission_rejected')
-    expect(rb.doc.error.details.problems).toMatchObject([{ field: 'link', code: 'missing' }])
-    expect(lastSeq()).toBe(seq)
-    const rb2 = await report(ready(b, cb, { output: '交了', link: 'https://example.com/x' }))
-    expect(rb2.exit).toBe(0)
-    expect(status(b)).toBe('verifying')
-  }, 30_000)
-})
-
 // ---------- 8.3 ----------
 
 /** 各任务的 show、领取与回执（结果单）：重启、重建前后逐项比较。 */

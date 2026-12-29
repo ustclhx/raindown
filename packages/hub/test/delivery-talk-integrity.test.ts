@@ -43,7 +43,7 @@ for (const waits of [false, true])
       cleanups.push(() => target.close())
       probed(t.e.home, target.url())
     })
-    const over = () => (waits ? { deliverable: 'probed' } : {})
+    const over = () => (waits ? { playbook: 'probed' } : {})
 
     test('接口、命令行不收，写明去哪；请求里自称网页没有用；任务页、看板详情写着原因，能签', async () => {
       for (const page of ['task', 'list']) {

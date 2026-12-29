@@ -13,6 +13,7 @@ import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
+import { specPage } from './brain-pages.ts'
 import { entryInFile } from './entry-file.ts'
 import type { CallerName } from './guard-table.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -88,7 +89,7 @@ export interface GuardHub {
   wakeTested(): number
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
-  newDelivery(ws?: string, deliverable?: string): Promise<string>
+  newDelivery(ws?: string, playbook?: string): Promise<string>
   /** 本人领取，返回领取编号。 */
   claim(id: string): Promise<string>
   /** 角色 bot 用 `tokens.role` 当前那份凭据领取，返回领取编号。 */
@@ -96,7 +97,7 @@ export interface GuardHub {
   /** 本人领取并交一份结果单，返回提交编号。 */
   submitted(
     ws?: string,
-    deliverable?: string,
+    playbook?: string,
     fields?: Record<string, string>,
   ): Promise<{ id: string; claim: string; submission: string }>
   /** 同上，交的是带长文的一份。 */
@@ -139,8 +140,9 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     join(home, 'config', 'sources', `${GUARD_PROBE_SOURCE}.yaml`),
     `name: 守卫探测\nworkspace: ${GUARD_WS}\norigin: internal\nprobe:\n  url: http://127.0.0.1:1/healthz\n  every_minutes: 1440\n`,
   )
-  writeFileSync(
-    join(home, 'config', 'deliverables', `${GUARD_PROBE_DELIVERABLE}.yaml`),
+  specPage(
+    { home, workspace: GUARD_WS },
+    GUARD_PROBE_DELIVERABLE,
     [
       'title: 守卫取证',
       'fields:',
@@ -151,8 +153,9 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       '',
     ].join('\n'),
   )
-  writeFileSync(
-    join(home, 'config', 'deliverables', `${GUARD_DOC_DELIVERABLE}.yaml`),
+  specPage(
+    { home, workspace: GUARD_WS },
+    GUARD_DOC_DELIVERABLE,
     [
       'title: 守卫长文',
       'fields:',
@@ -299,7 +302,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     if (!status.includes(got.status)) throw new Error(`${got.status} ${got.text}`)
     return got.body.data
   }
-  const newDelivery = async (ws = GUARD_WS, deliverable?: string) =>
+  const newDelivery = async (ws = GUARD_WS, playbook?: string) =>
     (
       await must(
         user('/v1/delivery-tasks', {
@@ -307,7 +310,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
           workspace: ws,
           // 签收、退回的格子要有等验收的任务。
           owner_sign_off: true,
-          ...(deliverable === undefined ? {} : { deliverable }),
+          ...(playbook === undefined ? {} : { playbook }),
         }),
       )
     ).task.id as string
@@ -327,10 +330,10 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     (await must(raw(`/v1/tasks/${id}/claim`, tokens.role, { body: {} }))).claim.claim_id as string
   const submitted: GuardHub['submitted'] = async (
     ws = GUARD_WS,
-    deliverable,
+    playbook,
     fields = { output: '周报正文' },
   ) => {
-    const id = await newDelivery(ws, deliverable)
+    const id = await newDelivery(ws, playbook)
     const c = await claim(id)
     const r = await must(
       user(`/v1/tasks/${id}/report`, {

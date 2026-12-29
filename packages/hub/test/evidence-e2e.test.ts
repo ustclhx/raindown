@@ -10,6 +10,7 @@ import { observationsPath, openObservations } from '../src/data/observations.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { ProbeService } from '../src/probe/service.ts'
+import { specPage } from './brain-pages.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 
 /**
@@ -87,17 +88,16 @@ function writeSource(id: string, url: string | null, every = 1440) {
   )
 }
 
-function writeDeliverable() {
-  writeFileSync(
-    join(raindownPaths(home).config, 'deliverables', `${DELIVERABLE}.yaml`),
+function writePage() {
+  specPage(
+    { home, workspace: WS },
+    DELIVERABLE,
     [
-      'title: 修好官网',
       'fields:',
       '  - { name: output, label: 产出, type: text }',
       'checks:',
       '  - { checker: required_fields, params: { fields: [output] } }',
       `  - { checker: hub_probe, params: { source: ${SOURCE} } }`,
-      '',
     ].join('\n'),
   )
 }
@@ -152,7 +152,7 @@ async function verifying(summary = '整理好了', output = '见共享文档第�
     '修好官网',
     '--workspace',
     WS,
-    '--deliverable',
+    '--playbook',
     DELIVERABLE,
     // 查到通过就自动完成；这里要看"查完仍等本人签收"，显式要求亲自看。
     '--sign-off',
@@ -228,7 +228,7 @@ describe('命令行入口', () => {
     await freshHome()
     const t = await target(503)
     writeSource(SOURCE, t.url())
-    writeDeliverable()
+    writePage()
     await startHub()
     const { id, submission } = await verifying('已恢复')
     await services?.evidence.idle()
@@ -280,7 +280,7 @@ describe('停机与重启', () => {
     await freshHome()
     const t = await target(200)
     writeSource(SOURCE, t.url())
-    writeDeliverable()
+    writePage()
     // 延后的第 1 次不执行：模拟入账后立即停机。
     await startHub(() => {})
     const { id } = await verifying()
@@ -327,7 +327,7 @@ describe('停机与重启', () => {
     await freshHome()
     const t = await target(200)
     writeSource(SOURCE, t.url())
-    writeDeliverable()
+    writePage()
     await startHub()
     t.hold()
     const { id } = await verifying()
@@ -349,7 +349,7 @@ describe('只读登记的地址（address-probe"没有能指定地址的入口"�
     const a = await target(200)
     const b = await target(200)
     writeSource(SOURCE, a.url())
-    writeDeliverable()
+    writePage()
     await startHub()
     const bUrl = b.url('/steal')
     const token = (await Bun.file(raindownPaths(home).hubToken).text()).trim()
@@ -374,7 +374,7 @@ describe('只读登记的地址（address-probe"没有能指定地址的入口"�
       `修好 ${bUrl}`,
       '--workspace',
       WS,
-      '--deliverable',
+      '--playbook',
       DELIVERABLE,
       '--context',
       bUrl,
@@ -393,20 +393,6 @@ describe('只读登记的地址（address-probe"没有能指定地址的入口"�
     expect((await cli('report', '--file', tempFile('r.json', JSON.stringify(body)))).exit).toBe(0)
     await services?.evidence.idle()
     expect((await cli('task', 'evidence', id)).exit).toBe(0)
-    // 约定里写地址：约定不合法，建不了任务。
-    writeFileSync(
-      join(raindownPaths(home).config, 'deliverables', 'with-url.yaml'),
-      [
-        'title: 带地址',
-        'fields:',
-        '  - { name: output, label: 产出, type: text }',
-        'checks:',
-        `  - { checker: hub_probe, params: { source: ${SOURCE}, url: "${bUrl}" } }`,
-        '',
-      ].join('\n'),
-    )
-    const bad = await cli('task', 'new', '带地址', '--workspace', WS, '--deliverable', 'with-url')
-    expect(bad.exit).toBe(1)
     expect(b.connections()).toBe(0)
     // A 每条路径都收到：计划、再探一次、第 1 次取证、再查一次。
     expect(a.requests.length).toBe(4)

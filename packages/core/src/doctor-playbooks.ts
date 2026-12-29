@@ -1,0 +1,223 @@
+import { readdirSync } from 'node:fs'
+import type { RuleProblem } from './automation/config.ts'
+import type { AutomationRule } from './automation/schema.ts'
+import { writtenDeliverable } from './deliverables/builtin.ts'
+import {
+  type DeliverablesDirState,
+  inspectConfigSubdir,
+  leftoverDeliverables,
+} from './deliverables/load.ts'
+import { hideSecrets, type RegisteredSecrets } from './deliverables/secrets.ts'
+import type { DoctorCheck } from './doctor.ts'
+import { staff } from './flows/staff.ts'
+import type { GitOptions } from './git.ts'
+import { raindownPaths } from './home.ts'
+import { readAddedAt } from './kb/git-read.ts'
+import { type KnowledgeSnapshot, knowledgeSnapshots, playbookOf } from './kb/knowledge.ts'
+import { pinRun, stepPages } from './kb/pinned-run.ts'
+import { readPrincipalsNow } from './principals/load.ts'
+import { switchedOn } from './schema/workspace.ts'
+import { localDate } from './validate.ts'
+import { allWorkspaceItems, readWorkspaceEntrySync } from './workspace-entry.ts'
+
+/**
+ * 体检里和做法页有关的两样（add-playbook-flows F10、F6）：不再生效的旧设置照哪页改写，打开了自己开始却开不了的。
+ * 都不算体检没通过：中枢照常能用，只是这几处不会动。
+ */
+
+const retired = (id: string, message: string, hint: string): DoctorCheck => ({
+  id: `retired.${id}`,
+  ok: false,
+  severity: 'warning',
+  message,
+  hint,
+})
+
+const REMOVE = '改写好以后，旧文件你自己删'
+const SAMPLE = (name: string) => `在知识库新建一页做法，照“${name}”那页样例写`
+
+/** 这种规则问题是升级前的写法，不是写错：体检单列，同一角色的别的规则照常。 */
+export const isRetiredRule = (p: RuleProblem): boolean =>
+  p.code === 'always_retired' || p.code === 'deliverable_missing'
+
+export function retiredRuleCheck(
+  role: string,
+  file: string,
+  rules: readonly AutomationRule[],
+  problems: readonly RuleProblem[],
+): DoctorCheck[] {
+  const named = (code: RuleProblem['code']) =>
+    problems
+      .filter((p) => p.code === code)
+      .map((p) => rules[Number(p.path.split('.')[1])]?.id ?? p.path)
+      .join('、')
+  const [always, custom] = [named('always_retired'), named('deliverable_missing')]
+  return [
+    ...(always === ''
+      ? []
+      : [
+          retired(
+            `rule.${role}.always`,
+            `角色 ${file} 里到点就开的规则没有在执行：${always}`,
+            `${SAMPLE('每日检查')}，用 every 写几点开始，再到项目里打开“自己开始”；然后把这条规则从角色文件里删掉`,
+          ),
+        ]),
+    ...(custom === ''
+      ? []
+      : [
+          retired(
+            `rule.${role}.deliverable`,
+            `角色 ${file} 里的规则写着已经没有的交付约定，没有在执行：${custom}`,
+            `${SAMPLE('单步')}，再把规则里的 deliverable 换成 playbook，写那一页的名字`,
+          ),
+        ]),
+  ]
+}
+
+const unread = (dir: DeliverablesDirState, id: string, sub: string): DoctorCheck[] =>
+  dir.state === 'unsafe'
+    ? [
+        retired(
+          id,
+          `config/${sub}/ 不再使用，也没有看里面有什么：${dir.reason}`,
+          '里面有你自己写的，要改写成做法页才会生效；没有就可以删掉',
+        ),
+      ]
+    : []
+
+/** 旧的工作流文件、改过的和自定义的交付约定、总入口写着的旧约定名。 */
+export function retiredChecks(home: string, registered: RegisteredSecrets): DoctorCheck[] {
+  const list = (files: readonly string[]) => files.map((f) => hideSecrets(f, registered)).join('、')
+  const checks: DoctorCheck[] = []
+
+  const flows = inspectConfigSubdir(home, 'flows')
+  checks.push(...unread(flows, 'flows', 'flows'))
+  const flowFiles =
+    flows.state === 'ok'
+      ? readdirSync(flows.path)
+          .filter((f) => /\.ya?ml$/.test(f) && !f.startsWith('.'))
+          .sort()
+      : []
+  if (flowFiles.length > 0)
+    checks.push(
+      retired(
+        'flows',
+        `config/flows/ 里的工作流没有生效：${list(flowFiles)}`,
+        `${SAMPLE('几个人各写、合稿、复核')}，再到项目的岗位里填上由谁担任；${REMOVE}`,
+      ),
+    )
+
+  const { dir, files } = leftoverDeliverables(home)
+  checks.push(...unread(dir, 'deliverables', 'deliverables'))
+  if (files.length > 0)
+    checks.push(
+      retired(
+        'deliverables',
+        `config/deliverables/ 里你改过的、自己写的交付约定没有生效：${list(files)}`,
+        `现在用的是自带的约定，原来写了要你确认的也不再等你点头。还要用的，${SAMPLE('单步')}，要你确认的写进去，再到新建任务、总入口或角色的规则里选那一页；${REMOVE}`,
+      ),
+    )
+
+  for (const { ref } of allWorkspaceItems(home)) {
+    const entry = readWorkspaceEntrySync(home, ref)?.entry
+    if (entry?.deliverable === undefined) continue
+    const file = `config/workspaces/${ref.slice('ws/'.length)}.yaml`
+    if (entry.playbook !== undefined)
+      checks.push(
+        retired(
+          `entry.${ref}`,
+          `项目 ${ref} 的总入口同时写了 deliverable 和 playbook，不知道按哪个派活`,
+          `在 ${file} 的 entry 里只留 playbook`,
+        ),
+      )
+    else if (!writtenDeliverable(entry.deliverable, 'general').ok)
+      checks.push(
+        retired(
+          `entry.${ref}`,
+          `项目 ${ref} 的总入口写着已经没有的交付约定 ${hideSecrets(entry.deliverable, registered)}，现在派不了活`,
+          `${SAMPLE('单步')}，再到项目的总入口设置里选那一页`,
+        ),
+      )
+  }
+  return checks
+}
+
+/** 打开了自己开始、但到点开不了的：每个项目每一页一条，写明原因。 */
+export async function autoStartChecks(home: string, git: GitOptions = {}): Promise<DoctorCheck[]> {
+  const items = allWorkspaceItems(home)
+  const checks = items.flatMap(({ ref, problems }) =>
+    problems
+      .filter((p) => p.section === 'playbooks')
+      .map(
+        (p): DoctorCheck => ({
+          id: `playbooks.${ref}.${p.item ?? ''}`,
+          ok: false,
+          severity: 'warning',
+          message: `项目 ${ref} 的做法开关${p.item === null ? '' : ` ${p.item}`} 写坏了，当作没打开：${p.message}`,
+          hint: `改好 config/workspaces/${ref.slice('ws/'.length)}.yaml 里的 playbooks，或在项目里重新打开`,
+        }),
+      ),
+  )
+  const auto = items.flatMap((ws) =>
+    Object.entries(ws.playbooks).flatMap(([page, { auto: at }]) =>
+      at === undefined ? [] : [{ ws, page, at }],
+    ),
+  )
+  if (auto.length === 0) return checks
+  const snap = await knowledgeSnapshots(raindownPaths(home).brain, git).take()
+  const roles = readPrincipalsNow(home).principals
+  for (const { ws, page, at } of auto) {
+    const why = await whyNotStarting(home, snap, ws, page, at, roles, git)
+    if (why !== null)
+      checks.push({
+        id: `auto.${ws.ref}.${page}`,
+        ok: false,
+        severity: 'warning',
+        message: `项目 ${ws.ref} 的做法 ${page} ${why.at === 'page' ? '没登记上，不会自己开始' : '到点也开不了'}：${why.message}`,
+        hint: '改好以后约半分钟生效，不用重启；不想让它自己开始，就在项目里关掉',
+      })
+  }
+  return checks
+}
+
+async function whyNotStarting(
+  home: string,
+  snap: KnowledgeSnapshot,
+  ws: ReturnType<typeof allWorkspaceItems>[number],
+  page: string,
+  at: string,
+  roles: ReturnType<typeof readPrincipalsNow>['principals'],
+  git: GitOptions,
+): Promise<{ at: 'page' | 'people'; message: string } | null> {
+  const unusable = (message: string) => ({ at: 'page' as const, message })
+  if (snap.state === 'unavailable') return unusable('现在读不到知识库')
+  const found = playbookOf(snap, page, ws.ref)
+  if (!found.ok) return unusable(found.error.message)
+  if (found.data.opens === 'task' || found.data.graph.every === null)
+    return unusable('这一页没写什么时候开始（every）')
+  const added = await readAddedAt(
+    raindownPaths(home).brain,
+    snap.commit as string,
+    `skills/${page}/SKILL.md`,
+    git,
+  )
+  if (!added.ok) return unusable('现在读不到知识库')
+  if (!switchedOn(at, added.data))
+    return unusable('打开以后这一页删掉重建过，原来的打开不作数，请看过再打开一次')
+  const { graph, playbook, reads } = found.data
+  const steps = Object.fromEntries(graph.steps.map((s) => [s.id, { reads: s.reads }]))
+  const { problems } = staff(graph, {
+    workspace: ws.ref,
+    posts: ws.posts,
+    broken: ws.problems,
+    roles,
+    pages: stepPages(home, { playbook, pages: reads, steps }),
+  })
+  const pinned = pinRun(snap, found.data, {
+    workspace: ws.ref,
+    today: localDate(new Date()),
+    creator: { kind: 'user' },
+  })
+  const said = [...problems.map((p) => p.message), ...(pinned.ok ? [] : [pinned.error.message])]
+  return said.length === 0 ? null : { at: 'people', message: said.join('；') }
+}

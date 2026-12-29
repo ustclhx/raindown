@@ -5,6 +5,7 @@ import { raindownPaths } from '@raindown/core'
 import { stringify } from 'yaml'
 import { normHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
 import { triageRule } from './automation-fixtures.ts'
+import { staleNote } from './brain-pages.ts'
 import { chatHub } from './chat-hub-rig.ts'
 import { entryInFile } from './entry-file.ts'
 import { sayTo } from './hub-browser.ts'
@@ -62,6 +63,7 @@ function automate(home: string) {
     join(dir, 'site.yaml'),
     stringify({ name: 'site', workspace: WS, writers: [], origin: 'internal' }),
   )
+  staleNote(home, 'old', WS)
   const owner = (id: string, can: string[], automation: unknown[]) =>
     writePrincipal(home, id, { name: id, kind: 'automated', workspaces: [WS], can, automation })
   owner(
@@ -72,7 +74,7 @@ function automate(home: string) {
       {
         id: 'tick',
         when: { on: 'schedule', every_minutes: 60, workspace: WS },
-        if: { check: 'always' },
+        if: { check: 'knowledge_signals' },
         // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
         then: { open: 'task', goal: '看看今天的情况' },
       },

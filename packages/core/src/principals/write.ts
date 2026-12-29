@@ -255,11 +255,13 @@ async function prepare(
       workspaces: missing,
     })
   }
-  // 自动化规则（D9）：逐条核对引用的数据源、项目与交付约定（审查规则的约定不能带中枢取证）。
+  // 自动化规则（D9）：逐条核对引用的数据源、项目与做法页。
   const rules = parsed.data.automation ?? []
-  const ruleProblems = rulesConfigProblems(home, { id, ...parsed.data }, rules, refs).map(
-    ({ path, message }) => ({ path, message }),
-  )
+  // 升级前留下的旧写法不执行，但不挡着改这个角色别的设置；这次重新写规则才拒绝（add-playbook-flows F10）。
+  const kept = input.automation === undefined
+  const ruleProblems = rulesConfigProblems(home, { id, ...parsed.data }, rules, refs)
+    .filter((p) => !(kept && (p.code === 'always_retired' || p.code === 'deliverable_missing')))
+    .map(({ path, message }) => ({ path, message }))
   if (ruleProblems.length > 0) return invalid(id, ruleProblems)
   const fixed = evidence(id)
   if (fixed !== null && fixed.kind !== parsed.data.kind) return kindImmutable(id, fixed.kind)

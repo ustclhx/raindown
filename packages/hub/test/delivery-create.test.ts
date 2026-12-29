@@ -1,16 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deliverableVersion, policiesAtCreate, withDeliverableDefaults } from '@raindown/core'
+import { oldSpecTask, specPage } from './brain-pages.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
@@ -29,9 +22,8 @@ async function setup(opts?: Parameters<typeof deliveryEnv>[0]) {
   return e
 }
 
-const deliverablesDir = (home: string) => join(home, 'config', 'deliverables')
-const writeDeliverable = (home: string, name: string, yaml: string) =>
-  writeFileSync(join(deliverablesDir(home), `${name}.yaml`), yaml)
+const writePage = (e: Env, name: string, yaml: string) =>
+  specPage({ home: e.home, workspace: WS }, name, yaml)
 
 /** 一份合法约定，可替换片段。 */
 const specYaml = (o: { fields?: string; checks?: string; extra?: string } = {}) =>
@@ -78,9 +70,6 @@ describe('建交付任务', () => {
     expect(task.status).toBe('queued')
     expect(task.contract).toMatchObject({ kind: 'delivery', owner: 'user', deliverable: 'general' })
     expect(e.types(task.id)).toEqual(['task.created'])
-    // 默认约定的版本按补齐缺省值后的内容计算，与 raindown init 写入的文件一致。
-    const general = readFileSync(join(deliverablesDir(e.home), 'general.yaml'), 'utf8')
-    expect(general).toContain('通用交付')
     expect(task.deliverable.name).toBe('general')
     expect(task.deliverable.version).toBe('6584c6d6fc1d3184')
     expect(deliverableVersion(task.deliverable.spec)).toBe(task.deliverable.version)
@@ -206,18 +195,21 @@ describe('建交付任务', () => {
 })
 
 describe('建任务防重', () => {
-  test('重复建交付任务：约定文件删掉后重试仍返回原任务，task.created 只有一条', async () => {
+  test('重复建交付任务：做法页改坏后重试仍返回原任务，task.created 只有一条', async () => {
     const e = await setup()
+    writePage(e, 'tidy', specYaml())
     const first = await e.post('/v1/delivery-tasks', {
       goal: '整理反馈',
       workspace: WS,
+      playbook: 'tidy',
       idempotency_key: 'k-dup',
     })
     expect(first.status).toBe(201)
-    unlinkSync(join(deliverablesDir(e.home), 'general.yaml'))
+    writePage(e, 'tidy', specYaml({ checks: '  []' }))
     const again = await e.post('/v1/delivery-tasks', {
       goal: '整理反馈',
       workspace: WS,
+      playbook: 'tidy',
       idempotency_key: 'k-dup',
     })
     expect(again.status).toBe(200)
@@ -226,9 +218,9 @@ describe('建任务防重', () => {
       e.store.listTasks({ limit: -1 }).filter((t) => t.contract.idempotency_key === 'k-dup'),
     ).toHaveLength(1)
     expect(e.types(first.body.data.task.id)).toEqual(['task.created'])
-    // 没有命中时才读约定：换一个键就因约定不存在而失败。
-    expect((await rejectedCreate(e, { idempotency_key: 'k-new' })).body.error.code).toBe(
-      'unknown_deliverable',
+    // 没有命中时才读那一页：换一个键就因页写坏了而失败。
+    expect((await rejectedCreate(e, { idempotency_key: 'k-new', playbook: 'tidy' })).status).toBe(
+      400,
     )
   })
 
@@ -294,111 +286,54 @@ describe('建任务时记下授权依据', () => {
 })
 
 describe('约定（deliverable-spec）在建任务时', () => {
-  const invalid = async (e: Env, name: string, yaml: string) => {
-    writeDeliverable(e.home, name, yaml)
-    const r = await rejectedCreate(e, { deliverable: name })
-    expect(r.status).toBe(422)
-    expect(r.body.error.code).toBe('invalid_deliverable')
-    return r.body.error.details.problems as { path: string; message: string }[]
-  }
-
-  test('字段类型不在允许范围内：invalid_deliverable，问题含字段路径，不写事件', async () => {
+  test('请求里不收 deliverable：自带的名字、没有的、和 playbook 一起写的都是 400，说改选做法，不写事件', async () => {
     const e = await setup()
-    const problems = await invalid(
-      e,
-      'bad-type',
-      specYaml({ fields: '  - name: output\n    label: 产出\n    type: script' }),
-    )
-    expect(problems.some((p) => p.path.startsWith('fields.0'))).toBe(true)
-  })
-
-  test('约定不存在：unknown_deliverable，不写事件', async () => {
-    const e = await setup()
-    const r = await rejectedCreate(e, { deliverable: 'missing' })
-    expect(r.status).toBe(404)
-    expect(r.body.error.code).toBe('unknown_deliverable')
-  })
-
-  test('引用未登记的检查器、对象自带的属性名都被拒', async () => {
-    const e = await setup()
-    for (const checker of ['run_shell', 'constructor']) {
-      const problems = await invalid(
-        e,
-        `c-${checker.replace('_', '-')}`,
-        specYaml({
-          checks: `  - checker: ${checker}\n  - checker: human_confirm`,
-        }),
-      )
-      expect(JSON.stringify(problems)).toContain(checker)
+    writePage(e, 'tidy', specYaml())
+    for (const body of [
+      { deliverable: 'general' },
+      { deliverable: 'missing' },
+      { deliverable: 'general', playbook: 'tidy' },
+    ]) {
+      const r = await rejectedCreate(e, body)
+      expect([r.status, r.body.error.code]).toEqual([400, 'invalid_arguments'])
+      expect(r.body.error.message).toContain('playbook')
     }
   })
 
-  test('必填字段引用不存在的字段', async () => {
-    const e = await setup()
-    const problems = await invalid(
-      e,
-      'bad-ref',
-      specYaml({
-        checks:
-          '  - checker: required_fields\n    params:\n      fields: [report]\n  - checker: human_confirm',
-      }),
-    )
-    expect(JSON.stringify(problems)).toContain('report')
-  })
-
-  test('没有任何验收检查：一条检查也没有的不合法；只有必填字段检查的可以用', async () => {
-    const e = await setup()
-    await invalid(e, 'no-check', specYaml({ checks: '  []' }))
-    writeFileSync(
-      join(deliverablesDir(e.home), 'only-required.yaml'),
-      specYaml({ checks: '  - checker: required_fields\n    params:\n      fields: [output]' }),
-    )
-    expect((await e.create({ deliverable: 'only-required' })).status).toBe('queued')
-  })
-
-  test('约定是指向别处的链接：文件链接与目录链接都返回 unknown_deliverable，不用链接目标', async () => {
+  test('数据目录里改过的 general、指向别处的链接都不读：用自带的那份', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'raindown-outside-'))
     try {
-      // 链接目标是一份合法约定：如果读了目标，任务就会建成。
-      writeFileSync(join(outside, 'general.yaml'), specYaml())
       const e = await setup()
-      const general = join(deliverablesDir(e.home), 'general.yaml')
-      unlinkSync(general)
-      symlinkSync(join(outside, 'general.yaml'), general)
-      let r = await rejectedCreate(e, {})
-      expect(r.body.error.code).toBe('unknown_deliverable')
-
-      const e2 = await setup()
-      rmSync(deliverablesDir(e2.home), { recursive: true })
-      symlinkSync(outside, deliverablesDir(e2.home))
-      r = await rejectedCreate(e2, {})
-      expect(r.body.error.code).toBe('unknown_deliverable')
+      const dir = join(e.home, 'config', 'deliverables')
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'general.yaml'), specYaml())
+      expect((await e.create()).deliverable?.version).toBe('6584c6d6fc1d3184')
+      rmSync(dir, { recursive: true })
+      writeFileSync(join(outside, 'general.yaml'), specYaml())
+      symlinkSync(outside, dir)
+      expect((await e.create()).deliverable?.version).toBe('6584c6d6fc1d3184')
     } finally {
       rmSync(outside, { recursive: true, force: true })
     }
   })
 
-  test('约定里写了已登记的密钥：invalid_deliverable，给出路径，不回显', async () => {
+  test('做法页里写了已登记的密钥：建不了，不回显', async () => {
     const e = await setup()
-    writeDeliverable(
-      e.home,
+    writePage(
+      e,
       'leaky',
       specYaml({
         fields: `  - name: output\n    label: 产出\n    help: 登录口令是 ${REGISTERED}\n    type: text`,
       }),
     )
-    const r = await rejectedCreate(e, { deliverable: 'leaky' })
-    expect(r.body.error.code).toBe('invalid_deliverable')
-    expect(
-      r.body.error.details.problems.some((p: { path: string }) => p.path === 'fields.0.help'),
-    ).toBe(true)
+    const r = await rejectedCreate(e, { playbook: 'leaky' })
     expect(JSON.stringify(r.body)).not.toContain(REGISTERED)
   })
 
   test('人工确认：同批 task.checked 有 needs_human 与约定里的原提示', async () => {
     const e = await setup()
-    writeDeliverable(e.home, 'with-link', specYaml())
-    const task = await e.create({ deliverable: 'with-link' })
+    // 自己写提示语的只有升级前的约定；那时开的任务照自己固定的那份走，和数据目录无关。
+    const task = oldSpecTask(e.store, 'with-link', specYaml(), WS)
     const claimId = await e.claim(task.id)
     const r = await e.submit(task.id, claimId)
     expect(r.body.ok).toBe(true)
@@ -427,19 +362,19 @@ describe('约定（deliverable-spec）在建任务时', () => {
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
   })
 
-  test('建任务后修改约定：两张任务版本不同，交单判定各按自己的副本', async () => {
+  test('建任务后改了做法页：两张任务版本不同，交单判定各按自己的副本', async () => {
     const e = await setup()
-    writeDeliverable(e.home, 'evolving', specYaml())
-    const a = await e.create({ deliverable: 'evolving' })
-    writeDeliverable(
-      e.home,
+    writePage(e, 'evolving', specYaml())
+    const a = await e.create({ playbook: 'evolving' })
+    writePage(
+      e,
       'evolving',
       specYaml({
         checks:
           '  - checker: required_fields\n    params:\n      fields: [output, link]\n  - checker: human_confirm',
       }),
     )
-    const b = await e.create({ deliverable: 'evolving' })
+    const b = await e.create({ playbook: 'evolving' })
     expect(a.deliverable?.version).not.toBe(b.deliverable?.version)
     const ca = await e.claim(a.id)
     const cb = await e.claim(b.id)
@@ -451,30 +386,28 @@ describe('约定（deliverable-spec）在建任务时', () => {
     ])
   })
 
-  test('重放后副本不变：约定文件移走后重建投影，副本与版本不变，仍能按副本交单', async () => {
+  test('升级前按自定义约定开的任务：重建投影后副本与版本不变，照自己那份交单、签收', async () => {
     const e = await setup()
-    writeDeliverable(e.home, 'moving', specYaml())
-    const task = await e.create({ deliverable: 'moving' })
+    const task = oldSpecTask(e.store, 'long-gone', specYaml(), WS)
     const claimId = await e.claim(task.id)
-    const outside = mkdtempSync(join(tmpdir(), 'raindown-moved-'))
-    try {
-      renameSync(join(deliverablesDir(e.home), 'moving.yaml'), join(outside, 'moving.yaml'))
-      must(e.store.rebuild({ actor: 'user' }))
-      const after = e.store.getTask(task.id)
-      expect(after?.deliverable).toEqual(task.deliverable)
-      expect(deliverableVersion(withDeliverableDefaults(after?.deliverable?.spec as never))).toBe(
-        task.deliverable?.version as string,
-      )
-      expect((await e.submit(task.id, claimId)).body.ok).toBe(true)
-    } finally {
-      rmSync(outside, { recursive: true, force: true })
-    }
+    must(e.store.rebuild({ actor: 'user' }))
+    const after = e.store.getTask(task.id)
+    expect(after?.deliverable).toEqual(task.deliverable)
+    expect(deliverableVersion(withDeliverableDefaults(after?.deliverable?.spec as never))).toBe(
+      task.deliverable?.version as string,
+    )
+    const missing = await e.submit(task.id, claimId, { fields: {} })
+    expect(missing.body.error.code).toBe('submission_rejected')
+    const submission_id = await e.submitted(task.id, claimId)
+    const done = await e.post(`/v1/tasks/${task.id}/accept`, { submission_id })
+    expect(done.body.data.task.status).toBe('done')
   })
 
   test('带观察期的约定：签收后立即 done，观察期只保存', async () => {
     const e = await setup()
-    writeDeliverable(e.home, 'observed', specYaml({ extra: 'observation:\n  days: 7' }))
-    const { task, submissionId } = await e.verifying({ deliverable: 'observed' })
+    const observed = specYaml({ extra: 'observation:\n  days: 7' })
+    const task = oldSpecTask(e.store, 'observed', observed, WS)
+    const submissionId = await e.submitted(task.id, await e.claim(task.id))
     expect(task.deliverable?.spec.observation).toEqual({ days: 7 })
     const r = await e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId })
     expect(r.body.data.task.status).toBe('done')

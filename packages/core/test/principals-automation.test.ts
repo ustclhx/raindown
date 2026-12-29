@@ -10,13 +10,13 @@ import {
   describeRule,
   editPrincipal,
   initRaindownHome,
-  loadDeliverable,
   loadPrincipal,
-  NO_REGISTERED_SECRETS,
   RULE_FIXED_LIMITS,
   runDoctor,
 } from '../src/index.ts'
 import { doctorOptions } from './doctor-helpers.ts'
+import { playbookText } from './flow-def.ts'
+import { writeText } from './helpers.ts'
 
 /**
  * 角色文件里的自动化规则（add-observations-and-triage 4.1、4.8；automation-rules"规则的三句话"、
@@ -28,6 +28,13 @@ let root: string
 let home: string
 const file = (id: string) => join(home, 'config', 'principals', `${id}.yaml`)
 const noEvidence = () => null
+const ONE = [{ name: 'text', label: '正文', type: 'doc', required: true }]
+/** 规则查的是知识库文件夹里此刻的样子，不用提交。 */
+const savePage = async (name: string, run: unknown = { kind: 'tidy', gives: ONE }, ws?: string) =>
+  writeText(
+    join(home, 'brain/skills', name, 'SKILL.md'),
+    playbookText(name, run, ws === undefined ? {} : { workspace: ws }),
+  )
 const commits = async () =>
   Number((await git(join(home, 'config'), ['rev-list', '--count', 'HEAD'])).stdout.trim())
 
@@ -175,7 +182,7 @@ describe('写入检查（D9）', () => {
     await rejected({ can: ['task_create'] }, '写了自动化规则的角色不能开“建任务”')
   })
 
-  test('交了结果单时开审查的规则（on: delivered，第 7 节起接受）：写进、读回逐项相同；约定带中枢取证被拒', async () => {
+  test('交了结果单时开审查的规则（on: delivered，第 7 节起接受）：写进、读回逐项相同', async () => {
     const review = {
       id: 'review',
       when: { on: 'delivered' },
@@ -187,20 +194,6 @@ describe('写入检查（D9）', () => {
     const loaded = await loadPrincipal(home, 'tb')
     if (!loaded.ok) throw new Error(loaded.error.message)
     expect(loaded.data.automation as unknown).toEqual([{ ...review, per_day: 3 }])
-    // 审查规则的约定不能带中枢取证（D9、D15）。
-    writeFileSync(
-      join(home, 'config', 'deliverables', 'probe-review.yaml'),
-      stringify({
-        title: '带取证的审查',
-        description: '测试',
-        fields: [{ name: 'output', label: '产出', type: 'text', max_length: 100 }],
-        checks: [{ checker: 'hub_probe', params: { source: 'demo-site' } }],
-        observation: null,
-      }),
-    )
-    // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
-    const probed = { ...review, then: { ...review.then, deliverable: 'probe-review' } }
-    await rejected({ automation: [probed] }, '自动检查', 'automation.0.then.deliverable')
   })
 
   test('外部数据源的规则主人要能读外部内容；数据源不存在、不在角色的项目里', async () => {
@@ -217,19 +210,56 @@ describe('写入检查（D9）', () => {
     )
   })
 
-  test('定时规则的项目主人要能进；交付约定不存在时指出 deliverable 并写怎么补齐', async () => {
-    const schedule = (workspace: string, deliverable?: string) => ({
-      id: 'morning',
-      when: { on: 'schedule', daily_at: '09:00', workspace },
-      if: { check: 'always' },
-      // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
-      then: { open: 'task', goal: '整理昨天的情况', ...(deliverable ? { deliverable } : {}) },
+  const schedule = (over: Record<string, unknown> = {}, then: Record<string, unknown> = {}) => ({
+    id: 'morning',
+    when: { on: 'schedule', daily_at: '09:00', workspace: 'ws/demo' },
+    if: { check: 'knowledge_signals' },
+    // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+    then: { open: 'task', goal: '整理昨天的情况', ...then },
+    ...over,
+  })
+
+  test('定时规则的项目主人要能进；旧的约定名自带的能存，别的指出 deliverable 并说改选做法', async () => {
+    const elsewhere = { on: 'schedule', daily_at: '09:00', workspace: 'ws/other' }
+    await rejected({ automation: [schedule({ when: elsewhere })] }, 'automation.0')
+    await rejected(
+      { automation: [schedule({}, { deliverable: 'mine' })] },
+      '写成一页做法',
+      'automation.0.then.deliverable',
+    )
+    const general = schedule({}, { deliverable: 'general' })
+    expect((await editPrincipal(home, 'tb', { automation: [general] }, noEvidence)).ok).toBe(true)
+  })
+
+  test('不收“总是”；同时写 deliverable 和 playbook 的也不收', async () => {
+    const always = schedule({ if: { check: 'always' } })
+    await rejected({ automation: [always] }, '用 every 写几点开始', 'automation.0.if.check')
+    await savePage('tidy')
+    const both = schedule({}, { deliverable: 'general', playbook: 'tidy' })
+    await rejected({ automation: [both] }, '只留 playbook')
+  })
+
+  test('选做法页：单步的能存；没有的、几步的、写坏的、在别的项目的都指出是哪一页', async () => {
+    await savePage('tidy')
+    const pick = (playbook: string) => ({ automation: [schedule({}, { playbook })] })
+    // 全局的页，角色也要进得了全局才读得到。
+    await rejected(pick('tidy'), '读不到 skills/tidy', 'automation.0.then.playbook')
+    const both = { workspaces: ['ws/demo', 'ws/global'] }
+    expect((await editPrincipal(home, 'tb', both, noEvidence)).ok).toBe(true)
+    const saved = await editPrincipal(home, 'tb', pick('tidy'), noEvidence)
+    expect(saved.ok ? '' : saved.error.message).toBe('')
+    const loaded = await loadPrincipal(home, 'tb')
+    expect(loaded.ok && loaded.data.automation?.[0]?.then.playbook).toBe('tidy')
+
+    await rejected(pick('gone'), 'gone', 'automation.0.then.playbook')
+    await savePage('many', {
+      steps: [{ id: 'draft', do: '写', post: 'writer', gives: ONE }],
     })
-    await rejected({ automation: [schedule('ws/other')] }, 'automation.0')
-    await rejected({ automation: [schedule('ws/demo', 'missing')] }, 'raindown init', 'deliverable')
-    expect(
-      (await editPrincipal(home, 'tb', { automation: [schedule('ws/demo')] }, noEvidence)).ok,
-    ).toBe(true)
+    await rejected(pick('many'), 'many', 'automation.0.then.playbook')
+    await savePage('broken', { opens: 'task', gives: '坏的' })
+    await rejected(pick('broken'), 'broken', 'automation.0.then.playbook')
+    await savePage('elsewhere', undefined, 'ws/other')
+    await rejected(pick('elsewhere'), 'elsewhere', 'automation.0.then.playbook')
   })
 
   test('人参与类别的角色不能写规则', async () => {
@@ -241,13 +271,6 @@ describe('写入检查（D9）', () => {
     )
     expect(made.ok ? 'ok' : made.error.code).toBe('invalid_role')
   })
-})
-
-test('raindown init 写的分诊、审查约定都能被约定加载器读取', async () => {
-  for (const name of ['triage', 'review']) {
-    const loaded = await loadDeliverable(home, name, { registeredSecrets: NO_REGISTERED_SECRETS })
-    expect(loaded.ok ? loaded.data.name : loaded.error.message).toBe(name)
-  }
 })
 
 test('doctor 指出手改出配置不当的规则是哪个角色哪一条哪一项；改好后这一项通过', async () => {

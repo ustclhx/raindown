@@ -624,6 +624,9 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
         fields: { code, denied: deniedCode },
       })
     } else {
+      // 按做法页做的，先把说明里列的几页各读一遍，没读过的交不了。
+      for (const line of (claimed.brief?.playbook ?? []).slice(1) as string[])
+        await must(client, 'kb_get', { id: line.split(' ')[0], task: id })
       const receipt = await must(client, 'raindown_report', {
         id,
         claim_id: claimId,

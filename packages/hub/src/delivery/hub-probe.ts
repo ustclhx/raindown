@@ -1,13 +1,10 @@
 import {
-  type CheckerRegistry,
   fail,
   HUB_PROBE_CHECKER,
-  loadDeliverable,
   ok,
   type PinnedDeliverable,
   type ProbeSnapshot,
   probeCriteriaDigest,
-  type RegisteredSecrets,
   type Result,
   readSource,
 } from '@raindown/core'
@@ -27,14 +24,10 @@ export function hubProbeSourceOf(pinned: PinnedDeliverable): string | null {
  */
 export async function hubProbeSnapshot(
   home: string,
-  name: string,
+  pinned: PinnedDeliverable,
   workspace: string,
-  load: { registry?: CheckerRegistry; registeredSecrets: RegisteredSecrets },
 ): Promise<Result<ProbeSnapshot | null>> {
-  const pinned = loadDeliverable(home, name, load)
-  // 约定本身的问题留给正式读取时报。
-  if (!pinned.ok) return ok(null)
-  const id = hubProbeSourceOf(pinned.data)
+  const id = hubProbeSourceOf(pinned)
   if (id === null) return ok(null)
   const read = await readSource(home, id)
   const src = read.state === 'ok' ? read.source : null
@@ -42,7 +35,7 @@ export async function hubProbeSnapshot(
     return fail(
       'failure',
       'invalid_deliverable',
-      `交付约定 ${name} 的中枢取证指向数据源 ${id}，它必须是同一项目里内部的、登记了探测地址的数据源`,
+      `这页做法要由中枢从数据源 ${id} 取证，它必须是同一项目里内部的、登记了探测地址的数据源`,
       { problems: [{ path: 'checks', message: '取证的数据源必须是同一项目里内部的、带探测的' }] },
     )
   }

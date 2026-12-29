@@ -991,7 +991,7 @@ export function mountRolePages(
           rule,
           i,
           role,
-          ruleFilesSync(deps.home, rule, projects.refs, deps.registeredSecrets),
+          ruleFilesSync(deps.home, rule, projects.refs),
         ).map((p) => ({ item: ruleItemText(p.path), message: projects.inText(p.message) }))
         return {
           id: rule.id,

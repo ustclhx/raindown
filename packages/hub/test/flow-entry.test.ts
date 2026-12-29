@@ -196,6 +196,19 @@ test('合稿的照说明里那句话读得到每一份全文；换掉以后、�
   await f.decide(run, 'stop')
 }, 60_000)
 
+test('明说不是只读的开不了多步的做法，写明为什么；写只读或没写照开', async () => {
+  const open = (over: object) =>
+    f.user('POST', '/v1/delivery-tasks', { ...flow, goal: '再来一次', ...over })
+  const no = await open({ readonly: false })
+  expect([no.status, no.body.error.code]).toEqual([400, 'invalid_arguments'])
+  expect(no.body.error.message).toContain('流程里的步骤都是只读的')
+  for (const over of [{ readonly: true }, {}]) {
+    const run = (await open(over)).body.data.run_id
+    expect(run).toBeString()
+    await f.decide(run, 'stop')
+  }
+})
+
 test('没绑定角色的旧工具：列表、详情、历史、事件、收件箱、日报里一处也没有；普通任务照旧看得到', async () => {
   const PLAIN = '普通的一件事丙'
   const created = await f.user('POST', '/v1/delivery-tasks', {

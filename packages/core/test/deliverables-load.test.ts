@@ -1,26 +1,29 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deliverableSpec } from '../src/deliverables/schema.ts'
 import {
+  BUILTIN_DELIVERABLES,
+  builtinDeliverable,
   CHECKERS,
   type CheckerRegistry,
   checkDeliverableSpec,
-  createDeliveryTaskRequest,
-  DELIVERABLE_FILE_MAX_BYTES,
+  type DeliverableLoadOptions,
   type DeliverableSpecInput,
   deliverableVersion,
   findChecker,
   HUMAN_CONFIRM_DEFAULT_PROMPT,
-  inspectDeliverablesDir,
+  leftoverDeliverables,
   listDeliverables,
   loadDeliverable,
   NO_REGISTERED_SECRETS,
+  parseYaml,
   type SpecProblem,
+  writtenDeliverable,
 } from '../src/index.ts'
 
-/** design D2 里 `raindown init` 写入的默认约定。 */
+/** 早先随程序发过、带人工确认的那一版 `general`。 */
 const GENERAL_YAML = `title: 通用交付
 description: 适合大多数一次性的工作，交的时候说清产出在哪，验收的人看一眼。
 fields:
@@ -53,6 +56,11 @@ let outside: string
 const opts = { registeredSecrets: NO_REGISTERED_SECRETS }
 const dir = () => join(home, 'config', 'deliverables')
 const write = (name: string, content: string) => writeFileSync(join(dir(), name), content)
+/** 解析一段 YAML 再按约定的格式查：做法页编出来的、体检读旧文件的都走这两步。 */
+const load = (name: string, options: DeliverableLoadOptions = opts) => {
+  const yaml = parseYaml(readFileSync(join(dir(), `${name}.yaml`), 'utf8'))
+  return yaml.ok ? checkDeliverableSpec(yaml.value, options) : yaml
+}
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'raindown-deliv-'))
@@ -64,13 +72,10 @@ afterEach(() => {
   rmSync(outside, { recursive: true, force: true })
 })
 
-/** 加载失败时的问题列表；期望是 invalid_deliverable。 */
-const problemsOf = (name: string, options: Parameters<typeof loadDeliverable>[2] = opts) => {
-  const r = loadDeliverable(home, name, options)
+const problemsOf = (name: string, options?: DeliverableLoadOptions): SpecProblem[] => {
+  const r = load(name, options)
   expect(r.ok).toBe(false)
-  if (r.ok) return []
-  expect(r.error.code).toBe('invalid_deliverable')
-  return (r.error.details as { problems: SpecProblem[] }).problems
+  return r.ok ? [] : r.problems
 }
 
 const spec = (patch: Partial<DeliverableSpecInput> = {}): unknown => ({
@@ -83,15 +88,13 @@ const spec = (patch: Partial<DeliverableSpecInput> = {}): unknown => ({
   ...patch,
 })
 
-describe('loadDeliverable', () => {
-  test('默认约定直接加载，版本与补齐缺省值的结果一致', () => {
+describe('约定的格式', () => {
+  test('合格的约定补齐缺省值', () => {
     write('general.yaml', GENERAL_YAML)
-    const r = loadDeliverable(home, 'general', opts)
+    const r = load('general', opts)
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.data.name).toBe('general')
-    expect(r.data.version).toBe(deliverableVersion(r.data.spec))
-    expect(r.data.spec.checks[1]).toEqual({
+    expect(r.spec.checks[1]).toEqual({
       checker: 'human_confirm',
       params: { prompt: HUMAN_CONFIRM_DEFAULT_PROMPT },
     })
@@ -108,22 +111,9 @@ describe('loadDeliverable', () => {
         }),
       ),
     )
-    const a = loadDeliverable(home, 'a', opts)
-    const b = loadDeliverable(home, 'b', opts)
-    expect(a.ok && b.ok && a.data.version === b.data.version).toBe(true)
-  })
-
-  test('约定不存在：unknown_deliverable', () => {
-    const r = loadDeliverable(home, 'missing', opts)
-    expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-  })
-
-  test('名字不合法：按不存在处理，不去拼路径', () => {
-    write('general.yaml', GENERAL_YAML)
-    for (const name of ['../general', 'General', 'a/b', '']) {
-      const r = loadDeliverable(home, name, opts)
-      expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-    }
+    const a = load('a', opts)
+    const b = load('b', opts)
+    expect(a.ok && b.ok && deliverableVersion(a.spec) === deliverableVersion(b.spec)).toBe(true)
   })
 
   test('字段类型不在允许范围内：问题含字段路径', () => {
@@ -228,8 +218,8 @@ describe('loadDeliverable', () => {
         spec({ checks: [{ checker: 'required_fields', params: { fields: ['output'] } }] }),
       ),
     )
-    const r = loadDeliverable(home, 'plain', { registeredSecrets: NO_REGISTERED_SECRETS })
-    expect(r.ok && r.data.spec.checks.map((c) => c.checker)).toEqual(['required_fields'])
+    const r = load('plain', { registeredSecrets: NO_REGISTERED_SECRETS })
+    expect(r.ok && r.spec.checks.map((c) => c.checker)).toEqual(['required_fields'])
   })
 
   test('可注入登记表：只登记 human_confirm 时 required_fields 不认', () => {
@@ -243,12 +233,12 @@ describe('loadDeliverable', () => {
   test('约定里写了登记过的密钥值：拒绝，指出路径，不回显该值', () => {
     write('general.yaml', GENERAL_YAML.replace('写一句话说清楚', `写一句话说清楚 ${REGISTERED}`))
     // 不注入名单时，这个值不像任何密钥，可以加载。
-    expect(loadDeliverable(home, 'general', opts).ok).toBe(true)
-    const r = loadDeliverable(home, 'general', { registeredSecrets })
-    expect(!r.ok && r.error.code).toBe('invalid_deliverable')
+    expect(load('general', opts).ok).toBe(true)
+    const r = load('general', { registeredSecrets })
+    expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain(REGISTERED)
     if (r.ok) return
-    const problems = (r.error.details as { problems: SpecProblem[] }).problems
+    const problems = r.problems
     expect(problems.map((p) => p.path)).toEqual(['fields.0.help'])
     expect(problems[0]?.message).toContain('疑似含有密钥')
   })
@@ -256,24 +246,17 @@ describe('loadDeliverable', () => {
   test('高置信疑似密钥同样拒绝；密钥出现在未知键名里时路径也不回显', () => {
     const token = `ghp_${'a1B2c3D4'.repeat(5)}`
     write('a.yaml', GENERAL_YAML.replace('title: 通用交付', `title: 通用交付 ${token}`))
-    const a = loadDeliverable(home, 'a', opts)
-    expect(!a.ok && a.error.code).toBe('invalid_deliverable')
+    const a = load('a', opts)
+    expect(a.ok).toBe(false)
     expect(JSON.stringify(a)).not.toContain(token)
 
     write('b.yaml', `${GENERAL_YAML}${REGISTERED}: 1\n`)
-    const b = loadDeliverable(home, 'b', { registeredSecrets })
-    expect(!b.ok && b.error.code).toBe('invalid_deliverable')
+    const b = load('b', { registeredSecrets })
+    expect(b.ok).toBe(false)
     expect(JSON.stringify(b)).not.toContain(REGISTERED)
     if (b.ok) return
-    const paths = (b.error.details as { problems: SpecProblem[] }).problems.map((p) => p.path)
+    const paths = b.problems.map((p) => p.path)
     expect(paths).toContain('[secret:test/value]')
-  })
-
-  test('超过 16 KiB 被拒绝', () => {
-    write('big.yaml', `${GENERAL_YAML}#${'x'.repeat(DELIVERABLE_FILE_MAX_BYTES)}\n`)
-    const problems = problemsOf('big')
-    expect(problems).toHaveLength(1)
-    expect(problems[0]?.message).toContain('16 KiB')
   })
 
   test('YAML 别名被拒绝', () => {
@@ -297,82 +280,9 @@ extra: *f
 
   test('YAML 语法错误只报位置，不带原文', () => {
     write('bad.yaml', `title: "${REGISTERED}\nfields: [`)
-    const r = loadDeliverable(home, 'bad', opts)
-    expect(!r.ok && r.error.code).toBe('invalid_deliverable')
+    const r = load('bad', opts)
+    expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain(REGISTERED)
-  })
-})
-
-describe('约定是指向别处的链接', () => {
-  test('链接文件：按不存在处理，不读取目标', () => {
-    // 目标内容不合法；若被读取会返回 invalid_deliverable 而不是 unknown_deliverable。
-    writeFileSync(join(outside, 'target.yaml'), 'not: [valid')
-    symlinkSync(join(outside, 'target.yaml'), join(dir(), 'general.yaml'))
-    const r = loadDeliverable(home, 'general', opts)
-    expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-    // 指向合法约定也一样不读。
-    writeFileSync(join(outside, 'target.yaml'), GENERAL_YAML)
-    expect(!loadDeliverable(home, 'general', opts).ok).toBe(true)
-  })
-
-  test('链接目录：config/deliverables 本身指向数据目录外', () => {
-    rmSync(dir(), { recursive: true })
-    writeFileSync(join(outside, 'general.yaml'), GENERAL_YAML)
-    symlinkSync(outside, dir())
-    expect(inspectDeliverablesDir(home).state).toBe('unsafe')
-    const r = loadDeliverable(home, 'general', opts)
-    expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-    expect(listDeliverables(home, opts).entries).toEqual([])
-  })
-
-  test('config 本身是链接：真实位置越出数据目录，同样不安全', () => {
-    rmSync(join(home, 'config'), { recursive: true })
-    mkdirSync(join(outside, 'deliverables'))
-    writeFileSync(join(outside, 'deliverables', 'general.yaml'), GENERAL_YAML)
-    symlinkSync(outside, join(home, 'config'))
-    expect(inspectDeliverablesDir(home).state).toBe('unsafe')
-    expect(loadDeliverable(home, 'general', opts).ok).toBe(false)
-  })
-
-  test('约定名对应的是子目录：按不存在处理', () => {
-    mkdirSync(join(dir(), 'general.yaml'))
-    const r = loadDeliverable(home, 'general', opts)
-    expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-  })
-
-  test('目录状况：正常、缺失', () => {
-    expect(inspectDeliverablesDir(home)).toEqual({ state: 'ok', path: dir() })
-    rmSync(dir(), { recursive: true })
-    expect(inspectDeliverablesDir(home)).toEqual({ state: 'missing', path: dir() })
-    rmSync(join(home, 'config'), { recursive: true })
-    expect(inspectDeliverablesDir(home).state).toBe('missing')
-  })
-})
-
-describe('listDeliverables', () => {
-  test('坏文件报告文件名与原因，合法的照常列出', () => {
-    write('general.yaml', GENERAL_YAML)
-    write(
-      'broken.yaml',
-      JSON.stringify(spec({ checks: [{ checker: 'human_confirm', params: { prompt: 3 } }] })),
-    )
-    write('Bad_Name.yaml', GENERAL_YAML)
-    write('notes.txt', 'ignored')
-    symlinkSync(join(outside, 'x.yaml'), join(dir(), 'linked.yaml'))
-    const { dir: state, entries } = listDeliverables(home, opts)
-    expect(state.state).toBe('ok')
-    expect(entries.map((e) => [e.file, e.ok])).toEqual([
-      ['Bad_Name.yaml', false],
-      ['broken.yaml', false],
-      ['general.yaml', true],
-      ['linked.yaml', false],
-    ])
-    const broken = entries.find((e) => e.file === 'broken.yaml')
-    expect(broken?.ok === false && broken.problems.map((p) => p.path)).toEqual([
-      'checks.0.params.prompt',
-    ])
-    const general = entries.find((e) => e.file === 'general.yaml')
-    expect(general?.ok === true && general.title).toBe('通用交付')
   })
 })
 
@@ -386,43 +296,14 @@ describe('checkDeliverableSpec', () => {
 })
 
 describe('验收补充', () => {
-  test('config 是悬空链接或指向自己的链接：不安全，加载为不存在，列表为空', () => {
-    rmSync(join(home, 'config'), { recursive: true })
-    for (const target of [join(outside, 'nowhere'), join(home, 'config')]) {
-      rmSync(join(home, 'config'), { force: true })
-      symlinkSync(target, join(home, 'config'))
-      expect(inspectDeliverablesDir(home).state).toBe('unsafe')
-      const r = loadDeliverable(home, 'general', opts)
-      expect(!r.ok && r.error.code).toBe('unknown_deliverable')
-      expect(listDeliverables(home, opts).entries).toEqual([])
-    }
-  })
-
-  test('约定名是登记值：文件缺失与存在两种情况都不回显', () => {
-    const NAME = 'late-registered-name'
-    const late = { registeredSecrets: (t: string) => t.replaceAll(NAME, '[secret:n]') }
-    const missing = loadDeliverable(home, NAME, late)
-    expect(!missing.ok && missing.error.code).toBe('unknown_deliverable')
-    expect(JSON.stringify(missing)).not.toContain(NAME)
-
-    write(`${NAME}.yaml`, GENERAL_YAML)
-    const present = loadDeliverable(home, NAME, late)
-    expect(!present.ok && present.error.code).toBe('invalid_deliverable')
-    expect(JSON.stringify(present)).not.toContain(NAME)
-    const listed = listDeliverables(home, late)
-    expect(listed.entries).toHaveLength(1)
-    expect(listed.entries[0]?.ok).toBe(false)
-    expect(JSON.stringify(listed)).not.toContain(NAME)
-  })
-
   test('人工确认的缺省提示语被登记：省略提示的约定也被拒绝', () => {
     write('a.yaml', JSON.stringify(spec({ checks: [{ checker: 'human_confirm' }] })))
-    const r = loadDeliverable(home, 'a', {
+    const r = load('a', {
       registeredSecrets: (t) => t.replaceAll(HUMAN_CONFIRM_DEFAULT_PROMPT, '[secret:p]'),
     })
-    expect(!r.ok && r.error.code).toBe('invalid_deliverable')
+    expect(r.ok).toBe(false)
     if (r.ok) return
-    const problems = (r.error.details as { problems: SpecProblem[] }).problems
+    const problems = r.problems
     expect(problems.map((p) => p.path)).toEqual(['checks.0.params.prompt'])
     expect(JSON.stringify(r)).not.toContain(HUMAN_CONFIRM_DEFAULT_PROMPT)
   })
@@ -436,32 +317,61 @@ describe('验收补充', () => {
   })
 })
 
-describe('第二轮验收：列表里的名字能直接用来建任务', () => {
-  test('两份名字只命中低置信规则的合法约定：各自列出真实名字，通过建任务校验并能按名重新加载', () => {
-    const names: [string, string] = [
-      'sk-learn-classification-report',
-      'sk-learn-classification-review',
-    ]
-    write(`${names[0]}.yaml`, GENERAL_YAML)
-    write(`${names[1]}.yaml`, GENERAL_YAML.replace('title: 通用交付', 'title: 评审交付'))
+describe('自带的三份', () => {
+  test('目录里写了什么都不影响：改过的同名文件、自定义的都读不到', () => {
+    write('general.yaml', GENERAL_YAML)
+    write('mine.yaml', GENERAL_YAML)
     const { entries } = listDeliverables(home, opts)
-    expect(entries.map((e): [string | null, boolean] => [e.name, e.ok])).toEqual([
-      [names[0], true],
-      [names[1], true],
+    expect(entries.map((e) => e.name)).toEqual([...BUILTIN_DELIVERABLES])
+    const general = loadDeliverable(home, 'general', opts)
+    expect(general.ok && general.data).toEqual(builtinDeliverable('general'))
+    expect(general.ok && general.data.spec.checks.map((c) => c.checker)).toEqual([
+      'required_fields',
     ])
-    for (const entry of entries) {
-      const name = entry.name as string
-      expect(
-        createDeliveryTaskRequest.safeParse({
-          goal: '测试',
-          workspace: 'ws/demo',
-          deliverable: name,
-        }).success,
-      ).toBe(true)
-      const reloaded = loadDeliverable(home, name, opts)
-      expect(reloaded.ok && reloaded.data.name).toBe(name)
-      expect(entry.ok && reloaded.ok && reloaded.data.spec.title).toBe(entry.ok ? entry.title : '')
+    const mine = loadDeliverable(home, 'mine', opts)
+    expect(!mine.ok && mine.error.code).toBe('unknown_deliverable')
+  })
+
+  test('旧的写法：自带的名字等同没写，别的名字不悄悄换成自带的', () => {
+    for (const name of [undefined, ...BUILTIN_DELIVERABLES]) {
+      const r = writtenDeliverable(name, 'review')
+      expect(r.ok && r.data.name).toBe('review')
     }
-    expect(entries.map((e) => (e.ok ? e.title : ''))).toEqual(['通用交付', '评审交付'])
+    const r = writtenDeliverable('mine', 'general')
+    expect(r.ok ? '' : r.error.message).toContain('交付约定 mine 没有了')
+    expect(r.ok ? '' : r.error.message).toContain('写成一页做法')
+  })
+})
+
+describe('体检看旧目录', () => {
+  const builtinText = (name: (typeof BUILTIN_DELIVERABLES)[number]) =>
+    JSON.stringify(builtinDeliverable(name).spec)
+
+  test('内容和自带的一样的不算，多了注释也不算；带人工确认的旧 general、自定义的、写坏的算', () => {
+    for (const name of BUILTIN_DELIVERABLES) write(`${name}.yaml`, builtinText(name))
+    write('triage.yaml', `# 我的备注\n${builtinText('triage')}\n`)
+    write('notes.txt', '不是约定')
+    expect(leftoverDeliverables(home)).toEqual({ dir: { state: 'ok', path: dir() }, files: [] })
+    write('general.yaml', GENERAL_YAML)
+    write('mine.yaml', builtinText('general'))
+    write('review.yaml', 'title: [')
+    expect(leftoverDeliverables(home).files).toEqual(['general.yaml', 'mine.yaml', 'review.yaml'])
+  })
+
+  test('链接不跟：文件是链接的列出来但不读，目录是链接、指向自己的不看里面，也不出错', () => {
+    writeFileSync(join(outside, 'general.yaml'), builtinText('general'))
+    symlinkSync(join(outside, 'general.yaml'), join(dir(), 'general.yaml'))
+    expect(leftoverDeliverables(home).files).toEqual(['general.yaml'])
+    rmSync(dir(), { recursive: true })
+    for (const target of [outside, dir(), join(outside, 'nowhere')]) {
+      symlinkSync(target, dir())
+      const { dir: state, files } = leftoverDeliverables(home)
+      expect([state.state, files]).toEqual(['unsafe', []])
+      rmSync(dir())
+    }
+    expect(leftoverDeliverables(home).dir.state).toBe('missing')
+    rmSync(join(home, 'config'), { recursive: true })
+    symlinkSync(outside, join(home, 'config'))
+    expect(leftoverDeliverables(home).dir.state).toBe('unsafe')
   })
 })

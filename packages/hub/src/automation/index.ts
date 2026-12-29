@@ -1,11 +1,13 @@
 import {
   type AutomationRule,
   afterBound,
+  builtinDeliverable,
   clipText,
   conditionDigest,
   DATA_CHECKS,
   type DataCheck,
   type DataSource,
+  deliverableVersion,
   expandGoal,
   type FlipBound,
   fail,
@@ -21,13 +23,14 @@ import {
   type MisconfiguredCode,
   ok,
   PER_DAY_MAX,
-  type PinnedDeliverable,
   type PrincipalAutomationEntry,
   type PrincipalKind,
+  playbookOf,
   policiesAtCreate,
   probeCriteriaDigest,
   type RegisteredSecrets,
   type Result,
+  RULE_DEFAULT_DELIVERABLE,
   readPrincipalsForAutomation,
   readSourceSync,
   readsExternalMatches,
@@ -39,7 +42,6 @@ import {
   scheduleGroup,
   snapshotOf,
   subjectKey,
-  type TaskKnowledge,
   TRIGGERING_WRITERS,
   taskKnowledgeOf,
   triageGroup,
@@ -51,7 +53,8 @@ import {
 } from '@raindown/core'
 import type { ObservationsStore, StoredSample } from '../data/observations.ts'
 import type { SampleJudge } from '../data/routes.ts'
-import { hubTaskCreated } from '../delivery/hub-task.ts'
+import { hubProbeSourceOf } from '../delivery/hub-probe.ts'
+import { type HubTaskInput, hubTaskCreated } from '../delivery/hub-task.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import { principalDisplayName } from '../inbox/reactor.ts'
 import {
@@ -79,7 +82,7 @@ import type { ConfigRuleGroup } from '../scheduling/config-sync.ts'
  * **定时规则**：配置核对登记 `auto:<角色>:<规则>`（核对只比较编号与时间），触发时现读规则；停机错过的不补。
  * 另登记 `auto:day-over`：每天零点关掉前一天的受阻条目。
  *
- * 规则配错（角色文件坏了、与首次签发不一致、数据源或约定不对、没有有效凭据……）时不开任务、不写越线，
+ * 规则配错（角色文件坏了、与首次签发不一致、数据源或做法不对、没有有效凭据……）时不建任务、不写越线，
  * 已越线的有效规则仍可记录恢复。开单受阻时只记一条 `automation.fired{ misconfigured }` 并提醒本人。
  */
 
@@ -185,24 +188,35 @@ interface DayCounts {
   flips: number
   outcomes: Set<string>
   detail?: MisconfiguredCode
+  why?: string | undefined
 }
 
 /** 规则主人此刻能不能执行这条规则：能就给出开任务要用的东西，不能就给问题码。 */
 type Readiness =
-  | {
-      ok: true
-      deliverable: PinnedDeliverable
-      wakePlan?: { role: string; pickup_minutes: number }
-      probeSnapshot?: { id: string; workspace: string; origin: 'internal'; criteria: string }
-    }
-  | { ok: false; code: MisconfiguredCode }
+  | ({ ok: true } & Pick<
+      HubTaskInput,
+      'deliverable' | 'playbook' | 'knowledge' | 'wakePlan' | 'probeSnapshot'
+    >)
+  | NotReady
+/** `why` 是具体哪一处：只写进这次的提醒，账本里只记原因码。 */
+interface NotReady {
+  ok: false
+  code: MisconfiguredCode
+  why?: string
+}
 
 const OPEN_LABEL = { triage: '分诊', task: '定时', review: '审查' } as const
 
 /** 受阻条目的标题片段与正文段落（写给不懂技术的人：哪条规则、为什么没建任务、要做什么）。 */
 function blockedText(
   reason: Blocked,
-  o: { role: string; rule: AutomationRule; opened: number; detail?: MisconfiguredCode },
+  o: {
+    role: string
+    rule: AutomationRule
+    opened: number
+    detail?: MisconfiguredCode
+    why?: string | undefined
+  },
 ): { title: string; body: string } {
   const name = `规则 ${o.rule.id} `
   switch (reason) {
@@ -214,7 +228,7 @@ function blockedText(
     case 'misconfigured':
       return {
         title: '配置有问题',
-        body: `${name}今天曾因配置有问题没建任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请到角色页为它签发有效凭据并交给它' : '请检查角色和相关设置，可在电脑上运行 raindown doctor 排查'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
+        body: `${name}今天曾因配置有问题没建任务：${o.why ?? (o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行')}。${o.detail === 'no_credential' ? '请到角色页为它签发有效凭据并交给它' : '请检查角色和相关设置，可在电脑上运行 raindown doctor 排查'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
       }
     case 'observation_limit':
       return {
@@ -282,22 +296,6 @@ function windowSamples(
 }
 
 export function createAutomation(d: AutomationDeps): Automation {
-  /** 中枢开的任务固定的规范（不指定技能，构造不会失败；万一失败按读不到记）。 */
-  function hubKnowledge(
-    snap: KnowledgeSnapshot,
-    workspace: string,
-    deliverable: PinnedDeliverable,
-    at: number,
-  ): TaskKnowledge {
-    const r = taskKnowledgeOf(snap, {
-      workspace,
-      deliverable,
-      today: localDate(new Date(at)),
-      creator: { kind: 'hub' },
-    })
-    return r.ok ? r.data : UNAVAILABLE_KNOWLEDGE
-  }
-
   const newTaskId = d.newTaskId ?? ((ms: number) => generateTaskId(ms))
 
   /** 规则主人此刻能不能执行这条规则（D9、D11：触发时现查）。 */
@@ -306,6 +304,8 @@ export function createAutomation(d: AutomationDeps): Automation {
     rule: AutomationRule,
     index: number,
     workspaces: readonly string[],
+    /** 在哪个项目开、那时的知识库。 */
+    where: { workspace: string; knowledge: KnowledgeSnapshot; at: number },
   ): Readiness {
     if (!entry.ok) return { ok: false, code: entry.act ? 'act_capability' : 'role_invalid' }
     const p = entry.principal
@@ -314,25 +314,37 @@ export function createAutomation(d: AutomationDeps): Automation {
     if (!readsExternalMatches(p.reads_external, fixed?.reads_external ?? null)) {
       return { ok: false, code: 'reads_external_mismatch' }
     }
-    const files = ruleFilesSync(d.home, rule, workspaces, d.registeredSecrets)
-    const problem = ruleConfigProblems(rule, index, p, files)[0]
-    if (problem) return { ok: false, code: problem.code }
-    if (!files.deliverable.ok) return { ok: false, code: 'deliverable_missing' }
+    const problem = ruleConfigProblems(rule, index, p, ruleFilesSync(d.home, rule, workspaces))[0]
+    if (problem !== undefined && problem.code !== 'always_retired')
+      return { ok: false, code: problem.code, why: problem.message }
     if (!d.hasCredential(p.id)) return { ok: false, code: 'no_credential' }
-    const deliverable = files.deliverable.data
-    // 约定含中枢取证时固定数据源快照（D14、D22）：所指数据源要在同一项目、是内部的、带探测。
-    const probe = deliverable.spec.checks.find((c) => c.checker === 'hub_probe')
-    let probeSnapshot: Extract<Readiness, { ok: true }>['probeSnapshot']
-    if (probe) {
-      const id = (probe.params as { source?: unknown }).source
-      const workspace =
-        rule.when.on === 'schedule'
-          ? rule.when.workspace
-          : files.source?.state === 'ok'
-            ? files.source.source.workspace
-            : null
-      const read = typeof id === 'string' ? readSourceSync(d.home, id, workspaces) : null
-      const src = read?.state === 'ok' ? read.source : null
+    const { open, playbook } = rule.then
+    const { workspace, knowledge: snap } = where
+    // 按这次要固定的那个提交再核一次：上面看的是知识库文件夹，可能有没提交的改动。
+    const page = playbook === undefined ? null : playbookOf(snap, playbook, workspace)
+    if (page !== null && !page.ok)
+      return { ok: false, code: 'playbook_unusable', why: page.error.message }
+    const book = page?.data
+    if (book?.opens === 'run') return { ok: false, code: 'playbook_unusable' }
+    const deliverable =
+      book === undefined
+        ? builtinDeliverable(RULE_DEFAULT_DELIVERABLE[open])
+        : { ...book.deliverable, version: deliverableVersion(book.deliverable.spec) }
+    const knowledge = taskKnowledgeOf(snap, {
+      workspace,
+      deliverable,
+      today: localDate(new Date(where.at)),
+      creator: { kind: 'hub' },
+      ...(book === undefined ? {} : { book }),
+    })
+    if (!knowledge.ok && book !== undefined)
+      return { ok: false, code: 'playbook_unusable', why: knowledge.error.message }
+    // 做法要中枢取证时固定数据源快照（D14、D22）：所指数据源要在同一项目、是内部的、带探测。
+    const id = hubProbeSourceOf(deliverable)
+    let probeSnapshot: HubTaskInput['probeSnapshot']
+    if (id !== null) {
+      const read = readSourceSync(d.home, id, workspaces)
+      const src = read.state === 'ok' ? read.source : null
       if (!src?.probe || src.origin !== 'internal' || src.workspace !== workspace) {
         return { ok: false, code: 'deliverable_probe_invalid' }
       }
@@ -346,6 +358,8 @@ export function createAutomation(d: AutomationDeps): Automation {
     return {
       ok: true,
       deliverable,
+      ...(playbook === undefined ? {} : { playbook }),
+      knowledge: knowledge.ok ? knowledge.data : UNAVAILABLE_KNOWLEDGE,
       ...(p.wake ? { wakePlan: { role: p.id, pickup_minutes: p.wake.pickup_minutes } } : {}),
       ...(probeSnapshot ? { probeSnapshot } : {}),
     }
@@ -377,6 +391,7 @@ export function createAutomation(d: AutomationDeps): Automation {
       reasons: readonly Blocked[]
       opened: number
       detail?: MisconfiguredCode
+      why?: string | undefined
     },
   ) {
     const id = `auto.${o.role}.${o.rule.id}.${o.day}`
@@ -387,6 +402,7 @@ export function createAutomation(d: AutomationDeps): Automation {
         rule: o.rule,
         opened: o.opened,
         ...(o.detail === undefined ? {} : { detail: o.detail }),
+        why: o.why,
       }),
     )
     const name = principalDisplayName(d.home, o.role) ?? o.role
@@ -476,16 +492,20 @@ export function createAutomation(d: AutomationDeps): Automation {
       // 能不能执行只在要越线时才查（多数批次判定为不变，不必读数据源与约定文件）。
       let readyMemo: Readiness | undefined
       const readyOf = () => {
-        readyMemo ??= readiness(entry, rule, index, workspaces)
+        readyMemo ??= readiness(entry, rule, index, workspaces, {
+          workspace: src.workspace,
+          knowledge: batch.knowledge,
+          at,
+        })
         return readyMemo
       }
       const cond = conditionDigest(rule, snap)
       const group = triageGroup(role, rule.id, cond)
       const counts = countsOf(role, rule.id)
-      const block = (reason: Blocked, detail?: MisconfiguredCode) => {
+      const block = (reason: Blocked, not?: NotReady) => {
         if (counts.outcomes.has(reason)) return
         counts.outcomes.add(reason)
-        if (detail) counts.detail = detail
+        if (not) Object.assign(counts, { detail: not.code, why: not.why })
         drafts.push({
           type: 'automation.fired',
           workspace: src.workspace,
@@ -496,7 +516,7 @@ export function createAutomation(d: AutomationDeps): Automation {
             trigger: 'data',
             target: { source: src.id },
             outcome: reason,
-            ...(reason === 'misconfigured' && detail ? { detail_code: detail } : {}),
+            ...(reason === 'misconfigured' && not ? { detail_code: not.code } : {}),
           },
         })
         blockedInbox(drafts, inbox, {
@@ -507,6 +527,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           reasons: reasonsOf(counts),
           opened: counts.opened,
           ...(counts.detail ? { detail: counts.detail } : {}),
+          why: counts.why,
         })
       }
       for (const subject_key of batch.subject_keys) {
@@ -580,7 +601,7 @@ export function createAutomation(d: AutomationDeps): Automation {
         }
         const ready = readyOf()
         if (!ready.ok) {
-          block('misconfigured', ready.code)
+          block('misconfigured', ready)
           continue
         }
         // 越线：分组里已有没结束的任务先于开单额度（附加观察不占开单额度）。
@@ -621,16 +642,13 @@ export function createAutomation(d: AutomationDeps): Automation {
             workspace: src.workspace,
             goal: expandGoal(rule.then.goal, { source: src.id }),
             context: [`source:${src.id}`],
-            deliverable: ready.deliverable,
+            ...ready,
             role,
             rule: rule.id,
             open: 'triage',
             cond,
             mark: { target: 'triage_task', source: { id: src.id, origin: src.origin } },
             policyVersion: policiesAtCreate(d.home).version,
-            knowledge: hubKnowledge(batch.knowledge, src.workspace, ready.deliverable, at),
-            ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
-            ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
           }),
           {
             type: 'observation.crossed',
@@ -706,7 +724,8 @@ export function createAutomation(d: AutomationDeps): Automation {
     const found = allRules(workspaces).find(
       ({ entry, rule }) => entry.id === roleId && rule.id === ruleId && rule.when.on === 'schedule',
     )
-    if (found?.rule.when.on !== 'schedule') return ok({ written: 0 })
+    if (found?.rule.when.on !== 'schedule' || found.rule.if.check === 'always')
+      return ok({ written: 0 })
     if (expectedCron !== undefined && scheduleCron(found.rule) !== expectedCron)
       return ok({ written: 0 })
     const { entry, rule, index } = found
@@ -737,7 +756,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     }
     const r = d.ledger.automationDay(roleId, rule.id, day, since)
     const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
-    const ready = readiness(entry, rule, index, workspaces)
+    const ready = readiness(entry, rule, index, workspaces, { workspace, knowledge, at })
     const drafts: EventInput[] = []
     const base = {
       role: roleId,
@@ -747,17 +766,17 @@ export function createAutomation(d: AutomationDeps): Automation {
       target: { workspace },
       planned_at: planned.toISOString(),
     }
-    const block = (reason: 'limit_reached' | 'misconfigured', detail?: MisconfiguredCode) => {
+    const block = (reason: 'limit_reached' | 'misconfigured', not?: NotReady) => {
       if (counts.outcomes.has(reason)) return
       counts.outcomes.add(reason)
-      if (detail) counts.detail = detail
+      if (not) Object.assign(counts, { detail: not.code, why: not.why })
       drafts.push({
         type: 'automation.fired',
         workspace,
         payload: {
           ...base,
           outcome: reason,
-          ...(reason === 'misconfigured' && detail ? { detail_code: detail } : {}),
+          ...(reason === 'misconfigured' && not ? { detail_code: not.code } : {}),
         },
       })
       blockedInbox(drafts, new Map(), {
@@ -768,9 +787,10 @@ export function createAutomation(d: AutomationDeps): Automation {
         reasons: reasonsOf(counts),
         opened: counts.opened,
         ...(counts.detail ? { detail: counts.detail } : {}),
+        why: counts.why,
       })
     }
-    if (!ready.ok) block('misconfigured', ready.code)
+    if (!ready.ok) block('misconfigured', ready)
     else if (counts.opened >= rule.per_day) block('limit_reached')
     else {
       const id = newTaskId(at)
@@ -780,16 +800,13 @@ export function createAutomation(d: AutomationDeps): Automation {
           goal: rule.then.goal,
           context: signals?.map((s) => s.text) ?? [],
           ...(signals ? { signals: signals.flatMap((s) => s.ids) } : {}),
-          deliverable: ready.deliverable,
+          ...ready,
           role: roleId,
           rule: rule.id,
           open: 'task',
           cond: conditionDigest(rule),
           mark: { target: 'schedule_task' },
           policyVersion: policiesAtCreate(d.home).version,
-          knowledge: hubKnowledge(knowledge, workspace, ready.deliverable, at),
-          ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
-          ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
         }),
         { type: 'automation.fired', workspace, payload: { ...base, outcome: 'opened', task: id } },
       )
@@ -847,21 +864,25 @@ export function createAutomation(d: AutomationDeps): Automation {
       const r = d.ledger.automationDay(role, rule.id, day, since)
       const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
       const base = { role, rule: rule.id, day, trigger: 'delivered' as const, target }
-      let ready = readiness(entry, rule, index, workspaces)
+      let ready = readiness(entry, rule, index, workspaces, {
+        workspace: task.workspace,
+        knowledge,
+        at,
+      })
       // 原任务或这份结果单带外部内容：审查任务也带标记，主人必须能读外部内容（D15、P8）。
       if (ready.ok && entry.ok && opensExternal && !entry.principal.reads_external) {
         ready = { ok: false, code: 'external_reader_required' }
       }
-      const block = (outcome: 'skipped_limit' | 'misconfigured', detail?: MisconfiguredCode) => {
+      const block = (outcome: 'skipped_limit' | 'misconfigured', not?: NotReady) => {
         counts.outcomes.add(outcome)
-        if (detail) counts.detail = detail
+        if (not) Object.assign(counts, { detail: not.code, why: not.why })
         drafts.push({
           type: 'automation.fired',
           workspace: task.workspace,
           payload: {
             ...base,
             outcome,
-            ...(outcome === 'misconfigured' && detail ? { detail_code: detail } : {}),
+            ...(outcome === 'misconfigured' && not ? { detail_code: not.code } : {}),
           },
         })
         blockedInbox(drafts, inbox, {
@@ -872,10 +893,11 @@ export function createAutomation(d: AutomationDeps): Automation {
           reasons: reasonsOf(counts),
           opened: counts.opened,
           ...(counts.detail ? { detail: counts.detail } : {}),
+          why: counts.why,
         })
       }
       if (!ready.ok) {
-        block('misconfigured', ready.code)
+        block('misconfigured', ready)
         continue
       }
       if (counts.opened >= rule.per_day) {
@@ -889,7 +911,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           goal: expandGoal(rule.then.goal, { task: taskId }),
           // 上下文指向原任务（D9），另一行写明审查的是哪一份结果单（一张审查只审一份）。
           context: [`task:${taskId}`, `审查对象：任务 ${taskId} 的这份结果单 ${submissionId}`],
-          deliverable: ready.deliverable,
+          ...ready,
           role,
           rule: rule.id,
           open: 'review',
@@ -904,8 +926,6 @@ export function createAutomation(d: AutomationDeps): Automation {
             },
           },
           policyVersion: policiesAtCreate(d.home).version,
-          knowledge: hubKnowledge(knowledge, task.workspace, ready.deliverable, at),
-          ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
         }),
         {
           type: 'automation.fired',
@@ -989,7 +1009,8 @@ export function createAutomation(d: AutomationDeps): Automation {
       ]
       for (const { entry, rule } of allRules(workspaceRefsSync(d.home))) {
         const cron = scheduleCron(rule)
-        if (cron === null) continue
+        // 写着"总是"的不登记：到点就开的写在做法页里（add-playbook-flows F10）。
+        if (cron === null || rule.if.check === 'always') continue
         const role = entry.id
         out.push({
           id: `auto:${role}:${rule.id}`,

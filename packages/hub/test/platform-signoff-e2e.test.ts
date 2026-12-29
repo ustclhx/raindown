@@ -274,7 +274,7 @@ describe('网页上', () => {
     targets.push(target)
     target.hold()
     const w = await world({ prepare: withProbe(target.url()) })
-    const t = await w.submitted({ deliverable: 'probed' })
+    const t = await w.submitted({ playbook: 'probed' })
     const web = await w.browser()
     const reads = async (state: keyof typeof PLATFORM_SIGN_OFF_TEXT) => {
       expect(await w.signOff(t.id)).toMatchObject({ state, problem: null })

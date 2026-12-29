@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, raindownPaths, type TaskKnowledge } from '@raindown/core'
-import { stringify } from 'yaml'
 import { playbookRoom, talkRoom } from '../src/ledger/brief-room.ts'
 import { entryInFile } from './entry-file.ts'
 import {
@@ -48,23 +47,20 @@ const same = (r: { status: number; body: Json }, id: string) => [
 ]
 
 describe('按做法页建任务', () => {
-  test('四种写法：只写约定、只写做法、都不写照用 general；都写返回 400，不建', async () => {
+  test('只写做法、都不写照用 general；写着 deliverable 的返回 400，不建', async () => {
     const b = await start()
     const made = async (body: Record<string, unknown>) => {
       const { contract, deliverable } = b.must(await b.create(body)).task
       return [contract.playbook ?? null, contract.deliverable, deliverable.name]
     }
     expect(await made({})).toEqual(['weekly-report', 'weekly-report', 'weekly-report'])
-    expect(await made({ playbook: undefined, deliverable: 'general' })).toEqual([
-      null,
-      'general',
-      'general',
-    ])
     expect(await made({ playbook: undefined })).toEqual([null, 'general', 'general'])
     const seq = (await b.h.events()).length
-    const both = await b.create({ deliverable: 'general' })
-    expect(failed(both)).toEqual([400, 'invalid_arguments'])
-    expect(both.body.error.message).toContain('只写一样')
+    for (const over of [{}, { playbook: undefined }]) {
+      const r = await b.create({ ...over, deliverable: 'general' })
+      expect(failed(r)).toEqual([400, 'invalid_arguments'])
+      expect(r.body.error.message).toContain('playbook')
+    }
     expect((await b.h.events()).length).toBe(seq)
   }, 60_000)
 
@@ -100,14 +96,6 @@ describe('按做法页建任务', () => {
 
   test('总入口不能自己挑做法：带 playbook 被拒，不建任务', async () => {
     const b = await start()
-    writeFileSync(
-      join(raindownPaths(b.home).config, 'deliverables', 'weekly-report.yaml'),
-      stringify({
-        title: '周报',
-        fields: [{ name: 'report', label: '正文', type: 'doc' }],
-        checks: [{ checker: 'human_confirm' }],
-      }),
-    )
     entryInFile(b.home, WS, 'entry')
     const body = { goal: '写周报', workspace: WS, assignee: 'aa', idempotency_key: 'k1' }
     const seq = (await b.h.events()).length

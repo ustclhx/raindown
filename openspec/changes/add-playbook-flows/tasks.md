@@ -56,11 +56,11 @@
 
 ## 4. 规则与约定
 
-- [ ] 4.1 `core/src/kb/playbook.ts`、`hub/src/delivery/{hub-probe,evidence}.ts`：做法页的中枢取证。验证："由中枢取证的做法"场景；取证通过、没过、没测成和原来一致。
-- [ ] 4.2 `core/src/{init,deliverables/}`、`hub/src/{delivery,suggestions}/`：改用自带三份，不再读目录，不再写文件；请求里不收 `deliverable`。验证：`deliverable-spec` 的场景（总入口那条归 3.2）、"两样都写""旧的写法"；升级前按自定义约定开的任务照收；写着自定义约定的待批建议批不了并写明原因。
-- [ ] 4.3 `core/src/automation/`、`hub/src/automation/`：不执行也不收"总是"，规则改选做法页，执行前重核。验证：`automation-rules` 各条的场景；带旧规则的角色文件照常能用。
-- [ ] 4.4 `core/src/write/knowledge.ts`、`hub/src/suggestions/`、`cli`：算出改一页会影响哪些项目，提交时重核。验证："改页前写明会影响哪里"场景，直接保存、批准、命令行各一例；升级前批过的建议在历史里仍对得上；角色的返回里没有任何项目的设置。
-- [ ] 4.5 `core/src/doctor.ts`：列出不再生效的旧设置和照哪页改写、没登记上的定时。验证：体检的部分覆盖"旧设置不再生效，写明怎么改"；只有自带三份时一条不提，旧版带人工确认的 `general` 要提；目录里的链接不跟。
+- [x] 4.1 `core/src/kb/playbook.ts`、`hub/src/delivery/{hub-probe,evidence}.ts`：做法页的中枢取证。验证："由中枢取证的做法"场景；取证通过、没过、没测成和原来一致。
+- [x] 4.2 `core/src/{init,deliverables/}`、`hub/src/{delivery,suggestions}/`：改用自带三份，不再读目录，不再写文件；请求里不收 `deliverable`。验证：`deliverable-spec` 的场景（总入口那条归 3.2）、"两样都写""旧的写法"；升级前按自定义约定开的任务照收；写着自定义约定的待批建议批不了并写明原因。
+- [x] 4.3 `core/src/automation/`、`hub/src/automation/`：不执行也不收"总是"，规则改选做法页，执行前重核。验证：`automation-rules` 各条的场景；带旧规则的角色文件照常能用。
+- [x] 4.4 `core/src/write/knowledge.ts`、`hub/src/suggestions/`、`cli`：算出改一页会影响哪些项目，提交时重核。验证："改页前写明会影响哪里"场景，直接保存、批准、命令行各一例；升级前批过的建议在历史里仍对得上；角色的返回里没有任何项目的设置。
+- [x] 4.5 `core/src/doctor.ts`：列出不再生效的旧设置和照哪页改写、没登记上的定时。验证：体检的部分覆盖"旧设置不再生效，写明怎么改"；只有自带三份时一条不提，旧版带人工确认的 `general` 要提；目录里的链接不跟。
 
 ## 5. 页面
 

@@ -14,6 +14,7 @@ import { fail, ok } from '../result.ts'
 import type { KbAppend, KbEdit } from '../write/edits.ts'
 import { type KnowledgeWriteReceipt, writeKnowledge } from '../write/knowledge.ts'
 import { removeResearch, writeResearch } from '../write/research.ts'
+import { impactParam, withImpactHint } from './impact.ts'
 import { defineOperation, requireUser } from './operation.ts'
 
 /**
@@ -108,10 +109,11 @@ export const kbWriteOp = defineOperation({
   input: z.strictObject({
     id: z.string().max(200).meta({ description: '条目标识，例如 norms/report-how-verified' }),
     file: z.string().max(4096).meta({ description: '新内容所在的文件（完整内容，含头部）' }),
+    impact: impactParam,
   }),
   positional: ['id'],
   userOnly: true,
-  run: async (input: { id: string; file: string }, ctx) => {
+  run: async (input: { id: string; file: string; impact?: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
     let content: string
@@ -123,7 +125,10 @@ export const kbWriteOp = defineOperation({
     } catch {
       return fail('usage', 'invalid_arguments', '读不到 --file 指定的文件')
     }
-    return writeKnowledge(ctx.home, { id: input.id, content }, { actor: ctx.actor })
+    const { id, impact } = input
+    return withImpactHint(
+      await writeKnowledge(ctx.home, { id, content, impact }, { actor: ctx.actor }),
+    )
   },
   human: writeHuman,
 })
@@ -134,13 +139,17 @@ export const kbRemoveOp = defineOperation({
   summary: '本人删除一个规范、内部知识或技能里的文件（只限使用者本人）',
   input: z.strictObject({
     id: z.string().max(200).meta({ description: '条目标识' }),
+    impact: impactParam,
   }),
   positional: ['id'],
   userOnly: true,
-  run: async (input: { id: string }, ctx) => {
+  run: async (input: { id: string; impact?: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    return writeKnowledge(ctx.home, { id: input.id, content: null }, { actor: ctx.actor })
+    const { id, impact } = input
+    return withImpactHint(
+      await writeKnowledge(ctx.home, { id, content: null, impact }, { actor: ctx.actor }),
+    )
   },
   human: writeHuman,
 })

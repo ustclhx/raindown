@@ -19,10 +19,10 @@ import {
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   invalidArgumentsFailure,
+  isBuiltinDeliverable,
   kbDiffApproveRequest,
   kbDiffSuggestionCreateRequest,
   kbReaderOf,
-  loadDeliverable,
   ok,
   type PinnedDeliverable,
   type Principal,
@@ -34,6 +34,7 @@ import {
   type Result,
   readLaneKnowledge,
   researchRefVisible,
+  retiredSuggestionText,
   roleActor,
   SUGGESTION_PENDING_MAX,
   type SuggestionCreated,
@@ -58,6 +59,7 @@ import {
   USER_ACTOR,
   type WriteLock,
   withWriteLock,
+  writtenDeliverable,
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { DeliveryService } from '../delivery/service.ts'
@@ -389,9 +391,12 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       }
       assignee = loaded.data
     }
-    const name = choice.deliverable ?? s.payload.task.deliverable ?? DEFAULT_DELIVERABLE_NAME
-    const pinned = loadDeliverable(home, name, { registeredSecrets })
-    if (!pinned.ok) return pinned
+    const name = [s.payload.task.deliverable, choice.deliverable].find(
+      (n) => n !== undefined && !isBuiltinDeliverable(n),
+    )
+    const pinned = writtenDeliverable(name, DEFAULT_DELIVERABLE_NAME)
+    if (!pinned.ok)
+      return fail(pinned.error.kind, pinned.error.code, retiredSuggestionText(name as string))
     const readonly = choice.readonly ?? false
     // 提议里要求亲自看的不能在批准时去掉，本人可以再加上（add-auto-accept D3）。
     const ownerSignOff = s.payload.task.owner_sign_off === true || choice.owner_sign_off === true
@@ -776,7 +781,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
   }
 
   /**
-   * 批准一份知识差异（D5"批"）：请求只带指纹，不收正文。持统一写锁：core 依次做第 1–5 步（先找批准标记、三处一致、
+   * 批准一份知识差异（D5"批"）：请求只带指纹和看到的影响，不收正文。持统一写锁：core 依次做第 1–5 步（先找批准标记、三处一致、
    * 基线、重算指纹与预算、写并提交），提交成功后在同一把锁里写 `suggestion.approved` 并关条目（第 6 步）。
    */
   async function approveKbDiffSuggestion(
@@ -784,8 +789,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     body: unknown,
   ): Promise<Result<SuggestionsApproveData>> {
     const parsed = kbDiffApproveRequest.safeParse(body)
-    if (!parsed.success) return invalid('批准请求', parsed.error, body, ['fingerprint'])
-    const fingerprint = parsed.data.fingerprint
+    if (!parsed.success) return invalid('批准请求', parsed.error, body, ['fingerprint', 'impact'])
+    const { fingerprint, impact } = parsed.data
     if (s0.state !== 'pending') return recorded(s0, fingerprint)
     if (stopped()) return busy()
     return lockedSettled(async (lock): Promise<Result<SuggestionsApproveData>> => {
@@ -798,7 +803,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const done = await applyKbDiff(
         home,
         kbRecord(s),
-        { act: 'approve', fingerprint },
+        { act: 'approve', fingerprint, impact },
         {
           lock,
           confirm: async (commit) => {
@@ -912,7 +917,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         }
       }
       if (req.task.deliverable !== undefined) {
-        const pinned = loadDeliverable(home, req.task.deliverable, { registeredSecrets })
+        const pinned = writtenDeliverable(req.task.deliverable, DEFAULT_DELIVERABLE_NAME)
         if (!pinned.ok) return pinned
       }
       // 最后一次等待：按原凭据重新认定角色；之后到写入都是同步代码。
@@ -1160,7 +1165,6 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         {
           goal: s.payload.task.goal,
           workspace: s.workspace,
-          deliverable: cand.data.pinned.name,
           context: [
             `suggestion:${s.id}`,
             ...(s.payload.from_task === undefined ? [] : [`task:${s.payload.from_task}`]),

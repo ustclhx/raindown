@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
-import { loadDeliverable } from '../deliverables/load.ts'
-import { NO_REGISTERED_SECRETS } from '../deliverables/secrets.ts'
+import { builtinDeliverable, isBuiltinDeliverable } from '../deliverables/builtin.ts'
 import { type TrustedEntry, trustedEntryOf } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
@@ -25,6 +24,8 @@ import {
   type TreeEntry,
 } from '../kb/git-read.ts'
 import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
+import { impactLines, type PlaybookImpact } from '../kb/impact.ts'
+import { readPlaybookImpact } from '../kb/impact-read.ts'
 import { normBudgetCheck } from '../kb/knowledge.ts'
 import { bodyLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
 import {
@@ -535,7 +536,7 @@ const playbookWorks = (entries: readonly TrustedEntry[]): NormWork[] =>
  * 写下 `id` 以后，由程序核、由角色核的规范核不核得了（add-playbook-pages P6）。`entries` 是写后的全部条目。
  * 写规范时核它管的每份约定和做法、由角色核的条数；写做法时核管着它的规范。
  */
-function normWorkProblem(home: string, entries: readonly TrustedEntry[], id: string): Result<null> {
+function normWorkProblem(entries: readonly TrustedEntry[], id: string): Result<null> {
   const self = entries.find((e) => e.id === id)
   const issues: { field: string; code: string; message: string }[] = []
   const add = (field: string, code: string, message: string) =>
@@ -550,16 +551,19 @@ function normWorkProblem(home: string, entries: readonly TrustedEntry[], id: str
         add('deliverables', 'missing_field', '由程序核的规范要写 deliverables，写明管哪几类活')
       const books = playbookWorks(entries)
       for (const kind of header.deliverables ?? []) {
-        const file = loadDeliverable(home, kind, { registeredSecrets: NO_REGISTERED_SECRETS })
-        if (!file.ok && file.error.code === 'invalid_deliverable')
-          add('deliverables', 'norm_fields', `交付约定 ${kind} 写坏了，核不了；请先改好它`)
         const works: NormWork[] = [
-          ...(file.ok
-            ? [{ label: `交付约定 ${kind}`, kind, required: requiredFieldsOf(file.data.spec) }]
+          ...(isBuiltinDeliverable(kind)
+            ? [
+                {
+                  label: `交付约定 ${kind}`,
+                  kind,
+                  required: requiredFieldsOf(builtinDeliverable(kind).spec),
+                },
+              ]
             : []),
           ...books.filter((b) => b.kind === kind && normCovers(header, b)),
         ]
-        if (works.length === 0 && !file.ok && file.error.code !== 'invalid_deliverable')
+        if (works.length === 0)
           add('deliverables', 'norm_fields', `没有哪份交付约定或做法叫 ${kind}，核不了`)
         for (const work of works) {
           const loose = uncheckedFields(header, work.required)
@@ -994,6 +998,11 @@ interface ChangePlan {
   base?: string | null
   /** 第 4 步：重算指纹并比较（批准用）。 */
   fingerprint?: (facts: KbFacts) => Result<null>
+  /**
+   * 本人看到的是哪一版影响（`PlaybookImpact.seen`，没看到为 null）：和此刻算出来的不同就不写。自动写入和退回不核，
+   * 为 undefined。
+   */
+  impact?: string | null
   /** 引用按谁判存在。 */
   reader: KbReader
 }
@@ -1199,7 +1208,7 @@ async function applyChange(
     })
     if (!refs.ok) return refs
   }
-  const works = normWorkProblem(home, entries, plan.id)
+  const works = normWorkProblem(entries, plan.id)
   if (!works.ok) return works
   if (classifyBrainPath(filePath).kind === 'norm') {
     const budget = normBudgetCheck(normsOf(entries))
@@ -1218,6 +1227,14 @@ async function applyChange(
         '检测到疑似密钥，没有写入。请改用 secret://<路径> 引用；确属误报可把规则加入知识库 .gitleaks.toml 的允许列表',
       )
     }
+  }
+  if (plan.impact !== undefined) {
+    const now = await readPlaybookImpact(home, plan.id, plan.after, {
+      ...(opts.git ? { git: opts.git } : {}),
+      commit: head,
+    })
+    if (!now.ok) return now
+    if ((now.data?.seen ?? null) !== plan.impact) return impactChanged(now.data)
   }
   if (plan.dry) return ok({ commit: head as string })
   const pathsToCommit = slots.map((s) => s.path)
@@ -1327,15 +1344,29 @@ async function applyChange(
   return ok({ commit: c.data.sha })
 }
 
+const impactChanged = (impact: PlaybookImpact | null): Result<never> =>
+  fail(
+    'failure',
+    'impact_changed',
+    impact === null
+      ? '这一页现在没有哪里在用了，和你看到的不一样，没有写进去；看过再存一次'
+      : `这一页有地方在用，没有写进去，请先看改了会影响哪里：\n${impactLines(impact).join('\n')}`,
+    { impact },
+  )
+
 // ---------- 让一份知识差异生效 ----------
 
 /** 谁让它生效：本人批准，或中枢自动写入。 */
 export type KbApplyAct = Exclude<KbAct, 'revert'>
 
-const planOf = (
-  s: KbDiffRecord,
-  { act, fingerprint, at }: { act: KbApplyAct; fingerprint: string; at?: string },
-): ChangePlan => ({
+interface KbApplyHow {
+  act: KbApplyAct
+  fingerprint: string
+  at?: string
+  impact?: string | undefined
+}
+
+const planOf = (s: KbDiffRecord, { act, fingerprint, at, impact }: KbApplyHow): ChangePlan => ({
   id: s.kb_diff.path,
   after: s.kb_diff.after,
   op: 'approve',
@@ -1348,6 +1379,7 @@ const planOf = (
     kbDiffFingerprint(s, facts) === fingerprint && (at === undefined || facts.commit === at)
       ? ok(null)
       : changedFailure(),
+  ...(act === 'approve' ? { impact: impact ?? null } : {}),
   reader: { kind: 'user' },
 })
 
@@ -1367,7 +1399,7 @@ export async function checkKbApply(
  * 让一份知识差异生效（D5 第 1–5 步；第 6 步记账由中枢在同一把锁里做）。调用方必须持统一写锁（`opts.lock`）。
  * 返回写进去（或早已写进去）的提交；`recovered` 为真表示这次没有写文件，是按标记找到的那次提交。
  *
- * - `act: 'approve'`：`fingerprint` 是本人看到的指纹，允许续做。
+ * - `act: 'approve'`：`fingerprint` 是本人看到的指纹，`impact` 是他看到的影响，允许续做。
  * - `act: 'auto'`（add-knowledge-evolution D6）：`at` 是判定时读的提交，写之前又有新提交就停；不续做，
  *   有任何没提交的改动都停。
  * - 引用一律按本人判存在。提交成功后读回失败（或停在读回）：不回滚，返回可重试的 `git_failed`；下次按标记补完。
@@ -1375,7 +1407,7 @@ export async function checkKbApply(
 export async function applyKbDiff(
   home: string,
   s: KbDiffRecord,
-  how: { act: KbApplyAct; fingerprint: string; at?: string },
+  how: KbApplyHow,
   opts: KnowledgeWriteOptions & { lock: WriteLock },
 ): Promise<Result<{ commit: string; recovered: boolean }>> {
   const notReady = checkRepoReady(home, 'brain')
@@ -1628,7 +1660,7 @@ export interface KnowledgeWriteReceipt {
  */
 export async function writeKnowledge(
   home: string,
-  input: { id: string; content: string | null },
+  input: { id: string; content: string | null; impact?: string | undefined },
   opts: KnowledgeWriteOptions & { actor: string },
 ): Promise<Result<KnowledgeWriteReceipt>> {
   const p = classifyEntryId(input.id)
@@ -1667,6 +1699,7 @@ export async function writeKnowledge(
         message: `${op}(user): ${input.id}`,
         actor: 'user',
         resume: false,
+        impact: input.impact ?? null,
         reader: { kind: 'user' },
       },
       { ...opts, lock },

@@ -5,6 +5,7 @@ import { READONLY_TASK_NOTE, raindownPaths } from '@raindown/core'
 import { stringify } from 'yaml'
 import { openLedger } from '../src/ledger/store.ts'
 import { MIN, triageRule } from './automation-fixtures.ts'
+import { staleNote } from './brain-pages.ts'
 import { startTarget } from './probe-target.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -138,12 +139,13 @@ test('停机错过定时规则：每天 09:00 的规则在 08:00–10:00 停机�
       {
         id: 'morning',
         when: { on: 'schedule', daily_at: '09:00', workspace: WS },
-        if: { check: 'always' },
+        if: { check: 'knowledge_signals' },
         // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
         then: { open: 'task', goal: '整理昨天的情况' },
       },
     ],
   })
+  staleNote(h.home, 'old', WS)
   // 等一次核对（30 秒清扫）把 auto: 规则登记上，再停机。
   await clock.advance(60_000)
   await h.hub.stop()
