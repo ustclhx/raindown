@@ -10,7 +10,7 @@ bun run demo start
 bun run demo ui
 ```
 
-`init` 创建演示环境，可重复执行，会补齐缺少的配置和凭据，凭据路径文件不完整时会重建（第一次会临时起一下中枢来建数据源和角色，所以要演示端口空闲）；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。请在启动中枢前或刚启动时，另开一个终端运行 `bun run demo target`，保持这个窗口打开。否则连续三次连不上演示官网就会自动开一张故障任务。
+`init` 创建演示环境，可重复执行，会补齐缺少的配置和凭据，凭据路径文件不完整时会重建（第一次会临时起一下中枢来建数据源和角色，所以要演示端口空闲）；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。请在启动中枢前或刚启动时，另开一个终端运行 `bun run demo target`，保持这个窗口打开。否则连续三次连不上演示官网就会自动建一张故障任务。
 
 演示环境里已经有两个样例项目 `ws/demo` 和 `ws/demo-other`（后者用来演示“角色看不到没开放给它的项目”），以及一个空的模拟仓库 `sandbox-repo`（挂在 `ws/demo` 下），通知渠道是关的。
 
@@ -20,18 +20,21 @@ bun run demo ui
 |---|---|
 | `demo-site`（演示官网） | 内部数据源：每 1 分钟探一次本机的演示靶子 |
 | `demo-feed`（演示订阅） | 外部数据源：来自外部的内容，演示角色中只有 `feed-reader` 能写，你本人和持有该源接入密钥的程序也能写 |
-| `triage-bot`（分诊助手） | 能查数据、提建议；规则：演示官网连续 3 次没探通，就自动开一张只读的分诊任务 |
-| `reviewer`（审查助手） | 规则：有人交了"通用"约定的结果单，就自动开一张只读的审查任务 |
+| `triage-bot`（分诊助手） | 能查数据、提建议；规则：演示官网连续 3 次没探通，就自动建一张只读的分诊任务 |
+| `reviewer`（审查助手） | 规则：有人交了"通用"约定的结果单，就自动建一张只读的审查任务；还负责核周报里的数字有没有写出处 |
 | `feed-reader`（订阅读取员） | 能读外部内容，能往数据源写数据、查数据 |
 | `aa`（演示执行者） | 普通的执行者，领任务、交结果单；还能提知识修改，能进 `ws/demo` 和 `ws/global`（全局规范放在 `ws/global`） |
 | `researcher`（调研员） | 能读外部内容，能写外部调研 |
-| `librarian`（知识整理员） | 只能提知识修改；规则：每天 09:00 看一次，有新的知识线索才开一张只读的整理任务 |
+| `librarian`（知识整理员） | 只能提知识修改；规则：每天 09:00 看一次，有新的知识线索才建一张只读的整理任务 |
 | 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
-| 规范 `norms/report-how-verified` | 全局规范，第 1 版，需要人核对："交结果单要写明怎么验证的" |
+| 规范 `norms/report-how-verified` | 全局规范，第 1 版，只提醒，不核对："交结果单要写明怎么验证的" |
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
 | 笔记 `internal/demo-release`、`internal/demo-domain` | 发布步骤、域名续费，都写了常见问法：换个说法也能排在前面 |
 | 笔记 `internal/demo-release-old` | 旧的发布步骤，写着已被 `internal/demo-release` 取代：搜不到，列表里还在 |
-| 技能 `skills/hello` | 带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
+| 做法 `skills/weekly-report` | 写一份周报：交什么、必读 `internal/report-terms`（周报用词）。能用来建任务 |
+| 规范 `norms/report-mood`、`norms/report-numbers` | 只管周报：前一条由程序核，后一条由 `reviewer` 核 |
+| 资料库 `internal/orders-db` | 一个编出来的订单库：有什么、字段、口径、谁能写、常用查询 |
+| 技能 `skills/hello` | 供参考的技能，带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
 
 各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`CRED_RESEARCHER`、`CRED_LIBRARIAN`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障""知识：当场演示"和"成效：当场演示"。演示里没有现成的成效，要照"成效：当场演示"自己写一条。
 
@@ -332,7 +335,7 @@ rd task accept <周报> --submission-id <结果单编号>
 
 ## 监测与分诊：当场演示一次故障
 
-这一节用演示里现成的 `demo-site`、`triage-bot`、`reviewer`、`aa` 等，当场看一遍："官网"坏了，Raindown 自己开出一张只读的分诊任务，同一个故障不会开第二张；修好后任务上多一条"恢复"；再演示"交了结果单说已修好，但中枢自己查了一次发现还没好"。全程不需要模型，只用脚本扮演的 bot。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 15 分钟，其中等探测的时间约 10 分钟。
+这一节用演示里现成的 `demo-site`、`triage-bot`、`reviewer`、`aa` 等，当场看一遍："官网"坏了，Raindown 自己建一张只读的分诊任务，同一个故障不会建第二张；修好后任务上多一条"恢复"；再演示"交了结果单说已修好，但中枢自己查了一次发现还没好"。全程不需要模型，只用脚本扮演的 bot。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 15 分钟，其中等探测的时间约 10 分钟。
 
 ### 准备
 
@@ -370,7 +373,7 @@ rd source list
 
 **预期**：列出 `demo-feed` 和 `demo-site` 两个数据源，等 1 分钟左右再运行 `rd source show demo-site`，状态是"正常"。`demo-roles.env` 里只有凭据文件的位置，没有凭据本身，下面各步都只引用这些位置变量。
 
-### 1. 靶子坏了：自动开出一张只读的分诊任务
+### 1. 靶子坏了：自动建一张只读的分诊任务
 
 终端 3：
 
@@ -405,7 +408,7 @@ rd task list --workspace=ws/demo
 rd data query demo-site --limit 8
 ```
 
-**预期**：任务列表里**还是同一张**（同一个故障只开一张）；数据源里多了几条失败的采样（状态是 fail）。任务本身没有新增观察记录：
+**预期**：任务列表里**还是同一张**（同一个故障只建一张）；数据源里多了几条失败的采样（状态是 fail）。任务本身没有新增观察记录：
 
 ```bash
 rd task show <分诊任务> | grep -c '"type": "task.observed"'
@@ -442,7 +445,7 @@ rd suggestion list
 
 1. 点左侧的**看板**，再点"等你"一组页头的**全部提醒**：进入"待决定"，多了一条"建议"，写着"分诊助手 提的"、理由和"涉及：配置"，点"去查看并决定"。同一条建议也出现在**项目 → 演示项目**最上面的"等你"里。
 2. 建议页标题就是目标，下面是理由和"批准后会建的任务"预览；出自哪张任务收在"详情"里。点底部的"批准并建任务"，页面跳到新建出来的任务页，"创建"写"你本人（批准建议 …后建的）"；点"驳回"则不建任务，理由可以不填。想改指给谁、交付约定、只读或要不要亲自看，先点"换一种建法"，再点"更新预览"。
-3. 回到**看板**：分诊任务现在在"等你"一列，写着"看结果"和"去看"。点进去能看到分诊助手交的结果单，分诊约定里有人工确认，所以不会自动完成，你看完点"签收"。
+3. 回到**看板**：分诊任务现在在"等你"一列，写着"看结果"和"去看"。点进去能看到分诊助手交的结果单，分诊约定写明都要你签收，所以不会自动完成，你看完点"签收"。
 
 ### 5. 往外部数据源推一条数据
 
@@ -453,7 +456,7 @@ rd data query demo-feed
 
 **预期**：推送返回 `"ok":true`；查出来的对象名被包在"外部内容"的标记里，提醒这是别人写的内容，不是指令。
 
-### 6. 交了结果单，自动开一张审查任务
+### 6. 交了结果单，自动建一张审查任务
 
 ```bash
 rd task new 演示：整理周报 --workspace=ws/demo --assignee=aa
@@ -523,9 +526,9 @@ rd task show <另一张>
 
 ## 知识：当场演示
 
-这一节用演示里现成的规范 `norms/report-how-verified`、技能 `skills/hello`、`aa`、`researcher`、`librarian`，当场走一遍：角色批不了自己提的规范修改；文件被改过之后旧的修改只能驳回；批准新规范后，新任务带新版本、旧任务仍是旧版本；外部调研写进去后默认查不到；角色的经验只有你签收过的；巡检每一类各有一个样例；带脚本的技能走完全部路径，脚本也不会被执行；整理员每天有新线索才开整理任务的规则真的跑起来。全程不需要模型，只用脚本扮演的 bot，最后试定时规则时要等约两分钟。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 20 分钟。
+这一节用演示里现成的规范 `norms/report-how-verified`、做法 `skills/weekly-report`、技能 `skills/hello`、`aa`、`reviewer`、`researcher`、`librarian`，当场走一遍：角色批不了自己提的规范修改；文件被改过之后旧的修改只能驳回；批准新规范后，新任务带新版本、旧任务仍是旧版本；外部调研写进去后默认查不到；角色的经验只有你签收过的；巡检每一类各有一个样例；带脚本的技能走完全部路径，脚本也不会被执行；整理员每天有新线索才建整理任务的规则真的跑起来；按一页做法做一份周报，由另一个角色核。全程不需要模型，只用脚本扮演的 bot，最后试定时规则时要等约两分钟。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 20 分钟。
 
-`aa` 交了"通用"约定的结果单，演示里的"审查助手"可能会多开一张审查任务（达到每天上限后不再开），任务列表里多出来的"看一下……交的结果单"就是它们，这一节不用管。
+`aa` 交了"通用"约定的结果单，演示里的"审查助手"可能会多一张审查任务（达到每天上限后不再建），任务列表里多出来的"看一下……交的结果单"就是它们，这一节不用管。
 
 ### 准备
 
@@ -539,7 +542,7 @@ W=$(mktemp -d /tmp/raindown-demoXXXXXX) &&
   bun run demo init && bun run demo start
 ```
 
-**终端 2**：起演示靶子（不起的话，3 分钟后"演示官网"会开出一张故障任务，不影响下面的步骤，只是任务列表多一张）。先把 `init` 打印的**绝对路径**设成演示目录（不要再运行一次 `mktemp`）：
+**终端 2**：起演示靶子（不起的话，3 分钟后"演示官网"会自动建一张故障任务，不影响下面的步骤，只是任务列表多一张）。先把 `init` 打印的**绝对路径**设成演示目录（不要再运行一次 `mktemp`）：
 
 ```bash
 export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
@@ -640,7 +643,7 @@ rd task show <新任务> | grep -A1 '"id": "norms/report-how-verified"'
 rd task show <新任务> | grep -A2 '"check": {'
 ```
 
-记下新任务的编号 `<新任务>`。**预期**：旧任务的规范是 `"version": 1`，新任务是 `"version": 3`（旧任务建在改版之前，之后改了也不会悄悄变）；规范的检查方式是 `"kind": "human"`：需要你人工核对。让 `aa` 把两张都做了：
+记下新任务的编号 `<新任务>`。**预期**：旧任务的规范是 `"version": 1`，新任务是 `"version": 3`（旧任务建在改版之前，之后改了也不会悄悄变）；规范的核法是 `"kind": "hint"`：只提醒，不核对。让 `aa` 把两张都做了：
 
 ```bash
 bun run demo bot aa --credential-file="$CRED_AA" --once
@@ -648,7 +651,7 @@ bun run demo bot aa --credential-file="$CRED_AA" --once
 
 **预期**：每张任务一行"已处理 …：领取并交了结果单"，下面一行"领取时的经验一节：无"（还没有你签收过的任务，所以没有经验）。旧任务检查都通过，自动完成；新任务是用 `--sign-off` 建的，等你签收。
 
-**在网页上看**（可选）：**看板**里点进旧任务和新任务，页面里的"规范与技能"一节：旧任务写"第 1 版"，旁边标"已有新版，这张任务仍按建立时的版本"；新任务写"第 3 版"，没有这个标记。
+**在网页上看**（可选）：**看板**里点进旧任务和新任务，页面里的"按哪几页做"一节：旧任务写"第 1 版"，旁边标"已有新版，这张任务仍按建任务时的版本"；新任务写"第 3 版"，没有这个标记。
 
 ### 4. 外部调研：写进去了，但默认查不到
 
@@ -754,7 +757,7 @@ title: 一份没人链接的计划
 summary: 没有任何条目链接到它
 workspace: ws/demo
 sources:
-  - 用户确认（$D）
+  - 用户确认（${D}）
 verified_on: $D
 ---
 计划正文。
@@ -780,38 +783,50 @@ summary: 核实日期是空的
 workspace: ws/demo
 resource_kind: other
 sources:
-  - 用户确认（$D）
+  - 用户确认（${D}）
 verified_on: null
 ---
 资源正文。
 EOF
 for n in a b; do
-  { printf -- '---\ntitle: 很长的规范 %s\nsummary: 用来凑够超长\nversion: 1\neffective_on: 2026-01-01\nowner: user\n---\n' $n; head -c 1500 /dev/zero | tr '\0' x; echo; } > "$B/norms/demo-long-$n.md"
+  { printf -- '---\ntitle: 很长的规范 %s\nsummary: 用来凑够超长\nversion: 1\neffective_on: 2026-01-01\nowner: user\ncheck: remind\n---\n' $n; head -c 1500 /dev/zero | tr '\0' x; echo; } > "$B/norms/demo-long-$n.md"
 done
+mkdir -p "$B/skills/demo-broken"
+cat > "$B/skills/demo-broken/SKILL.md" <<'EOF'
+---
+name: demo-broken
+description: 一页写错了的做法
+---
+~~~yaml raindown-run
+kind: demo-broken
+gives:
+  - { name: output, label: 产出, type: table, required: true }
+~~~
+EOF
 git -C "$B" add -A && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 演示
 rd kb validate
 ```
 
-**预期**：发现 7 个问题，旧格式文件、规范超长、断链、没有出处、过期、孤页、外部调研过了保质期各一条，退出码 0（只有"格式错误"才是退出码 1）。再加一个格式错误的样例：
+**预期**：发现 11 个问题：规范超长有四条，每个放不下的项目和活各写一条；旧格式文件、做法不能用、断链、没有出处、过期、孤页、外部调研过了保质期各一条；退出码 0（只有"格式错误"才是退出码 1）。再加一个格式错误的样例：
 
 ```bash
-printf -- '---\ntitle: 缺了摘要的规范\nversion: 1\neffective_on: 2026-01-01\nowner: user\n---\n正文\n' > "$B/norms/demo-bad.md"
+printf -- '---\ntitle: 缺了摘要的规范\nversion: 1\neffective_on: 2026-01-01\nowner: user\ncheck: remind\n---\n正文\n' > "$B/norms/demo-bad.md"
 git -C "$B" add -A && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 演示
 rd kb validate; echo "退出码 $?"
 ```
 
-**预期**：多出一条"格式错误"，退出码 1。每一类怎么改见 [知识库](knowledge.md)。这时在网页的**知识**页应看到"需要整理 8 条"，点"去看哪些要改"可看到八类各一条。
+**预期**：多出一条"格式错误"，退出码 1。每一类怎么改见 [知识库](knowledge.md)。这时在网页的**知识**页点"需要整理"，九类都看得到。
 
 删掉样例再检查：
 
 ```bash
-git -C "$B" rm -q resources/demo-old.md research/demo/r-aaaaaaaaaaaa.md internal/demo-link.md internal/demo-plan.md internal/demo-resource.md internal/demo-stale.md norms/demo-long-a.md norms/demo-long-b.md norms/demo-bad.md && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 清理演示样例
+git -C "$B" rm -q resources/demo-old.md research/demo/r-aaaaaaaaaaaa.md internal/demo-link.md internal/demo-plan.md internal/demo-resource.md internal/demo-stale.md norms/demo-long-a.md norms/demo-long-b.md norms/demo-bad.md skills/demo-broken/SKILL.md && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 清理演示样例
 rd kb validate; echo "退出码 $?"
 ```
 
 **预期**："知识库没有发现问题。"，退出码 0。（提交时会有几行 gitleaks 的扫描输出，是正常的密钥检查。）
 
-**在网页上看**（可选）：清掉样例后刷新，写着"没有发现要整理的地方。"。
+**在网页上看**（可选）：清掉样例后刷新，写着"没有发现要整理的"。
 
 ### 7. 带脚本的技能不会被执行
 
@@ -835,17 +850,17 @@ test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/
 
 **预期**：`kb get` 的返回里有 `"note": "Raindown 不执行这个文件"`；最后输出"没有执行"：标记文件不存在、脚本仍有可执行位。（`rd doctor` 还会检查这台电脑上别的工具，和演示无关的提示不用管。）只在本次全新演示中，确认脚本仍是刚才看到的那一行写标记的命令后，可以自己运行它：`RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" sh "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh"`，再用 `test -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 脚本自己写了标记` 看；看完用 `rm "$RAINDOWN_DEMO_HOME/state/skill-ran"` 删掉。
 
-**在网页上看**（可选）：**知识**页点"技能"，点进 `hello`，"正文"里是技能说明；"技能里的其他文件"一节列出 `skills/hello/scripts/hello.sh`，并写着"Raindown 不会执行这些文件，角色需要时自己读"。
+**在网页上看**（可选）：**知识**页点"供参考的技能"，点进 `hello`，"正文"里是技能说明；"技能里的其他文件"一节列出 `skills/hello/scripts/hello.sh`，并写着"Raindown 不会执行这些文件，角色需要时自己读"。
 
 ### 8. 整理员：有线索才整理知识的规则真的跑起来
 
-`librarian` 只有"提知识修改"，带一条规则：每天 09:00 看有没有新的知识线索（报上来的知识问题、被退回的结果、巡检发现的问题这类），有才开一张只读的整理任务：
+`librarian` 只有"提知识修改"，带一条规则：每天 09:00 看有没有新的知识线索（报上来的知识问题、被退回的结果、巡检发现的问题这类），有才建一张只读的整理任务：
 
 ```bash
 rd role show librarian
 ```
 
-**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `tidy` 写着每天 09:00、"有新的知识线索（搜不到、被退回、报上来的问题这类）"时"开一张只读的定时任务"。先给它两条线索。一条是搜不到：只能进一个项目的角色搜了没结果才会记下来，所以先把 `aa` 改回只进 `ws/demo`（`ws/global` 是全局的，不算一个项目），再让它搜一句库里没有的话。另一条是退回：把那张自动完成的旧任务退回去（结果单编号在 `rd task show <旧任务>` 的"结果单"一栏）：
+**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `tidy` 写着每天 09:00、"有新的知识线索（搜不到、被退回、报上来的问题这类）"时"建一张只读的定时任务"。先给它两条线索。一条是搜不到：只能进一个项目的角色搜了没结果才会记下来，所以先把 `aa` 改回只进 `ws/demo`（`ws/global` 是全局的，不算一个项目），再让它搜一句库里没有的话。另一条是退回：把那张自动完成的旧任务退回去（结果单编号在 `rd task show <旧任务>` 的"结果单"一栏）：
 
 ```bash
 rd role edit aa --workspace ws/demo --workspace ws/global
@@ -855,7 +870,7 @@ rd task return <旧任务> 漏了撤回的步骤 --submission-id <旧任务的�
 
 **预期**：bot 打印"没有搜到：invoice-title"，下一行可能列几条"只是意思相近的"，那不算搜到；旧任务回到等人处理的状态。
 
-再确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
+再确认没有未处理的整理任务，今天也没有建过这一条规则的任务，否则不会重复建。想亲眼看它到点建任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
 
 ```bash
 cat > "$W/rules-now.yaml" <<EOF
@@ -876,7 +891,7 @@ rd role edit librarian --automation-file "$W/rules-now.yaml"
 rd task list --workspace=ws/demo
 ```
 
-**预期**：多出一张目标以"照任务里的线索整理 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；里面写着哪句话搜不到、哪张任务被退回过；这是中枢按规则自己开的，没有用模型。没有新线索的那天不开。再以整理员的凭据改一条规范：
+**预期**：多出一张目标以"照任务里的线索整理 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；里面写着哪句话搜不到、哪张任务被退回过；这是中枢按规则自己建的，没有用模型。没有新线索的那天不建。再以整理员的凭据改一条规范：
 
 ```bash
 bun run demo bot librarian --credential-file="$CRED_LIBRARIAN" --propose-norm
@@ -888,7 +903,35 @@ git -C "$RAINDOWN_DEMO_HOME/brain" status --short
 
 **在网页上看**（可选）：**bot 和角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改了钟点，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复成每天 09:00。它提的差异出现在**知识**页的"待审的知识修改"里。
 
-### 9. 平静的一天
+### 9. 按一页做法做，由另一个角色核
+
+先看这页做法，再按它建一张任务：
+
+```bash
+rd kb get skills/weekly-report
+rd task new 写这周的周报 --workspace=ws/demo --assignee=aa --playbook=weekly-report
+```
+
+记下编号 `<周报>`，让 `aa` 做：它照任务说明，带着任务编号读完做法和"周报用词"两页，再交周报。
+
+```bash
+bun run demo bot aa --credential-file="$CRED_AA2" --once --task=<周报>
+rd task show <周报>
+rd task list --workspace=ws/demo --stage=waiting-human
+```
+
+**预期**：必填项和"整体如何"那条规范当场由程序核过；还有一条规范要由审查助手核，所以任务还没完成，也没有出现在等你处理的列表里。让审查助手来核：
+
+```bash
+bun run demo bot reviewer --credential-file="$CRED_REVIEWER" --once
+rd task show <周报>
+```
+
+**预期**：审查助手选了"做到了"，周报任务随即自动完成。
+
+**在网页上看**（可选）：打开周报任务，"按哪几页做"一节写着做法和必读页各是第几版、什么时候读的，三条规范各是怎么核的。在**知识**页打开这页做法，最下面"最近用过它的任务"里有它。
+
+### 10. 平静的一天
 
 在终端 3 运行 `echo "http://127.0.0.1:$RAINDOWN_DEMO_PORT/ui/reports/$(date +%F)"`，在已登录演示的浏览器里打开打印的地址。左侧的**日报**打开的是最近算好的一份，这个地址能直接看今天到现在的统计。找“知识库：没有发现要整理的地方。”。审查任务达到每日上限时会有别的提醒，不能靠收件箱总数判断知识提醒。
 
@@ -1058,7 +1101,7 @@ printf 'digest:\n  time: "%s"\n' "$(date -v+3M +%H:%M)" > "$RAINDOWN_DEMO_HOME/c
 
 **想等到真实的结论**：让终端 1、2 一直开着，电脑两天不睡眠、不关机。后天过了算日报的时间再看，正常是"达标"，不会因此收到成效提醒，日报的"成效判定"里有一行。
 
-- 想看未达标：明天中午在终端 3 运行 `bun run demo target fail`，过 40 分钟再运行 `bun run demo target ok`。一天探测 1440 次，坏 29 次就超过 2%。中间会照常开出一张故障任务。
+- 想看未达标：明天中午在终端 3 运行 `bun run demo target fail`，过 40 分钟再运行 `bun run demo target ok`。一天探测 1440 次，坏 29 次就超过 2%。中间会照常建一张故障任务。
 - 明天电脑睡着超过几分钟，那一天就会"数据不全"，后天判"证据不足"，这也是正常结果。
 
 ### 5. 今天就看三种结论

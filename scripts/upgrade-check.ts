@@ -185,7 +185,7 @@ try {
   const opened = await projections()
   check('重建成功', said(await post('/v1/hub/rebuild')), 'ok')
   check('重建前后一致', await projections(), opened)
-  for (const [k, was] of Object.entries(before)) {
+  for (const [k, was] of Object.entries<Json>(before)) {
     if (k === 'evidence') continue
     const now = (await get(`/v1/tasks/${s.tasks[k]}`)).data
     check(`旧任务 ${k} 状态不变`, now?.task?.status, was.task.status)
@@ -406,7 +406,7 @@ async function freeze(to: string, s: Seeded, before: Json, report: Json) {
   for (const d of ['deliverables', 'flows', 'principals', 'sources'])
     cpSync(join(paths.config, d), join(to, 'config', d), { recursive: true })
   const { tokens: _, ...ids } = s
-  const statuses = Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v.task.status]))
+  const statuses = Object.fromEntries(Object.entries<Json>(before).map(([k, v]) => [k, v.task.status]))
   const text = JSON.stringify({ ...ids, statuses, report: report?.report }, null, 2)
   writeFileSync(join(to, 'before.json'), `${text}\n`)
 }

@@ -567,6 +567,25 @@ describe('在演示目录跑：--once 逐张处理并打印领取响应里的经
   }, 180_000)
 })
 
+describe('做法样例：照说明读完再交，规范由另一个角色核', () => {
+  test('aa 做、审查助手核，核完自动完成；从头到尾不在"等你"里', async () => {
+    const d = await startDemo()
+    const made = await d.cli(
+      ...['task', 'new', '写这周的周报', '--workspace', 'ws/demo'],
+      ...['--assignee', 'aa', '--playbook', 'weekly-report'],
+    )
+    const id = made.doc.data.task.id as string
+    const waiting = async () =>
+      (await d.cli('task', 'list', '--stage', 'waiting-human')).doc.data.tasks.length
+    const status = async () => (await d.cli('task', 'show', id)).doc.data.task.status
+
+    expect((await d.bot('aa', ['--once'])).out.join('\n')).toContain(`已处理 ${id}`)
+    expect([await status(), await waiting()]).toEqual(['verifying', 0])
+    expect((await d.bot('reviewer', ['--once'])).out.join('\n')).toContain('已处理 ')
+    expect([await status(), await waiting()]).toEqual(['done', 0])
+  }, 180_000)
+})
+
 describe('整理员样例：规则真的开出任务，再以它的凭据提出一份差异', () => {
   test('一次真的搜不到、一份结果被退回，09:00 开出一张只读的 ws/demo 任务；会话的工具是六个加 kb_propose；改规范仍要本人批，知识库没变', async () => {
     // 假时钟停在 08:59，往后走到 09:00 之后。

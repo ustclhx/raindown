@@ -199,7 +199,7 @@ type Readiness =
 
 const OPEN_LABEL = { triage: '分诊', task: '定时', review: '审查' } as const
 
-/** 受阻条目的标题片段与正文段落（写给不懂技术的人：哪条规则、为什么没开任务、要做什么）。 */
+/** 受阻条目的标题片段与正文段落（写给不懂技术的人：哪条规则、为什么没建任务、要做什么）。 */
 function blockedText(
   reason: Blocked,
   o: { role: string; rule: AutomationRule; opened: number; detail?: MisconfiguredCode },

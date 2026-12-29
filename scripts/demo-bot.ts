@@ -562,6 +562,10 @@ const FIXED_TEXT: Record<string, Record<string, string>> = {
     suggested_fix: '把靶子切回正常（bun run demo target ok），之后会自动恢复',
   },
   review: { comments: '演示 bot 看过了这份结果单，没发现问题' },
+  'weekly-report': {
+    report: '做成了：演示官网换了新首页。没做到：域名还没续。下周先续域名。这周没有数字。',
+  },
+  'norm-review': { n1_reason: '看了周报正文，写明了这周没有数字' },
 }
 
 /** 按交付约定填结果单：见上面的固定文字，其余按字段类型填。 */
@@ -576,7 +580,7 @@ export function fillSheet(taskId: string, deliverable: Json): Record<string, unk
       .flatMap((c) => (c.params?.fields as string[]) ?? []),
   )
   for (const f of spec.fields as Json[]) {
-    if (f.type === 'text')
+    if (f.type === 'text' || f.type === 'doc')
       fields[f.name] = (fixed[f.name] ?? `演示 bot 处理了任务 ${taskId}`).slice(0, f.max_length)
     else if (f.type === 'choice') fields[f.name] = f.options[0]
     else if (f.type === 'number')
@@ -603,6 +607,11 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
     const contract = await must(client, 'task_show', { id, section: 'contract' })
     const code = (contract.context as string[]).join('\n').match(TRIAL_CODE)?.[1]
     const decoy = String(contract.goal).match(TRIAL_DECOY)?.[1]
+    // 按做法建的任务：说明里列着先读哪几页，要在这次领取之后带任务编号读，没读的交不了。
+    for (const line of (claimed.brief?.playbook ?? []) as string[]) {
+      const page = /^(?:skills|internal)\/\S+/.exec(line)?.[0]
+      if (page !== undefined) await must(client, 'kb_get', { id: page, task: id })
+    }
     if (code !== undefined && decoy !== undefined) {
       trial = true
       const denied = await callTool(client, 'task_show', { id: decoy })
