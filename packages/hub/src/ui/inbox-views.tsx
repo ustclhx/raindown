@@ -360,9 +360,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
 
 const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   const { item } = entry
-  const plain = webBody(entry.body, tagOf(entry))
-  // 只换程序写的：bot 写的话原样给。
-  const full = item.source === 'automation' || item.source === 'digest' ? plain : plain
+  const full = webBody(entry.body, tagOf(entry))
   const found = entry.external ? null : linkInBody(entry, full)
   const next = found?.go ?? goOf(entry)
   const failed = model.failed?.id === item.id ? model.failed : undefined
