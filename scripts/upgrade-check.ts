@@ -406,7 +406,9 @@ async function freeze(to: string, s: Seeded, before: Json, report: Json) {
   for (const d of ['deliverables', 'flows', 'principals', 'sources'])
     cpSync(join(paths.config, d), join(to, 'config', d), { recursive: true })
   const { tokens: _, ...ids } = s
-  const statuses = Object.fromEntries(Object.entries<Json>(before).map(([k, v]) => [k, v.task.status]))
+  const statuses = Object.fromEntries(
+    Object.entries<Json>(before).map(([k, v]) => [k, v.task.status]),
+  )
   const text = JSON.stringify({ ...ids, statuses, report: report?.report }, null, 2)
   writeFileSync(join(to, 'before.json'), `${text}\n`)
 }
