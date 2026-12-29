@@ -4,11 +4,13 @@ import {
   type FlowDecision,
   type FlowDefinition,
   isOwnerStep,
+  type LedgerEvent,
   loadPrincipal,
   peopleNeeded,
   raindownPaths,
   type TaskView,
 } from '@raindown/core'
+import type { Status } from '@raindown/ui'
 import {
   definitionOf,
   type Page,
@@ -25,7 +27,10 @@ import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-ove
 import { flowBasisOf } from '../src/flows/basis.ts'
 import type { RunOffer, RunView } from '../src/flows/types.ts'
 import { startOfLocalDay } from '../src/inbox/cadence.ts'
+import { pageRead } from '../src/ledger/page-reads.ts'
 import { unboundEvent } from '../src/ledger/unbound.ts'
+import { canvasOfRun } from '../src/ui/canvas-model.ts'
+import { taskHref } from '../src/ui/task-shared.tsx'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { type FlowTurn, wakeStatePath } from '../src/wake/state.ts'
 import {
@@ -60,6 +65,7 @@ export const WALK_RULES = [
   '结束了还有没做完的',
   '多出一张没人管的任务',
   '重建以后不一样',
+  '图和账本对不上',
   '看到了别人的',
   '看得出别人有动静',
   '话里带出了别人',
@@ -133,6 +139,40 @@ const EXPECTED = new Set([
   ...['flow_full', 'flow_paused', 'flow_person_unfit', 'model_mismatch', 'pages_unreadable'],
   ...['not_found', 'claim_inactive', 'readonly_task', 'role_unavailable', 'claim_limit'],
 ])
+
+/** 这张任务最后给了谁、是第几轮，只看它的事件。 */
+function holderIn(events: readonly LedgerEvent[]): {
+  who: string
+  turn: number
+  /** 换给了他，他还没来取。 */
+  given: boolean
+} {
+  let [who, turn, given] = ['', 1, false]
+  for (const e of events) {
+    if (e.type === 'task.created') {
+      if (e.payload.contract.kind === 'delivery') who = e.payload.contract.assignee ?? ''
+      if (e.payload.basis?.kind === 'flow') turn = e.payload.basis.round
+    } else if (e.type === 'task.handed_off' && e.payload.to_claim) {
+      who = e.payload.to_claim.claimant.slice('role:'.length)
+      given = true
+    } else if (e.type === 'task.claimed' || e.type === 'task.reclaimed') given = false
+    else if (e.type === 'task.requeued') {
+      if ('assignee' in e.payload && e.payload.assignee) who = e.payload.assignee
+      if ('round' in e.payload) turn = e.payload.round as number
+    }
+  }
+  return { who, turn, given }
+}
+/** 账本里的状态，图上可以写成哪几种。 */
+const SHOWN_AS: Record<TaskView['status'], Status[]> = {
+  queued: ['todo'],
+  running: ['doing', 'stuck'],
+  blocked: ['waiting', 'doing', 'stuck'],
+  verifying: ['handed_in'],
+  done: ['handed_in'],
+  failed: ['failed', 'absent'],
+  cancelled: ['cancelled', 'absent'],
+}
 
 type Decision = FlowDecision & { stopped_claim?: string }
 interface Choice {
@@ -598,6 +638,7 @@ async function open(base: WalkBase, seed: number) {
       v = view()
     }
     checkWords(v)
+    checkCanvas()
     await checkCalls()
     if (warned.length > 0) bad('服务出错', warned.join('\n'))
     const inbox = h.store
@@ -611,14 +652,50 @@ async function open(base: WalkBase, seed: number) {
     await peek(pick(r, all))
   }
 
+  const canvas = () => canvasOfRun(view(), { titleOf: () => null, edits: [] })
+  /** 图上每一格的人、轮次、状态、读过没有，和这张任务在账本里的比。 */
+  function checkCanvas(): void {
+    const drawn = canvas().steps.flat()
+    for (const task of tasks()) {
+      const at = flowBasisOf(task) as NonNullable<ReturnType<typeof flowBasisOf>>
+      const step = drawn.find((s) => s.id === at.step)
+      const seat = step?.seats.find((s) => s.href === taskHref(task.id))
+      // 不在图上的是换下来、重做前的，都已经结束。
+      if (step === undefined || seat === undefined) {
+        if (!dead(task)) bad('图和账本对不上', `${at.step}.${at.seat} 在做，图上没有`)
+        continue
+      }
+      const events = h.store.taskEvents(task.id)
+      const { who, turn, given } = holderIn(events)
+      if (!seat.who.startsWith(h.people[who]?.name ?? '没有这个人'))
+        bad('图和账本对不上', `${at.step}.${at.seat} 是 ${who}，图上写 ${seat.who}`)
+      const round = step.seats.length > 1 ? seat.notes : [step.note]
+      if (round.includes(`第 ${turn} 轮`) !== turn > 1)
+        bad('图和账本对不上', `${at.step}.${at.seat} 是第 ${turn} 轮，图上写 ${round}`)
+      const status = seat.status?.status as Status
+      if (
+        given && task.status === 'running'
+          ? status !== 'todo' && status !== 'stuck'
+          : !SHOWN_AS[task.status].includes(status)
+      )
+        bad('图和账本对不上', `${at.step}.${at.seat} 是 ${task.status}，图上写 ${status}`)
+      const claim = h.store.activeClaim(task.id)
+      if (claim === null || step.seats.length > 1) continue
+      for (const r of step.reads)
+        if ((r.state === '读过') !== (pageRead(events, claim.claim_id, r.page) !== undefined))
+          bad('图和账本对不上', `${at.step} 读 ${r.page}，图上写 ${r.state}`)
+    }
+  }
+
   function checkRebuild(): void {
-    const was = h.store.snapshot()
+    const [was, drawn] = [h.store.snapshot(), JSON.stringify(canvas())]
     const done = h.store.rebuild()
     if (!done.ok) bad('重建以后不一样', done.error.message)
     const now = h.store.snapshot()
     for (const [table, rows] of Object.entries(was))
       if (JSON.stringify(rows) !== JSON.stringify(now[table as keyof typeof now]))
         bad('重建以后不一样', table)
+    if (JSON.stringify(canvas()) !== drawn) bad('重建以后不一样', '图')
   }
 
   // ---------- 动 ----------

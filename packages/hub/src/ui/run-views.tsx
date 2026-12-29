@@ -12,6 +12,7 @@ import {
   cn,
   Disclosure,
   Field,
+  FlowCanvas,
   Input,
   ItemRow,
   ItemRows,
@@ -42,13 +43,16 @@ import type {
   RunTurnView,
   RunView,
 } from '../flows/types.ts'
+import { canvasOfRun, isActive, stepAnchor, versionText } from './canvas-model.ts'
 import { CONNECT_HREF } from './connect-parts.tsx'
-import { fieldText, fieldValue, headline, RUN_BADGE, runHref } from './flow-words.ts'
+import { fieldText, fieldValue, headline, RUN_BADGE, runHref, seatBadge } from './flow-words.ts'
 import { KnowledgeBody } from './knowledge-body.tsx'
-import { AbsoluteTime, Time } from './page.tsx'
+import { AbsoluteTime, kbEntryHref, Time } from './page.tsx'
 import { projectHref } from './project-names.ts'
 import { textareaValue } from './render.ts'
+import type { RunEditView, RunPages } from './run-facts.ts'
 import { SitePage } from './shell.tsx'
+import type { PinNow } from './task-knowledge.ts'
 import { mutedNote } from './task-parts.tsx'
 import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
 
@@ -71,6 +75,10 @@ export interface TriedDecision {
 
 export interface RunPageModel {
   run: RunView | LegacyRunView
+  /** 流程图上的几页，和这次运行提议改的。 */
+  pages: RunPages
+  edits: RunEditView[]
+  showPages: boolean
   project: string
   now: number
   error: PageError | null
@@ -479,23 +487,6 @@ function turnBar(at: At): ReactNode {
 
 // ---------- 每一步 ----------
 
-const SEAT_BADGE: Record<RunSeatView['state'], { status: Status; detail?: string }> = {
-  waiting: { status: 'not_yet' },
-  open: { status: 'todo' },
-  working: { status: 'doing' },
-  asking: { status: 'waiting', detail: '在问你' },
-  answered: { status: 'doing', detail: '你答了，等它接着做' },
-  expired: { status: 'stuck', detail: '到时间还没交' },
-  submitted: { status: 'handed_in' },
-  failed: { status: 'failed' },
-  absent: { status: 'absent' },
-}
-/** 停掉以后，没做完的不再写"还没轮到"。 */
-const seatBadge = (run: RunView, seat: RunSeatView) =>
-  run.status === 'stopped' && seat.state === 'waiting'
-    ? ({ status: 'cancelled' } as const)
-    : SEAT_BADGE[seat.state]
-
 /** 模型是使用者填的，还是它自己报的：分开写，都没有核实过。 */
 export function modelText(model: RunSeatView['model']): string | null {
   if (model === null) return null
@@ -508,7 +499,6 @@ export function modelText(model: RunSeatView['model']): string | null {
   return reported ? `模型：${reported}（它自己报的，Raindown 没有核实）` : null
 }
 
-const stepId = (step: string) => `step-${step}`
 const seatId = (step: string, seat: number) => `seat-${step}-${seat}`
 
 const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<string> }> = ({
@@ -621,7 +611,7 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
   const wide = step.seats.length > 1
   return (
     <li
-      id={stepId(step.id)}
+      id={stepAnchor(step.id)}
       className="flex min-w-0 scroll-mt-12 flex-col gap-3"
       data-step={step.id}
       data-state={step.state}
@@ -663,16 +653,16 @@ const NowAt: FC<{ run: RunView }> = ({ run }) => {
   const at = run.rows
     .flat()
     .map((step, i) => ({ step, n: i + 1 }))
-    .filter(({ step }) => step.seats.some((s) => ACTIVE.has(s.state)))
+    .filter(({ step }) => step.seats.some(isActive))
   if (at.length === 0) return null
   return (
     <div className="flex flex-col gap-1" data-now="">
       {at.map(({ step, n }) => {
-        const left = step.seats.filter((s) => ACTIVE.has(s.state))
+        const left = step.seats.filter(isActive)
         const names = left.map((s) => s.who.name).join('、')
         return (
           <p key={step.id} className="wrap-anywhere">
-            现在做到第 {n} 步<TextLink href={`#${stepId(step.id)}`}>{step.goal}</TextLink>，
+            现在做到第 {n} 步<TextLink href={`#${stepAnchor(step.id)}`}>{step.goal}</TextLink>，
             {left.every((s) => s.state === 'open') ? `在等 ${names} 开始。` : `还差 ${names}。`}
           </p>
         )
@@ -680,7 +670,6 @@ const NowAt: FC<{ run: RunView }> = ({ run }) => {
     </div>
   )
 }
-const ACTIVE = new Set<RunSeatView['state']>(['open', 'working', 'asking', 'answered', 'expired'])
 
 /** 有人在问、有人到时间没交：这两种不算停下，也要他处理，写在最上面。 */
 const Asks: FC<{ run: RunView }> = ({ run }) =>
@@ -773,13 +762,19 @@ const Asked: FC<{ ask: string }> = ({ ask }) =>
     </Disclosure>
   )
 
+const column = cn('flex w-full max-w-detail flex-col gap-6')
+
 /** 外壳和页头，新旧两种运行共用；`more` 写在开始时间后面。 */
 const RunShell: FC<{
   model: RunPageModel
   more?: ReactNode[]
   footer?: ReactNode
+  /** 流程图：比别的宽，不受正文宽度限制。 */
+  canvas?: ReactNode
+  /** 排在图下面的。 */
+  below?: ReactNode
   children: ReactNode
-}> = ({ model: { run, project, now, error }, more = [], footer, children }) => {
+}> = ({ model: { run, project, now, error }, more = [], footer, canvas, below, children }) => {
   const title = headline(run.ask)
   const ended = run.ended_at
   return (
@@ -790,36 +785,40 @@ const RunShell: FC<{
       crumbs={[sectionCrumb('projects'), { href: projectHref(run.workspace), label: project }]}
       project={run.workspace}
     >
-      <PageBody {...(footer ? { footer } : {})}>
-        {ended === null && error === null ? <div hidden data-refresh="" /> : null}
-        <PageHeader
-          title={title}
-          status={<StatusBadge status={RUN_BADGE[run.status]} />}
-          meta={
-            <MetaLine
-              who={run.name}
-              project={project}
-              time={
-                <>
-                  <Time iso={run.started_at} now={now} />
-                  开始
-                </>
-              }
-              more={
-                ended === null
-                  ? more
-                  : [
-                      <>
-                        <Time iso={ended} now={now} />
-                        {run.status === 'stopped' ? '停掉' : '做完'}
-                      </>,
-                    ]
-              }
-            />
-          }
-        />
-        <ErrorBanner error={error} />
-        {children}
+      <PageBody width="full" {...(footer ? { footer } : {})}>
+        <div className={column}>
+          {ended === null && error === null ? <div hidden data-refresh="" /> : null}
+          <PageHeader
+            title={title}
+            status={<StatusBadge status={RUN_BADGE[run.status]} />}
+            meta={
+              <MetaLine
+                who={run.name}
+                project={project}
+                time={
+                  <>
+                    <Time iso={run.started_at} now={now} />
+                    开始
+                  </>
+                }
+                more={
+                  ended === null
+                    ? more
+                    : [
+                        <>
+                          <Time iso={ended} now={now} />
+                          {run.status === 'stopped' ? '停掉' : '做完'}
+                        </>,
+                      ]
+                }
+              />
+            }
+          />
+          <ErrorBanner error={error} />
+          {children}
+        </div>
+        {canvas}
+        {below ? <div className={column}>{below}</div> : null}
       </PageBody>
     </SitePage>
   )
@@ -864,6 +863,54 @@ const OldRun: FC<{ model: RunPageModel; run: LegacyRunView }> = ({ model, run })
   </RunShell>
 )
 
+/** 走到哪了：按开始时固定的那一版画，状态和下面的列表是同一次读到的。 */
+const Canvas: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
+  const { pages, edits, showPages } = model
+  const { playbook, norms } = run.pinned
+  const version = playbook.version === null ? '当时的版本' : versionText(playbook.version)
+  return (
+    <Section
+      title="走到哪了"
+      id="canvas"
+      data-section="canvas"
+      action={
+        <span className="hidden md:block">
+          <TextLink href={showPages ? '?pages=off#canvas' : '?#canvas'}>
+            {showPages ? '收起资料' : '显示资料'}
+          </TextLink>
+        </span>
+      }
+    >
+      <p data-pinned="">
+        按
+        <TextLink href={kbEntryHref(playbook.id)}>
+          {pages.titleOf(playbook.id) ?? run.name}
+        </TextLink>
+        {version}做{PIN_TEXT[pages.now(playbook)]}。
+      </p>
+      <FlowCanvas model={canvasOfRun(run, { titleOf: pages.titleOf, edits })} pages={showPages} />
+      {norms.length === 0 ? null : (
+        <Disclosure summary={`这次用到 ${norms.length} 条规范`}>
+          <ul className="flex flex-col gap-1" data-norms="">
+            {norms.map((n) => (
+              <li key={n.id}>
+                <TextLink href={kbEntryHref(n.id)}>{pages.titleOf(n.id) ?? n.id}</TextLink>{' '}
+                {versionText(n.version)}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+    </Section>
+  )
+}
+const PIN_TEXT = {
+  same: '',
+  newer: '，现在已有新版，这次不受影响',
+  gone: '，这一页现在已经删了，这次不受影响',
+  unknown: '，现在读不到知识库，不知道有没有新版',
+} as const satisfies Record<PinNow, string>
+
 const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
   const { now, tried } = model
   const at: At = { run, tried }
@@ -891,6 +938,31 @@ const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
             ]
       }
       footer={footer}
+      canvas={<Canvas model={model} run={run} />}
+      below={
+        <>
+          <Section title="每一步" data-section="steps">
+            <ol className="flex flex-col gap-6">
+              {run.rows.map((row) => {
+                const steps = row.map((step) => (
+                  <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
+                ))
+                return row.length === 1 ? (
+                  steps
+                ) : (
+                  <li key={row.map((s) => s.id).join()} data-together="">
+                    <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
+                  </li>
+                )
+              })}
+            </ol>
+          </Section>
+          <Stop
+            run={run}
+            note="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开始。"
+          />
+        </>
+      }
     >
       {run.status === 'running' ? <NowAt run={run} /> : null}
       {tried && !notePlaced(at) ? <KeptText title="你刚才写的字">{tried.note}</KeptText> : null}
@@ -899,26 +971,6 @@ const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
       <Turns at={at} />
       {run.final ? <Final final={run.final} /> : null}
       <Asked ask={run.ask} />
-      <Section title="每一步" data-section="steps">
-        <ol className="flex flex-col gap-6">
-          {run.rows.map((row) => {
-            const steps = row.map((step) => (
-              <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
-            ))
-            return row.length === 1 ? (
-              steps
-            ) : (
-              <li key={row.map((s) => s.id).join()} data-together="">
-                <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
-              </li>
-            )
-          })}
-        </ol>
-      </Section>
-      <Stop
-        run={run}
-        note="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开始。"
-      />
     </RunShell>
   )
 }

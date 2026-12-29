@@ -1,5 +1,6 @@
 import type { TaskView } from '@raindown/core'
-import type { FlowService, RunStatus } from '../flows/types.ts'
+import type { Status } from '@raindown/ui'
+import type { FlowService, RunSeatView, RunStatus, RunView } from '../flows/types.ts'
 
 /** 工作流几页共用的地址和叫法（add-flows D12）。 */
 
@@ -36,6 +37,24 @@ export const RUN_BADGE = {
   done: 'done',
   stopped: 'halted',
 } as const satisfies Record<RunStatus, string>
+
+/** 一格的状态：图上和下面的列表用同一份。 */
+const SEAT_BADGE: Record<RunSeatView['state'], { status: Status; detail?: string }> = {
+  waiting: { status: 'not_yet' },
+  open: { status: 'todo' },
+  working: { status: 'doing' },
+  asking: { status: 'waiting', detail: '在问你' },
+  answered: { status: 'doing', detail: '你答了，等它接着做' },
+  expired: { status: 'stuck', detail: '到时间还没交' },
+  submitted: { status: 'handed_in' },
+  failed: { status: 'failed' },
+  absent: { status: 'absent' },
+}
+/** 停掉以后，没做完的不再写"还没轮到"。 */
+export const seatBadge = (run: Pick<RunView, 'status'>, seat: RunSeatView) =>
+  run.status === 'stopped' && seat.state === 'waiting'
+    ? ({ status: 'cancelled' } as const)
+    : SEAT_BADGE[seat.state]
 
 /** 一张任务属于哪次运行、哪一步。 */
 export interface TaskRun {

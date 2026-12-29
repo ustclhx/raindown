@@ -1,9 +1,11 @@
 import { copyFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
+import { internalHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
 import type { FlowService } from '../src/flows/types.ts'
 import legacy from './fixtures/flows-v1/runs.json'
+import { approveEdit, noteOf, rejectEdit, suggestEdit } from './flow-edits.ts'
 import {
   copyHome,
   type FlowHome,
@@ -17,6 +19,7 @@ import {
   START,
   threeDrafts,
 } from './flow-hub-fixtures.ts'
+import { savePages } from './flow-page-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
 
 /**
@@ -57,6 +60,17 @@ export const homeOf = (run: RunState) =>
 /** 样例里的“现在”。 */
 export const STATES_NOW = START + 5 * HOUR
 
+/** 每一步都读的一页，和只有复核读的一页。 */
+export const [OUTLINE, POINTS] = ['internal/plan-outline', 'internal/review-points'] as const
+export const DRAFTS: FlowPage = (() => {
+  const page = threeDrafts()
+  return {
+    ...page,
+    steps: page.steps.map((s) => (s.id === 'review' ? { ...s, reads: [POINTS] } : s)),
+    top: { ...page.top, reads: [OUTLINE] },
+  }
+})()
+
 /** 一页只有一步、不给本人看的，和岗位填的人不合适的。 */
 export const ONE_DRAFT: FlowPage = flowPage(
   'one-draft',
@@ -83,8 +97,14 @@ export async function flowStates(): Promise<FlowStates> {
   const at = await flowHome(
     [EMPTY, APP, FULL, LEGACY_WS, ...RUN_STATES.map(homeOf).filter((w) => w !== APP)],
     undefined,
-    [threeDrafts(), ONE_DRAFT, UNSTAFFED],
+    [],
   )
+  for (const [id, title] of [
+    [OUTLINE, '方案怎么写'],
+    [POINTS, '复核看什么'],
+  ] as const)
+    writeKbFile(at.home, `${id}.md`, internalHeaderOf('note', { title }))
+  await savePages(at.home, [DRAFTS, ONE_DRAFT, UNSTAFFED])
   copyFileSync(
     join(import.meta.dir, 'fixtures', 'flows-v1', 'ledger.db'),
     raindownPaths(at.home).ledgerDb,
@@ -93,7 +113,7 @@ export async function flowStates(): Promise<FlowStates> {
   const h = await openFlowHub(at, { clock })
   const runs = {} as Record<RunState, string>
   const open = async (run: RunState) => {
-    runs[run] = await h.start(homeOf(run), threeDrafts())
+    runs[run] = await h.start(homeOf(run), DRAFTS)
     return runs[run]
   }
   const drafts = async (id: string, seats = [1, 2, 3]) => {
@@ -132,7 +152,7 @@ export async function flowStates(): Promise<FlowStates> {
   await h.submit(await toReview('turn_late'), 'review')
   clock.time = START
 
-  for (const page of [threeDrafts(), ONE_DRAFT, UNSTAFFED]) await h.prepare(APP, page)
+  for (const page of [DRAFTS, ONE_DRAFT, UNSTAFFED]) await h.prepare(APP, page)
 
   const running = await open('running')
   await h.submit(running, 'draft', 1)
@@ -177,15 +197,32 @@ export async function flowStates(): Promise<FlowStates> {
   await h.submit(done, 'review')
   const stopped = await drafts(await open('stopped'), [1])
   await h.claim(stopped, 'draft', 2)
-  for (let i = 0; i < 3; i++) await h.start(FULL, threeDrafts())
+  for (let i = 0; i < 3; i++) await h.start(FULL, DRAFTS)
 
   clock.time = STATES_NOW
   sweepExpiredClaims(h.store, clock.now)
   await h.runtime.sweep()
   await h.decide(done, { op: 'seen', step: 'confirm' })
   await h.decide(stopped, { op: 'stop' })
+  await suggestEdits(h, runs)
   await h.close()
   return { at, runs }
+}
+
+/** 复核的提了要点怎么改：一次还没批，一次先后提过三条、最后一条批准了。 */
+async function suggestEdits(h: FlowHub, runs: FlowStates['runs']) {
+  const by = { role: 'bb', path: POINTS }
+  const says = (body: string) => noteOf('复核看什么', body)
+  const reviewOf = (run: RunState) => h.taskOf(runs[run], 'review')
+  suggestEdit(h, { ...by, task: reviewOf('your_turn'), after: says('先看有没有写怎么验收。\n') })
+  const task = reviewOf('done')
+  const old = suggestEdit(h, { ...by, task, after: says('先看数字。\n') })
+  const next = suggestEdit(h, { ...by, task, after: says('先看数字，再看出处。\n'), replaces: old })
+  await approveEdit(h, next)
+  rejectEdit(
+    h,
+    suggestEdit(h, { ...by, task, path: OUTLINE, after: noteOf('方案怎么写', '不分节。\n') }),
+  )
 }
 
 /** 走好的那份数据目录，另开一份；用完 `drop`。 */

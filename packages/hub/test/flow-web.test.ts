@@ -126,8 +126,10 @@ test('就用这一版：复核选的照旧写，旁边注明是他决定的；�
   const { html } = await u.get(`/ui/runs/${id}`)
   expect(review(html)).toContain(said)
   expect(review(html)).toContain('要改')
-  // 只写在复核那一格；合稿那格上次的意见不沾。
-  expect(html.split(said)).toHaveLength(2)
+  // 只写在复核那一格；合稿那格上次的意见不沾。图上（宽屏、手机各一份）也写。
+  const list = html.slice(html.indexOf('data-section="steps"'))
+  expect(list.split(said)).toHaveLength(2)
+  expect(html.split(said)).toHaveLength(4)
   await u.post(decide(id, 'rework', { step: 'merge', seat: 1 }), { _note: '还是改一下' })
   expect(run(id).status).toBe('running')
   expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)

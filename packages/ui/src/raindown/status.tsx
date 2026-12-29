@@ -164,3 +164,26 @@ export function StatusBadge({ status, detail, className }: StatusBadgeProps) {
     </Badge>
   )
 }
+
+/** 字的颜色，和图标的分开取。 */
+const TEXT_TONES = {
+  waiting: cn('text-waiting-text'),
+  active: cn('text-active-text'),
+  done: cn('text-done-text'),
+  danger: cn('text-destructive'),
+  neutral: cn('text-muted-foreground'),
+} as const
+
+/** 没有边框的状态：图标加名称，放在流程图的卡片里。`detail` 接在名称后面，如"已批准，成了第 5 版"。 */
+export function StatusText({ status, detail }: Pick<StatusBadgeProps, 'status' | 'detail'>) {
+  const { tone, label } = STATUS[status]
+  return (
+    <span className={cn('flex min-w-0 items-center gap-1 text-note', TEXT_TONES[tone])}>
+      <StatusIcon status={status} className="size-3" />
+      <span data-status={status} className="min-w-0 wrap-anywhere">
+        {label}
+        {detail ? <>，{detail}</> : null}
+      </span>
+    </span>
+  )
+}

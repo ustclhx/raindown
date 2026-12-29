@@ -350,7 +350,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
   const bots = demoBots()
   // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
   const connect = demoConnect(at(22, 10))
-  const { flows, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10), states)
+  const { flows, facts, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10), states)
   const u: UiEnv = await uiEnv({
     base: o,
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
@@ -359,7 +359,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
       now: () => o.now(),
       bots: bots.service,
       connect: connect.service,
-      flows: { flows },
+      flows: { flows, facts },
       progress: {
         view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
       },

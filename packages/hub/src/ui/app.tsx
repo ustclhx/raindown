@@ -57,6 +57,7 @@ import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
 import { rememberPage, takePage } from './return-page.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
+import { type RunFacts, runFacts } from './run-facts.ts'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
@@ -168,6 +169,7 @@ export interface UiAppDeps {
    */
   flows?: {
     flows: FlowService
+    facts?: RunFacts
     /** 自己开始的一页此刻怎样（add-playbook-flows F5）。 */
     everyState?: FlowSchedule['everyState']
     /** 保存了岗位、开关或做法页以后等它一次，页面上就是新的。 */
@@ -692,6 +694,11 @@ export function createUiApp(deps: UiAppDeps): Hono {
       mountFlowPages(
         app,
         {
+          facts: runFacts({
+            home: deps.inbox.home,
+            ledger: deps.inbox.ledger,
+            registeredSecrets: deps.delivery.registeredSecrets,
+          }),
           ...deps.flows,
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,

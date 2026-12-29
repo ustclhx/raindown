@@ -20,6 +20,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { loadProjectNames } from './project-names.ts'
+import type { RunFacts } from './run-facts.ts'
 import { RunPage, type TriedDecision } from './run-views.tsx'
 import { MissingPage } from './source-parts.tsx'
 import type { UiGate } from './task-routes.tsx'
@@ -34,6 +35,7 @@ import { MessagePage, type PageError } from './task-shared.tsx'
 
 export interface FlowPagesDeps {
   flows: Pick<FlowService, 'run' | 'decide'>
+  facts: RunFacts
   home: string
   registeredSecrets: RegisteredSecrets
   settle?: () => Promise<void>
@@ -89,15 +91,19 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     id: string,
     x: { status?: number; error?: PageError; tried?: TriedDecision } = {},
   ) => {
-    const names = await loadProjectNames(deps.home, hide)
-    // 等着读项目名称时可能又有进展：最后才取运行，页面上的序号和内容是同一刻的。
+    const [names, pages] = [await loadProjectNames(deps.home, hide), await deps.facts.pages()]
+    // 等着读名称时可能又有进展：最后才取运行和修改，中间不等别的，页面上的序号和内容是同一刻的。
     const run = flows.run(id)
     if (!run.ok) return noRun(c)
+    const edits = run.data.legacy ? [] : deps.facts.edits(id)
     return gate.page(
       c,
       <RunPage
         model={{
           run: hideAll(run.data),
+          pages,
+          edits: await deps.facts.show(edits, names),
+          showPages: c.req.query('pages') !== 'off',
           project: names.of(run.data.workspace),
           now: deps.now(),
           error: x.error ?? null,

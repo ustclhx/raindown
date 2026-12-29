@@ -91,6 +91,11 @@ const BREAKS: Break<WalkRule>[] = [
     ],
   },
   {
+    rule: '图和账本对不上',
+    what: '图上不写第几轮',
+    edits: [['ui/canvas-model.ts', 'only !== undefined && only.round > 1', 'only === null']],
+  },
+  {
     rule: '看到了别人的',
     what: '按页读长文，不看是不是给它看的',
     near: 2,
