@@ -392,7 +392,7 @@ function automationOf(events: readonly ReportAutomationEvent[]): DailyReport['au
 const ALERT = new Set<PatrolKind>(KNOWLEDGE_ALERT_KINDS)
 
 /**
- * 知识一节（D12）：计数八类都算；`keys` 只列要提醒的几类，按巡检的稳定顺序，最多 500 个；`new` 是这次有、
+ * 知识一节（D12）：计数每一类都算；`keys` 只列要提醒的几类，按巡检的稳定顺序，最多 500 个；`new` 是这次有、
  * 上一份没有的 key（最多 50 个）。两份里任何一份没列全时不判断新增；从来没有这一节时全部算已知。
  * 同一问题修好后又出现，上一份里没有它，算新出现。
  */
@@ -400,7 +400,7 @@ export function buildReportKnowledge(
   issues: readonly PatrolIssue[],
   previous: ReportKnowledge | null,
 ): ReportKnowledge {
-  const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as ReportKnowledge['counts']
+  const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as Record<PatrolKind, number>
   for (const i of issues) counts[i.kind]++
   const alerts = issues.filter((i) => ALERT.has(i.kind)).map((i) => i.key)
   const truncated = alerts.length > REPORT_KNOWLEDGE_KEYS_MAX
@@ -813,6 +813,7 @@ export const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
   invalid: '格式错误',
   legacy: '旧格式文件',
   norm_too_long: '规范太长',
+  playbook_broken: '做法不能用',
   broken_link: '链接断了',
   no_source: '没写出处',
   stale: '很久没核实',
@@ -833,11 +834,11 @@ export const REPORT_KNOWLEDGE_TRUNCATED_TEXT = `知识库问题超过 ${REPORT_K
 export function reportKnowledgeLine(r: DailyReport): string | null {
   const k = reportPatrolOf(r)
   if (k === null) return null
-  const parts = PATROL_KINDS.filter((kind) => k.counts[kind] > 0).map(
+  const parts = PATROL_KINDS.filter((kind) => (k.counts[kind] ?? 0) > 0).map(
     (kind) => `${KNOWLEDGE_KIND_TEXT[kind]} ${k.counts[kind]} 处`,
   )
   if (parts.length === 0) return '知识库：没有发现要整理的地方。'
-  const total = PATROL_KINDS.reduce((n, kind) => n + k.counts[kind], 0)
+  const total = PATROL_KINDS.reduce((n, kind) => n + (k.counts[kind] ?? 0), 0)
   const n = k.new.length
   const fresh =
     n === 0 ? '' : `，其中${n >= REPORT_KNOWLEDGE_NEW_MAX ? '至少' : ''} ${n} 处是新出现的`

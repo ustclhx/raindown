@@ -24,7 +24,7 @@ import { headerComments, headerSource } from './edits.ts'
 
 /** 要本人批的原因 → 给本人看的一句话。`reasons` 按这里的次序给。 */
 export const LANE_REASON_TEXT = {
-  kind_not_allowed: '规范、技能、决策、计划、项目说明和账号类资源的改动都要你批',
+  kind_not_allowed: '规范、技能、决策、计划、项目说明、账号和资料库的改动都要你批',
   new_resource: '新建资源要你批：它的标题和摘要会写进项目的 AGENTS.md',
   not_readable: '这份文件的格式读不出来，要你看过再定',
   body_changed: '改动了原来的正文，不只是在文末补充',
@@ -325,10 +325,13 @@ export function judgeLane(input: LaneInput): Lane {
   if (next?.tier !== 'internal' || (input.before !== null && prev?.tier !== 'internal'))
     return only('not_readable')
 
-  // 1. 只许新建笔记，或补充笔记与不是账号类的资源。
+  // 1. 只许新建笔记，或补充笔记与账号、资料库以外的资源。
   const allowed = (e: TrustedEntry) => {
     const h = e.header as { type?: string; resource_kind?: string }
-    return h.type === 'note' || (h.type === 'resource' && h.resource_kind !== 'account')
+    return (
+      h.type === 'note' ||
+      (h.type === 'resource' && h.resource_kind !== 'account' && h.resource_kind !== 'dataset')
+    )
   }
   if (!allowed(next) || (prev !== null && !allowed(prev))) return only('kind_not_allowed')
   if (prev === null && next.header.type === 'resource') return only('new_resource')

@@ -5,7 +5,6 @@ import {
   checkText,
   classifyEntryId,
   commitPatrolFiles,
-  DEFAULT_NORM_LABELS,
   entryIdToPath,
   externalExit,
   FIELD_WEIGHTS,
@@ -19,6 +18,8 @@ import {
   listDeliverables,
   listPrincipals,
   localDate,
+  normCheck,
+  normCheckRule,
   PATROL_KINDS,
   type PatrolKind,
   parseFrontmatter,
@@ -50,6 +51,7 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import {
+  checkOfForm,
   emptyKbForm,
   INTERNAL_TYPE_TEXT,
   type InternalTypeName,
@@ -158,7 +160,7 @@ const FIELD_LABEL: Record<string, string> = {
   effective_on: '生效日期',
   workspace: '项目',
   deliverables: '适用的交付约定',
-  enforced_by: '怎么检查',
+  check: '怎么检查',
   owner: '负责人',
   type: '种类',
   sources: '出处',
@@ -185,7 +187,6 @@ const FORM_FIELD_OF: Record<string, keyof KbFormValues> = {
   'metadata.version': 'skill_version',
   'metadata.workspace': 'workspace',
   'metadata.aliases': 'aliases',
-  enforced_by: 'check',
 }
 
 /** 这几条说明只换字段名读不通，按表单上看到的重写。 */
@@ -239,6 +240,7 @@ const PATROL_FIX: Record<PatrolKind, string> = {
     '这些是旧格式的文件，Raindown 不会读取。还用得上的，在网页上新建一条把内容搬过来；用不上的直接在知识库文件夹里删掉。',
   norm_too_long:
     '某个项目和交付约定合起来要带的规范总字数超了，放不下。点进去精简这些规范的正文、合并几条，或缩小它们适用的项目和交付约定。',
+  playbook_broken: '这些做法现在不能用来开任务。标题下面写着哪一处不对、怎么改，点进去改好。',
   broken_link:
     '这些知识里引用了已经不存在的知识、检查方式或交付约定，或者写着被取代，取代它的那一条却不在了、换了项目、又绕回了自己。标题下面是有问题的那一项。点进去改掉它，或者把缺的那一项补上。',
   no_source:
@@ -250,11 +252,6 @@ const PATROL_FIX: Record<PatrolKind, string> = {
   research_expired:
     '这些外部调研已过保质期，角色查找资料时已经看不到。确认用不上了，可以在终端运行 raindown kb research remove 删掉。',
 }
-/** 规范由哪项检查管，换成网页的说法。 */
-const normLabel = {
-  checker: (id: string) => webWording(DEFAULT_NORM_LABELS.checker(id)),
-}
-
 /** 没给日报钟点时的缺省（收件箱配置的缺省摘要时间）。 */
 const DEFAULT_REPORT_TIME = '08:30'
 
@@ -340,7 +337,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       return [
         `第 ${e.header.version} 版`,
         `${e.header.effective_on} 起生效`,
-        e.header.enforced_by === undefined ? '需要人核对' : '由程序检查',
+        checkText(normCheck(e.header)),
       ]
     if (e.tier === 'internal')
       return [INTERNAL_TYPE_TEXT[e.header.type as InternalTypeName] ?? e.header.type]
@@ -641,24 +638,14 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   // ---------- 新建与编辑 ----------
 
   const checkOptions = (current: string) => {
-    const list = [
-      { value: 'human', label: '需要人核对' },
-      ...Object.keys(CHECKERS).map((id) => ({
-        value: `checker:${id}`,
-        label: `由程序检查：${normLabel.checker(id)}`,
-      })),
-    ]
-    // 现在写着、但已不在登记里的检查方式：照写，保存时由校验说明。
-    if (!list.some((o) => o.value === current)) {
-      const [kind, ...rest] = current.split(':')
-      const target = rest.join(':')
-      if (kind === 'checker') {
-        list.push({
-          value: current,
-          label: `由程序检查：${normLabel.checker(target)}（现在的设置）`,
-        })
-      }
-    }
+    const list = [{ value: 'remind', label: checkText(normCheck({})) }]
+    // 文件里写着的别的核法照留。
+    const rule = normCheckRule.safeParse(checkOfForm(current))
+    if (rule.success && rule.data !== 'remind')
+      list.push({
+        value: current,
+        label: `${checkText(normCheck({ check: rule.data }))}（现在的设置）`,
+      })
     return list
   }
 
@@ -1074,7 +1061,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   const ownFieldsOf = (e: TrustedEntry): KbField[] => {
     const h = e.header as Record<string, unknown>
     if (e.tier === 'norm') {
-      const by = e.header.enforced_by
       return [
         {
           label: '适用的交付约定',
@@ -1084,11 +1070,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         },
         {
           label: '怎么检查',
-          value: checkText(
-            by === undefined
-              ? { kind: 'human' }
-              : { kind: 'checker', id: by.checker, label: normLabel.checker(by.checker) },
-          ),
+          value: checkText(normCheck(e.header)),
         },
       ]
     }
@@ -1160,6 +1142,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       'owner',
       'workspace',
       'deliverables',
+      'check',
       'enforced_by',
     ],
     internal: [

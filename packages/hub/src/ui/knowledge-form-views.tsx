@@ -656,7 +656,7 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
           model={model}
           name="check"
           options={model.checks}
-          help="选一项由程序检查的方式；没有合适的就选“需要人核对”：任务要你签收时会列出来给你对照，自动完成的任务没有人核对。"
+          help="提醒会写进任务说明，做没做到不拦。"
         />
       )
     case 'type':
