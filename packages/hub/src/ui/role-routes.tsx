@@ -5,8 +5,9 @@ import {
   AGENT_SERVICE_RE,
   AGENT_TOOLS,
   type AgentConnect,
+  BUILTIN_DELIVERABLES,
   boardColumn,
-  CHECKERS,
+  builtinDeliverable,
   DEFAULT_AGENT_SERVICE,
   type EditRoleRequest,
   hideSecrets,
@@ -16,8 +17,6 @@ import {
   jsonBytes,
   knowledgeSnapshots,
   LOCAL_COMMAND_ARGS_MAX,
-  listDeliverables,
-  loadDeliverable,
   localDate,
   MAX_ACTIVE_DEFAULT,
   MAX_ACTIVE_MAX,
@@ -703,11 +702,6 @@ export function mountRolePages(
 
   /** 样例任务说明（D14）：在只在内存里的临时账本上建一张指给它的样例任务，用读任务详情的同一个函数生成。 */
   const sampleBrief = async (role: Principal): Promise<{ text: string; bytes: number } | null> => {
-    const pinned = loadDeliverable(deps.home, 'general', {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    })
-    if (!pinned.ok) return null
     const scratch = await openLedger(':memory:', { now: deps.now })
     try {
       const id = 't-000000000000'
@@ -732,7 +726,7 @@ export function mountRolePages(
               policy_version: policyVersion([]),
               matched_rules: [],
             },
-            deliverable: pinned.data,
+            deliverable: builtinDeliverable('general'),
             // 样例只看说明的样子，不固定规范与技能（"规范与技能"一节由第 8B 节接）。
             knowledge: UNAVAILABLE_KNOWLEDGE,
           },
@@ -955,10 +949,7 @@ export function mountRolePages(
     const since = new Date(at - 3 * 86_400_000).toISOString()
     // 交付约定在网页上只写标题（同名时带名字）；读不到的照写名字。
     const titles = deliverableLabels(
-      listDeliverables(deps.home, {
-        registry: CHECKERS,
-        registeredSecrets: deps.registeredSecrets,
-      }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : [])),
+      BUILTIN_DELIVERABLES.map((name) => ({ name, title: builtinDeliverable(name).spec.title })),
     )
     const know = await knowledge.take()
     const titleOf = (name: string) => titles.get(name) ?? name

@@ -1,16 +1,16 @@
 import {
   AUTO_HELD_TEXT,
   type AutoHeld,
-  CHECKERS,
+  BUILTIN_DELIVERABLES,
+  builtinDeliverable,
   checkAssignee,
   externalExit,
   findKbMark,
   hideSecrets,
+  isBuiltinDeliverable,
   LANE_REASON_TEXT,
   type LaneReason,
-  listDeliverables,
   listPrincipals,
-  loadDeliverable,
   loadPrincipal,
   measureDigest,
   measureSchema,
@@ -215,26 +215,20 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           out.push(`${who}能不能读外部内容变了`)
       }
     }
-    const pinned = loadDeliverable(deps.home, deliverable, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    })
     const title = titles.get(deliverable) ?? deliverable
-    if (!pinned.ok) out.push(`做法“${title}”现在不能用了`)
-    else if (pinned.data.version !== seen.deliverable.version) out.push(`做法“${title}”已更新`)
+    if (!isBuiltinDeliverable(deliverable)) out.push(`做法“${title}”现在不能用了`)
+    else if (builtinDeliverable(deliverable).version !== seen.deliverable.version)
+      out.push(`做法“${title}”已更新`)
     return out
   }
 
   /** 角色名字表与做法的显示名（只写标题，同名时带名字）。 */
   const lookups = async () => {
     const all = await roles()
-    const listed = listDeliverables(deps.home, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
+    const valid = BUILTIN_DELIVERABLES.map((name) => {
+      const { version, spec } = builtinDeliverable(name)
+      return { name, title: spec.title, version, spec }
     })
-    const valid = listed.entries.flatMap((e) =>
-      e.ok ? [{ name: e.name, title: e.title, version: e.version, spec: e.spec }] : [],
-    )
     return {
       all,
       names: new Map(all.map((r) => [r.id, r.name] as const)),

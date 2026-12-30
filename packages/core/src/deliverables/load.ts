@@ -11,13 +11,11 @@ import { join } from 'node:path'
 import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
-import { fail, ok, type Result } from '../result.ts'
 import { typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
-import { BUILTIN_DELIVERABLES, builtinDeliverable, isBuiltinDeliverable } from './builtin.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_FIELD_TYPES, deliverableSpec } from './schema.ts'
 import { hideSecrets, type RegisteredSecrets, scanSpecSecrets } from './secrets.ts'
-import type { DeliverableSpec, PinnedDeliverable, SpecProblem } from './types.ts'
+import type { DeliverableSpec, SpecProblem } from './types.ts'
 import { withDeliverableDefaults } from './version.ts'
 
 /**
@@ -322,38 +320,3 @@ export function readRegularFile(path: string, max = DELIVERABLE_FILE_MAX_BYTES):
     closeSync(fd)
   }
 }
-
-/** 约定名里可能恰好有登记值，返回前一律遮蔽。 */
-export const unknownDeliverable = (name: string, options: DeliverableLoadOptions): Result<never> =>
-  fail(
-    'failure',
-    'unknown_deliverable',
-    `没有交付约定 ${hideSecrets(name, options.registeredSecrets)}：只有自带的 ${BUILTIN_DELIVERABLES.join('、')}，别的要求写成一页做法`,
-  )
-
-/** 自带的一份；`home` 不再用到，留着参数是因为页面和对话那几处还照旧调用。 */
-export const loadDeliverable = (
-  _home: string,
-  name: string,
-  options: DeliverableLoadOptions,
-): Result<PinnedDeliverable> =>
-  isBuiltinDeliverable(name) ? ok(builtinDeliverable(name)) : unknownDeliverable(name, options)
-
-export type DeliverableListEntry = {
-  name: string
-  ok: true
-  version: string
-  title: string
-  spec: DeliverableSpec
-}
-
-/** 自带的三份。 */
-export const listDeliverables = (
-  _home: string,
-  _options: DeliverableLoadOptions,
-): { entries: DeliverableListEntry[] } => ({
-  entries: BUILTIN_DELIVERABLES.map((name) => {
-    const { version, spec } = builtinDeliverable(name)
-    return { name, ok: true, version, title: spec.title, spec }
-  }),
-})

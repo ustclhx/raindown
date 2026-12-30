@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CHECKERS,
+  builtinDeliverable,
   type DailyReport,
   deriveProvenance,
   getEntry,
@@ -14,7 +14,6 @@ import {
   kbSearchOp,
   knowledgeSnapshots,
   layoutTaskBrief,
-  loadDeliverable,
   loadSyncTargets,
   type OpContext,
   ok,
@@ -479,14 +478,10 @@ isolationPath({
   run: async (lib, who) => {
     if (who !== 'fr' && who !== 'fx' && who !== 'aa') return null
     const snap = await knowledgeSnapshots(raindownPaths(lib.home).brain).take()
-    const pinned = loadDeliverable(lib.home, 'general', {
-      registry: CHECKERS,
-      registeredSecrets: (t) => t,
-    })
-    if (!pinned.ok) throw new Error(pinned.error.code)
+    const pinned = builtinDeliverable('general')
     const fixed = taskKnowledgeOf(snap, {
       workspace: WS,
-      deliverable: pinned.data,
+      deliverable: pinned,
       today: '2026-12-21',
       creator: { kind: 'user' },
     })
@@ -503,7 +498,7 @@ isolationPath({
         deliverable: 'general',
         context: [TARGET_ID],
       },
-      deliverable: pinned.data,
+      deliverable: pinned,
       claim: null,
       created_at: '2026-12-21T00:00:00.000Z',
       updated_at: '2026-12-21T00:00:00.000Z',

@@ -15,8 +15,6 @@ import {
   deliverableVersion,
   findChecker,
   HUMAN_CONFIRM_DEFAULT_PROMPT,
-  listDeliverables,
-  loadDeliverable,
   NO_REGISTERED_SECRETS,
   parseYaml,
   type SpecProblem,
@@ -318,20 +316,6 @@ describe('验收补充', () => {
 })
 
 describe('自带的三份', () => {
-  test('目录里写了什么都不影响：改过的同名文件、自定义的都读不到', () => {
-    write('general.yaml', GENERAL_YAML)
-    write('mine.yaml', GENERAL_YAML)
-    const { entries } = listDeliverables(home, opts)
-    expect(entries.map((e) => e.name)).toEqual([...BUILTIN_DELIVERABLES])
-    const general = loadDeliverable(home, 'general', opts)
-    expect(general.ok && general.data).toEqual(builtinDeliverable('general'))
-    expect(general.ok && general.data.spec.checks.map((c) => c.checker)).toEqual([
-      'required_fields',
-    ])
-    const mine = loadDeliverable(home, 'mine', opts)
-    expect(!mine.ok && mine.error.code).toBe('unknown_deliverable')
-  })
-
   test('旧的写法：自带的名字等同没写，别的名字不悄悄换成自带的', () => {
     for (const name of [undefined, ...BUILTIN_DELIVERABLES]) {
       const r = writtenDeliverable(name, 'review')
