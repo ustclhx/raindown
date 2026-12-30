@@ -22,7 +22,7 @@ import type { FlowTurn, WakeState } from './state.ts'
  */
 export const FLOW_HAND_ON_MS = 5 * 60_000
 
-export type FlowTurnSource = Pick<FlowRuntime, 'running' | 'waiting'>
+export type FlowTurnSource = Pick<FlowRuntime, 'running' | 'waiting' | 'inbox'>
 
 export interface FlowTurns {
   /** 账本又写了：在跑的都看一遍。 */

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CHAT_CLAIM_MINUTES,
   CHAT_PACK_MAX_BYTES,
   type EntryPack,
+  ok,
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
@@ -14,6 +15,7 @@ import { expireTurns, remindUnclaimed } from '../src/chat/expiry.ts'
 import type { EntryService } from '../src/chat/types.ts'
 import type { EventInput } from '../src/index.ts'
 import { hubAuth, innerEnv } from '../src/server/auth.ts'
+import { specPage } from './brain-pages.ts'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { leaked } from './chat-ids.ts'
 import { CHAT_ROLES, createChatReal, credsOf, entryStub, FILES } from './chat-real.ts'
@@ -67,7 +69,7 @@ async function start(o: Parameters<typeof createChatReal>[0] = {}) {
   ) => call(role, `/v1/tasks/${pack.id}/report`, { claim_id: pack.claim_id, ...body }, nth)
   const view = (chat_id: string) => must(chat.view(chat_id))
   const save = (role: string, paused = false) =>
-    saveEntry(s.entry, WS, { role, can_send_to: null, deliverable: null, paused })
+    saveEntry(s.entry, WS, { role, can_send_to: null, playbook: null, paused })
   return { ...s, say, call, next, report, view, save }
 }
 const code = (r: { body: { error?: { code: string } } }) => r.body.error?.code
@@ -595,7 +597,7 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
         await saveEntry(s.entry, WS, {
           role: null,
           can_send_to: null,
-          deliverable: null,
+          playbook: null,
           paused: false,
         }),
       ),
@@ -661,6 +663,73 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
     expect((await s.report('demo-bot', pack, { status: 'start', summary: '核对' })).status).toBe(
       200,
     )
+  })
+
+  test('备料以后换了做法：自己起任务、转成任务都退回重试，什么都没写；再来一次用新的', async () => {
+    const base = entryStub()
+    let reads = -1
+    const s = await start({
+      entry: {
+        ...base,
+        usable(ws) {
+          const now = base.usable(ws)
+          // 第一次读到的是没选，之后都是选了一页。
+          return now === null || reads < 0
+            ? now
+            : { ...now, page: ok(reads++ === 0 ? null : 'weekly-report') }
+        },
+      },
+    })
+    must(await s.save('demo-bot'))
+    // 总入口选的做法也管别的 bot 自己起的任务。
+    const { chat_id } = await s.say('aa', '核对退款')
+    const pack = await s.next('aa')
+    const seq = s.env.store.seq()
+    reads = 0
+    const started = await s.report('aa', pack, { status: 'start', summary: '核对' })
+    expect(code(started)).toBe('hub_busy')
+    reads = 0
+    const input = { chat_id, msgs: [1], to: 'cc', seen: s.view(chat_id).seen }
+    const made = await s.chat.toTask({ ...input, key: 'a' })
+    expect(made.ok ? '' : made.error.code).toBe('hub_busy')
+    expect(s.env.store.seq()).toBe(seq)
+    reads = -1
+    must(await s.chat.toTask({ ...input, key: 'a' }))
+  })
+
+  test('总入口选的做法要由中枢取证：转成的任务带着数据源；数据源不能查时不建', async () => {
+    const base = entryStub()
+    const s = await start({
+      entry: {
+        ...base,
+        usable(ws) {
+          const now = base.usable(ws)
+          return now === null ? now : { ...now, page: ok('probed') }
+        },
+      },
+    })
+    must(await s.save('demo-bot'))
+    const { chat_id } = await s.say('aa', '核对退款')
+    const { home } = s.env
+    specPage(
+      { home, workspace: WS },
+      'probed',
+      'fields:\n  - { name: note, label: 说明, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [note] } }\n  - { checker: hub_probe, params: { source: site } }\n',
+    )
+    const make = () =>
+      s.chat.toTask({ chat_id, msgs: [1], to: 'cc', seen: s.view(chat_id).seen, key: 'p' })
+    const none = await make()
+    expect(none.ok).toBe(false)
+    const dir = join(home, 'config', 'sources')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'site.yaml'),
+      `name: 官网\nworkspace: ${WS}\norigin: internal\nprobe: { url: "http://127.0.0.1:9/healthz", every_minutes: 5 }\n`,
+    )
+    must(await make())
+    const task = s.env.store.listTasks({ limit: -1 })[0]
+    const [created] = s.env.store.taskEvents(task?.id as string)
+    expect(created?.payload).toMatchObject({ probe_snapshot: { id: 'site' } })
   })
 })
 

@@ -216,7 +216,7 @@ const BY_ID: Record<string, (e: Env, role: Role, id: string) => Promise<Reply>> 
       workspace: WS,
       parent: id,
       assignee: 'cc',
-      idempotency_key: 'k-parent',
+      idempotency_key: `k-${id}`,
     }),
   建议里引用: (e, r, id) =>
     e.roleCall(CRED[r], 'POST', '/v1/suggestions', {

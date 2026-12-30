@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reportShowOp } from '@raindown/core'
+import { entryInFile } from './entry-file.ts'
 import { roleSecret } from './roles-fixtures.ts'
 import { type Json, startWakeHub, type WakeHub } from './wake-hub-fixtures.ts'
 
@@ -71,6 +72,19 @@ test('指给写坏了的角色：说改角色文件，不说没有这个角色',
   expect(r.body.error.message).toContain('角色 aa 现在不能用，不用新建')
   expect(r.body.error.message).toContain('nmae：不认识的设置项')
   writeFileSync(file, before)
+})
+
+test('总入口写着已经没有的约定：它建任务时写明去项目页换，不写是哪个文件', async () => {
+  entryInFile(h.home, 'ws/demo', 'aa', { deliverable: 'broken' })
+  const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(1), {
+    ...task,
+    assignee: 'dd',
+    idempotency_key: 'k1',
+  })
+  expect(r.body.error.code).toBe('invalid_arguments')
+  expect(r.body.error.message).toContain('请到项目页选一页做法')
+  expect(JSON.stringify(r.body)).not.toContain('config/')
+  writeFileSync(demo, good)
 })
 
 test('间隔写成 0：接口（网页新建走同一处）只说间隔，不出现 Infinity', async () => {

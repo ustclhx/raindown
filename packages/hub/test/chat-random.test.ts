@@ -154,7 +154,7 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
     await saveEntry(entry, w, {
       role: pick(BOTS),
       can_send_to: null,
-      deliverable: null,
+      playbook: null,
       paused: false,
     })
   /** 账本自己就不收没配成对的改发，所以弄坏的是读出来的这一份：少一条结束事件。 */
@@ -577,7 +577,7 @@ async function runSeed(seed: number, broken?: Broken): Promise<string | null> {
         return saveEntry(entry, at, {
           role: chance(0.9) ? pick(BOTS) : null,
           can_send_to: null,
-          deliverable: null,
+          playbook: null,
           paused: chance(0.3),
         })
       },

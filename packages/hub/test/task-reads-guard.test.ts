@@ -177,7 +177,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/chat/entry.ts': [
     '只列这个对话里它自己建的任务，名字和到哪一步；带外部内容的换成占位；另有当天派了几张的数',
-    { chats: 1, eventsBetween: 1, getTask: 1 },
+    { chats: 1, eventsBetween: 2, getTask: 1 },
   ],
   'hub/src/chat/expiry.ts': [HUB, { chats: 3, getInboxItem: 1 }],
   'hub/src/chat/facts.ts': [
@@ -278,6 +278,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/flows/doc.ts': [
     '按页读先过 canSeeTask，再核领取是不是它此刻的，读的是不是给它的那几份；说明里只写这一轮给它的',
     { activeClaim: 1, getTask: 1, taskObservation: 1, taskSubmissions: 1 },
+  ],
+  'hub/src/flows/basis.ts': ['只看一次运行是不是本人开的，不给出内容', { eventsAfter: 1 }],
+  'hub/src/flows/entry-view.ts': [
+    '先核此刻是不是这个项目的总入口、是不是本人开的，不给的一律当没有这个编号；外部内容逐处换掉',
+    { eventsAfter: 1, eventsBetween: 1, flowFacts: 2, flowRun: 2, flowRuns: 1 },
   ],
   'hub/src/flows/service.ts': [
     '使用者的页面、收件箱和中枢自己推进；给角色的只有拒绝的话（算法写好，只说它自己）和 doc.ts 的两样',
@@ -528,6 +533,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 3,
     },
   ],
+  'hub/src/wake/entry-notices.ts': [
+    '只算要不要叫总入口，通知里没有内容',
+    { flowRun: 1, getTask: 1 },
+  ],
   'hub/src/wake/flow-turns.ts': [
     '只算轮到谁，不交给角色',
     { getTask: 1, listTasks: 1, pickupOverdueRounds: 2, taskRound: 3 },
@@ -547,7 +556,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskRound: 6,
     },
   ],
-  'hub/src/wake/state.ts': [HUB, { chats: 2, eventsAfter: 1, listTasks: 1, taskRound: 2 }],
+  'hub/src/wake/state.ts': [
+    HUB,
+    { chats: 2, eventsAfter: 1, flowRun: 1, listTasks: 1, taskRound: 2 },
+  ],
   'hub/src/worker-report/routes.ts': ['读请求体之前先过 canSeeTask', { roleTaskLookup: 1 }],
 }
 

@@ -15,7 +15,6 @@ import {
   type YAMLSeq,
 } from 'yaml'
 import { inspectConfigSubdir, readRegularFile } from './deliverables/load.ts'
-import { DEFAULT_DELIVERABLE_NAME } from './ledger/task.ts'
 import { workspaceRefsSync } from './principals/load.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
 import {
@@ -35,6 +34,9 @@ import {
  */
 
 export const WORKSPACE_FILE_MAX_BYTES = 64 * 1024
+
+/** 保存总入口时写的：升级前的 `deliverable` 只读不写。 */
+export type WorkspaceEntryNext = Omit<WorkspaceEntry, 'deliverable'>
 
 export interface WorkspaceEntryRead {
   /** 文件名，带后缀。 */
@@ -234,10 +236,10 @@ function editItem(
   return text.slice(0, value.range[0]) + put + text.slice(value.range[1])
 }
 
-const KEYS = ['role', 'can_send_to', 'deliverable', 'playbook', 'paused'] as const
+const KEYS = ['role', 'can_send_to', 'playbook', 'paused'] as const
 
 /** `now` 是读出来的 `entry`。 */
-function edited(text: string, now: unknown, next: WorkspaceEntry | null): string | null {
+function edited(text: string, now: unknown, next: WorkspaceEntryNext | null): string | null {
   const at = locate(text)
   if (at === null) return null
   const { root, pair } = at
@@ -262,14 +264,13 @@ function edited(text: string, now: unknown, next: WorkspaceEntry | null): string
 }
 
 /** 没写的按缺省补上：写着缺省和没写是一回事，改回缺省时改值、不删那一行，行尾的注释就留得住。 */
-const filled = (e: WorkspaceEntry): WorkspaceEntry => ({
+const filled = (e: WorkspaceEntryNext): WorkspaceEntryNext => ({
   ...e,
-  deliverable: e.deliverable ?? DEFAULT_DELIVERABLE_NAME,
   paused: e.paused === true,
 })
 /** 名单不分先后。 */
-const sameEntry = (a: WorkspaceEntry, b: WorkspaceEntry): boolean => {
-  const of = (e: WorkspaceEntry) => ({ ...filled(e), can_send_to: e.can_send_to?.toSorted() })
+const sameEntry = (a: WorkspaceEntryNext, b: WorkspaceEntryNext): boolean => {
+  const of = (e: WorkspaceEntryNext) => ({ ...filled(e), can_send_to: e.can_send_to?.toSorted() })
   return isDeepStrictEqual(of(a), of(b))
 }
 function valuesOf(text: string): Record<string, unknown> | null {
@@ -289,15 +290,31 @@ function marksOf(text: string): string[] {
 }
 
 const commentsIn = (text: string) => marksOf(text).filter((w) => w.startsWith('#'))
+const others = (o: Record<string, unknown>) => Object.entries(o).filter(([k]) => k !== 'entry')
+/** 拿掉升级前写的 `deliverable`，连同它自己的注释；拿不干净返回 null。 */
+function withoutDeliverable(text: string, before: Record<string, unknown>): string | null {
+  const { deliverable, ...kept } = before.entry as Record<string, unknown>
+  const out = editItem(text, 'deliverable', deliverable, undefined)
+  const after = out === null ? null : valuesOf(out)
+  return after !== null &&
+    isDeepStrictEqual(others(before), others(after)) &&
+    isDeepStrictEqual(after.entry, kept)
+    ? out
+    : null
+}
 
 /**
  * 把 `entry` 改成 `next`（null 是拿掉），返回改好的全文。改完逐项核对过：别的键和次序没变，`entry` 恰好是
  * 要写的、或真的没有了；核不过、或文件的写法认不出来，返回 null。
  */
-export function editWorkspaceEntry(text: string, next: WorkspaceEntry | null): string | null {
+export function editWorkspaceEntry(text: string, next: WorkspaceEntryNext | null): string | null {
   const before = valuesOf(text)
   if (before === null) return null
   const current = workspaceEntry.safeParse(before.entry)
+  if (next !== null && current.success && current.data.deliverable !== undefined) {
+    const bare = withoutDeliverable(text, before)
+    return bare === null ? null : editWorkspaceEntry(bare, next)
+  }
   if (next !== null && current.success && sameEntry(current.data, next)) return text
   const out = edited(text, before.entry, next)
   // 总入口还在的，注释和特殊写法一个都不能少；取消、换掉别的东西是整段拿走。
@@ -311,8 +328,7 @@ export function editWorkspaceEntry(text: string, next: WorkspaceEntry | null): s
   const after = out === null ? null : valuesOf(out)
   if (out === null || after === null) return null
   const wrote = workspaceEntry.safeParse(after.entry)
-  const rest = (o: Record<string, unknown>) => Object.entries(o).filter(([k]) => k !== 'entry')
-  if (!isDeepStrictEqual(rest(before), rest(after))) return null
+  if (!isDeepStrictEqual(others(before), others(after))) return null
   const same =
     next === null ? !Object.hasOwn(after, 'entry') : wrote.success && sameEntry(wrote.data, next)
   return same ? out : null
@@ -412,12 +428,12 @@ export function editWorkspaceItem(text: string, edit: WorkspaceItemEdit): string
   )
     return null
   const { section, item, next } = edit
-  const others = (o: Record<string, unknown>) => {
+  const split = (o: Record<string, unknown>) => {
     const { [section]: own, ...rest } = o
     const items = own !== null && typeof own === 'object' ? Object.entries(own) : []
     return [Object.entries(rest), items.filter(([key]) => key !== item)]
   }
-  if (!isDeepStrictEqual(others(before), others(after))) return null
+  if (!isDeepStrictEqual(split(before), split(after))) return null
   const wrote = (after[section] as Record<string, unknown> | null | undefined)?.[item]
   return isDeepStrictEqual(wrote, next === null ? undefined : next) ? out : null
 }

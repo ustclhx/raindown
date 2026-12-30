@@ -149,7 +149,7 @@ for (const [name, make] of Object.entries(subjects)) {
           await saveEntry(s.entry, ENTRY_WS, {
             role: 'demo-bot',
             can_send_to: ['aa', 'bb'],
-            deliverable: null,
+            playbook: null,
             paused: false,
           }),
         )
@@ -625,7 +625,7 @@ for (const [name, make] of Object.entries(subjects)) {
         await saveEntry(s.entry, ENTRY_WS, {
           role: 'demo-bot',
           can_send_to: null,
-          deliverable: null,
+          playbook: null,
           paused: false,
         }),
       )
@@ -1006,13 +1006,13 @@ for (const [name, make] of Object.entries(subjects)) {
       const compose = async () => must(await s.chat.compose({ workspace: ENTRY_WS }))
       expect(await compose()).toMatchObject({ default_to: null, entry: null })
       const save = (role: string | null, paused = false) =>
-        saveEntry(s.entry, ENTRY_WS, { role, can_send_to: null, deliverable: null, paused })
+        saveEntry(s.entry, ENTRY_WS, { role, can_send_to: null, playbook: null, paused })
       expect(codeOf(await save('aa'))).toBe('invalid_arguments')
       expect(await compose()).toMatchObject({ entry: null })
       must(await save('demo-bot'))
       expect(await compose()).toMatchObject({
         default_to: 'demo-bot',
-        entry: { role: 'demo-bot', deliverable: 'general', paused: false, problem: null },
+        entry: { role: 'demo-bot', playbook: null, paused: false, problem: null },
       })
       const names = (await compose()).recipients
       expect(names.filter((r) => r.is_entry).map((r) => r.id)).toEqual(['demo-bot'])
@@ -1026,7 +1026,7 @@ for (const [name, make] of Object.entries(subjects)) {
     test('暂停以后：不再默认选它；手动发给它照普通 bot 处理，取走的那一包也不能再派', async () => {
       const s = await start()
       const { chat_id, pack } = await s.withEntry('核对退款')
-      const pause = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: true }
+      const pause = { role: 'demo-bot', can_send_to: null, playbook: null, paused: true }
       must(await saveEntry(s.entry, ENTRY_WS, pause))
       const compose = async () => must(await s.chat.compose({ workspace: ENTRY_WS, chat_id }))
       expect((await compose()).default_to).toBeNull()
@@ -1049,7 +1049,7 @@ for (const [name, make] of Object.entries(subjects)) {
       const { leftover } = CHAT_FAKE.workspaces
       expect(await s.entry.setting(leftover)).toBeNull()
       expect(await s.entry.leftover(leftover)).toBe('index.ts')
-      const setting = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: false }
+      const setting = { role: 'demo-bot', can_send_to: null, playbook: null, paused: false }
       must(await saveEntry(s.entry, leftover, setting))
       expect(await s.entry.leftover(leftover)).toBeNull()
       expect(await s.entry.leftover(ENTRY_WS)).toBeNull()
@@ -1260,7 +1260,7 @@ for (const [name, make] of Object.entries(subjects)) {
         assignee: 'aa',
         basis: { kind: 'relayed', entry: 'demo-bot' },
       })
-      const paused = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: true }
+      const paused = { role: 'demo-bot', can_send_to: null, playbook: null, paused: true }
       must(await saveEntry(s.entry, ENTRY_WS, paused))
       expect(codeOf(await relay('demo-bot', 'aa'))).toBe('not_entry')
     })
@@ -1270,7 +1270,7 @@ for (const [name, make] of Object.entries(subjects)) {
       await s.withEntry('你好')
       const relay = (key: string, assignee = 'aa') =>
         s.bot.relay('demo-bot', ENTRY_WS, { assignee, goal: '补日报', key })
-      const setting = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: false }
+      const setting = { role: 'demo-bot', can_send_to: null, playbook: null, paused: false }
       must(await saveEntry(s.entry, ENTRY_WS, setting))
       const made: TaskView[] = []
       for (let i = 1; i <= ENTRY_DAILY_RELAYED_MAX; i++) made.push(must(await relay(`r-${i}`)))

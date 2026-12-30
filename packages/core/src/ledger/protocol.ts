@@ -186,7 +186,7 @@ export const HEADERS = {
  * 角色客户端与中枢约定的版本。本机连接（`raindown mcp --role`）是使用者的工具起的进程，中枢升级后它还连着：
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，旧进程收不到的除外（新客户端在请求里写明要才给的项，如
- * `roleListTasksRequest` 的 `chats`、`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
+ * `roleListTasksRequest` 的 `chats`、`runs`，`chatClaimRequest` 的 `rule`、对话回话里的 `tasks`）；由 `core/test/role-protocol.test.ts` 检查。
  */
 export const ROLE_CLIENT_PROTOCOL = '9'
 
@@ -1220,10 +1220,13 @@ export const roleListTasksQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(ROLE_LIST_LIMIT_MAX).default(ROLE_LIST_LIMIT_DEFAULT),
 })
 /**
- * 角色客户端发来的列表查询。`chats` 是它写明收得懂返回里的 `chats` 一项（有几轮对话在等），由客户端自己带上，不列给
- * bot。没带的照旧一字不差：升级前就开着的本机会话读不懂多出来的项，会把整份清单当成失败。
+ * 角色客户端发来的列表查询。`chats` 是它写明收得懂返回里的 `chats` 一项（有几轮对话在等），`runs` 是收得懂总入口的
+ * `runs`、`playbooks` 两项，都由客户端自己带上，不列给 bot。没带的照旧一字不差：升级前就开着的本机会话读不懂多出来的项，会把整份清单当成失败。
  */
-export const roleListTasksRequest = roleListTasksQuery.extend({ chats: queryFlag.optional() })
+export const roleListTasksRequest = roleListTasksQuery.extend({
+  chats: queryFlag.optional(),
+  runs: queryFlag.optional(),
+})
 export type RoleListTasksQuery = z.infer<typeof roleListTasksRequest>
 
 /** 阶段与"是不是自动完成的"只在读取时附加，不进入任务投影。 */

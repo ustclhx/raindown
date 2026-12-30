@@ -8,6 +8,7 @@ import type {
   ChatRequeue,
   EntryAction,
   EntryPack,
+  KnowledgeSnapshot,
   Result,
   SubmissionView,
   TaskStage,
@@ -273,16 +274,17 @@ export type EntryProblem =
   | 'not_in_project'
   | 'no_task_create'
   | 'reads_external'
-  | 'deliverable_missing'
+  | 'playbook_unusable'
 
 export interface EntrySetting {
   role: string
   name: string
   /** null 是这个项目里全部在用的。 */
   can_send_to: string[] | null
-  deliverable: string
+  /** 派出的活按哪一页做法；null 是自带的通用约定。 */
+  playbook: string | null
   paused: boolean
-  /** 不为空就按没有总入口处理；`message` 直接显示。 */
+  /** `playbook_unusable` 只是派不了活，别的照常；其余的按没有总入口处理。`message` 直接显示。 */
   problem: { code: EntryProblem; message: string } | null
   /** 今天从对话里派了几张、在别处交代了几张。 */
   today: { chat: number; relayed: number }
@@ -298,7 +300,8 @@ export interface EntryInput {
   /** null 是取消总入口，其余几项不看。 */
   role: string | null
   can_send_to: string[] | null
-  deliverable: string | null
+  /** 只能是开普通任务的页；null 是自带的通用约定。 */
+  playbook: string | null
   paused: boolean
 }
 
@@ -310,10 +313,11 @@ export interface RouteOutcome {
 
 export interface EntryService {
   /**
-   * 此刻能用的总入口是谁、从对话起的任务用哪份约定；没设、暂停、不合格都是 null。同步现读：领取时写不写成
-   * 总入口的一轮、默认发给谁，都要和写入在同一段里判。
+   * 此刻能用的总入口是谁、派出的活按哪一页做法；没设、暂停、不合格都是 null。同步现读：领取时写不写成
+   * 总入口的一轮、默认发给谁，都要和写入在同一段里判。`page` 为 null 是自带的通用约定；写着的那一样用不了时
+   * 是失败，角色仍是总入口，只是派不了活。
    */
-  usable(workspace: string): { role: string; deliverable: string } | null
+  usable(workspace: string): { role: string; page: Result<string | null> } | null
   /** 没设返回 null；不合格的照样返回，`problem` 写原因。 */
   setting(workspace: string): Promise<EntrySetting | null>
   /**
@@ -348,15 +352,18 @@ export interface EntryService {
     actions: EntryAction[],
   ): Promise<Result<(at: number) => Result<RouteOutcome>>>
   /**
-   * 口头建单，三步按这个次序，都在写入那个同步段里：
-   * 1. `mayCreate`：此刻是不是总入口、在不在名单、对方接不接得了（`checkAssignee`）；通过时给出要用的约定；
-   * 2. 按整个请求认重发号：相同的返回原来那张，不同的是 `idempotency_conflict`；
-   * 3. 真要新建了才 `quotaLeft`：今天到数了是 `dispatch_limit`。所以到数以后，原样重发仍拿得回原来那张。
+   * 口头建任务，按这个次序。1、2 每次等待以后都重来一遍，3、4 在写入那个同步段里核：
+   * 1. `mayCreate`：此刻是不是总入口；通过时给出没写做法时按哪一页，和 `usable` 的 `page` 一样；
+   * 2. 按整个请求认重发号：相同的返回原来那次，不同的一律 `idempotency_conflict`；
+   * 3. 真要新建的：`mayAssign` 指给的人在不在名单、接不接得了；填了做法的，`mayOpen` 这一页有没有指定给它用
+   *    （没指定的和不存在的同一句），`mayGive` 用到的人（含候补）是不是都在名单里；
+   * 4. `quotaLeft`：今天到数了是 `dispatch_limit`。
    */
-  mayCreate(
-    caller: RoleCaller,
-    workspace: string,
-    assignee: string,
-  ): Result<{ deliverable: string }>
+  mayCreate(caller: RoleCaller, workspace: string): Result<{ page: Result<string | null> }>
+  mayAssign(role: string, workspace: string, assignee: string): Result<null>
+  /** 这一页最近一次从没有到有的时刻，给 `mayOpen` 用；要读历史，所以单独一步。 */
+  pageAdded(snapshot: KnowledgeSnapshot, page: string): Promise<Result<number | null>>
+  mayOpen(workspace: string, page: string, added: number | null): Result<null>
+  mayGive(role: string, workspace: string, people: readonly string[]): Result<null>
   quotaLeft(workspace: string, at: number): Result<null>
 }

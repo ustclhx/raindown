@@ -14,7 +14,9 @@ import {
   FLOW_SEATS_PER_DAY,
   FLOW_UNREADABLE,
   type FlowDecision,
+  type FlowDefinition,
   type FlowPause,
+  type FlowStartedBy,
   fail,
   flowAsk,
   flowDecision,
@@ -123,8 +125,16 @@ export interface FlowInboxItem {
 export interface FlowRuntime {
   service: FlowService
   startRun: FlowService['startRun']
-  /** 这个项目里这个号（存下来的样子）开过的那一次；没有是 null。 */
-  startedWith(workspace: string, key: string): PriorStart | null
+  /** 这个项目里这个号（存下来的样子）开过的那一次，项目为 null 是所有项目里；没有是 null。 */
+  startedWith(workspace: string | null, key: string): PriorStart | null
+  /** 总入口此刻真能用这一页开工：和 `startRun` 新开时核的是同一套。同步。 */
+  entryCanStart(i: {
+    snap: KnowledgeSnapshot
+    added: number | null
+    workspace: string
+    page: string
+    allow: (people: readonly string[]) => Result<null>
+  }): boolean
   /** 该自己开始而没开成的记一条；同一个计划时刻已经记过没开成的，返回原来那条。 */
   recordMissed(missed: RunMissed): Result<{ seq: number }>
   /** 这一页在这个项目用到的全部人，含候补；开成普通任务的页是它写的那个岗位。 */
@@ -189,6 +199,8 @@ function noProject(home: string, workspace: string): Result<never> | null {
 interface Plan extends Omit<StartPreview, 'blocked'> {
   pinned: Result<RunPinned>
   switches: Partial<PlaybookSwitch>
+  /** 用到的全部人，含候补。 */
+  people: readonly string[]
 }
 
 /** 自己开始的没有人写话，由中枢照固定的句式写。 */
@@ -419,6 +431,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       seen,
       ...staffed,
       switches: items.playbooks[page] ?? {},
+      people: used,
       pinned,
     })
   }
@@ -435,21 +448,89 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const snap = await knowledge.take()
     const plan = planNow(snap, workspace, page, peopleNow(), { kind: 'user' }, now())
     if (!plan.ok) return plan
-    const { pinned, switches: _switches, ...shown } = plan.data
+    const { pinned, switches: _switches, people: _people, ...shown } = plan.data
     return ok({ ...shown, blocked: pinned.ok ? null : pinned.error.message })
   }
 
   const startedWith: FlowRuntime['startedWith'] = (workspace, key) => {
     const prior = ledger
       .eventsByPayload('flow.started', 'key', key)
-      .find((e): e is EventOf<'flow.started'> => e.workspace === workspace)?.payload
+      .find((e): e is EventOf<'flow.started'> => workspace === null || e.workspace === workspace)
     return prior === undefined
       ? null
       : {
-          ...{ run_id: prior.run_id, page: prior.flow_id, ask: prior.ask },
-          ...('seen' in prior ? { seen: prior.seen } : {}),
+          ...{ run_id: prior.payload.run_id, workspace: prior.workspace as string },
+          ...{ page: prior.payload.flow_id, ask: prior.payload.ask },
+          ...('seen' in prior.payload ? { seen: prior.payload.seen } : {}),
         }
   }
+
+  /** 新开一次还差什么：和重发无关的都在这里核，开工和列能用的做法用同一套。同步，之后到写入没有等待。 */
+  function openable(i: {
+    snap: KnowledgeSnapshot
+    /** 这一页最近一次从没有到有的时刻；本人开的用不着。 */
+    added: number | null
+    workspace: string
+    page: string
+    by: FlowStartedBy['kind']
+    ask: string
+    seen?: string | undefined
+    allow?: (people: readonly string[]) => Result<null>
+    people: People
+    at: number
+  }): Result<{ definition: FlowDefinition; pinned: RunPinned; seen: string }> {
+    const { workspace, page, by, at } = i
+    const creator: KnowledgeCreator =
+      by === 'entry' ? { kind: 'role', workspaces: [] } : { kind: 'user' }
+    const planned = planNow(i.snap, workspace, page, i.people, creator, at)
+    if (!planned.ok) return planned
+    const { graph, definition, problems, pinned, switches, seen } = planned.data
+    if (i.seen !== undefined && i.seen !== seen)
+      return fail(
+        'failure',
+        'flow_changed',
+        '做法、必读页、规范或岗位刚才变了，请看过现在的样子再开始',
+      )
+    if (by === 'entry' && !switchedOn(switches.entry, i.added))
+      return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有让总入口用`)
+    const allowed = i.allow?.(planned.data.people)
+    if (allowed?.ok === false) return allowed
+    if (by === 'every') {
+      if (graph.every === null || !switchedOn(switches.auto, i.added))
+        return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有打开自己开始`)
+      if (ledger.flowRuns({ workspace, state: 'running' }).some((r) => r.flow_id === page))
+        return fail('failure', 'flow_running', '上一次还没走完，没有再开')
+    }
+    if (definition !== null && problems.length === 0 && pinned.ok)
+      problems.push(...askProblems({ definition, pinned: pinned.data, workspace }, i.ask))
+    if (definition === null || problems.length > 0)
+      return fail(
+        'failure',
+        'invalid_flow',
+        `有要先处理的地方，没有开始：${problems.map((p) => p.message).join('；')}`,
+        { problems },
+      )
+    if (!pinned.ok) return pinned
+    if (ledger.flowRuns({ workspace, state: 'running' }).length >= FLOW_RUNS_PER_WORKSPACE)
+      return fail(
+        'failure',
+        'flow_limit',
+        `这个项目已经有 ${FLOW_RUNS_PER_WORKSPACE} 次在跑，等一次结束再开`,
+      )
+    const day = (n: number) => new Date(startOfLocalDay(at, n)).toISOString()
+    const used = ledger.flowSeatsBetween(workspace, day(0), day(1))
+    const seats = flowSeats(definition)
+    if (used + seats > FLOW_SEATS_PER_DAY)
+      return fail(
+        'failure',
+        'flow_limit',
+        `这个项目今天已经开了 ${used} 份活，这次要 ${seats} 份，超过一天 ${FLOW_SEATS_PER_DAY} 份了，明天再开`,
+      )
+    return ok({ definition, pinned: pinned.data, seen })
+  }
+
+  const entryCanStart: FlowRuntime['entryCanStart'] = (i) =>
+    openable({ ...i, by: 'entry', ask: '', people: peopleNow(), at: now() }).ok
 
   const startRun: FlowService['startRun'] = async (input) => {
     const { workspace, page, by } = input
@@ -470,8 +551,11 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const none = noProject(home, workspace)
     if (none !== null) return none
     const again = (): Result<{ run_id: string; created: boolean }> | null => {
-      const prior = startedWith(workspace, key)
-      if (prior !== null) return sameStart(prior, { page, ask, seen })
+      const still = 'still' in input ? input.still() : ok(null)
+      if (!still.ok) return still
+      // 总入口的号不分项目。
+      const prior = startedWith(by.kind === 'entry' ? null : workspace, key)
+      if (prior !== null) return sameStart(prior, { workspace, page, ask, seen })
       return ledger.findTaskByIdempotencyKey(key) === null
         ? null
         : fail('failure', 'idempotency_conflict', '这个重发号已经建过一张任务，没有开', {
@@ -482,7 +566,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     if (early !== null) return early
     const snap = await knowledge.take()
     const added = by.kind === 'user' ? ok(null) : await addedAt(snap, page)
-    if (!added.ok) return fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
+    if (!added.ok) return again() ?? fail('retryable', 'hub_busy', PLAYBOOK_UNAVAILABLE_MESSAGE)
     // 等的时候可能同一个请求又来了一次、岗位和角色也可能改了：全部在写之前这一段里核。
     const run_id = newRunId()
     return ledger.withTaskSnapshot<{ run_id: string; created: boolean }>(run_id, (task, tx) => {
@@ -490,50 +574,12 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       if (late !== null) return late
       const at = task.now
       const people = peopleNow()
-      const creator: KnowledgeCreator =
-        by.kind === 'entry' ? { kind: 'role', workspaces: [] } : { kind: 'user' }
-      const planned = planNow(snap, workspace, page, people, creator, at)
-      if (!planned.ok) return planned
-      const { graph, definition, problems, pinned, switches } = planned.data
-      if (seen !== undefined && seen !== planned.data.seen)
-        return fail(
-          'failure',
-          'flow_changed',
-          '做法、必读页、规范或岗位刚才变了，请看过现在的样子再开始',
-        )
-      if (by.kind === 'entry' && !switchedOn(switches.entry, added.data))
-        return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有让总入口用`)
-      if (by.kind === 'every') {
-        if (graph.every === null || !switchedOn(switches.auto, added.data))
-          return fail('failure', 'flow_changed', `做法 ${page} 在这个项目没有打开自己开始`)
-        if (ledger.flowRuns({ workspace, state: 'running' }).some((r) => r.flow_id === page))
-          return fail('failure', 'flow_running', '上一次还没走完，没有再开')
-      }
-      if (definition !== null && problems.length === 0 && pinned.ok)
-        problems.push(...askProblems({ definition, pinned: pinned.data, workspace }, ask))
-      if (definition === null || problems.length > 0)
-        return fail(
-          'failure',
-          'invalid_flow',
-          `有要先处理的地方，没有开始：${problems.map((p) => p.message).join('；')}`,
-          { problems },
-        )
-      if (!pinned.ok) return pinned
-      if (ledger.flowRuns({ workspace, state: 'running' }).length >= FLOW_RUNS_PER_WORKSPACE)
-        return fail(
-          'failure',
-          'flow_limit',
-          `这个项目已经有 ${FLOW_RUNS_PER_WORKSPACE} 次在跑，等一次结束再开`,
-        )
-      const day = (n: number) => new Date(startOfLocalDay(at, n)).toISOString()
-      const used = ledger.flowSeatsBetween(workspace, day(0), day(1))
-      const seats = flowSeats(definition)
-      if (used + seats > FLOW_SEATS_PER_DAY)
-        return fail(
-          'failure',
-          'flow_limit',
-          `这个项目今天已经开了 ${used} 份活，这次要 ${seats} 份，超过一天 ${FLOW_SEATS_PER_DAY} 份了，明天再开`,
-        )
+      const open = openable({
+        ...{ snap, added: added.data, workspace, page, by: by.kind, ask, seen, people, at },
+        ...('allow' in input ? { allow: input.allow } : {}),
+      })
+      if (!open.ok) return open
+      const { definition, pinned } = open.data
       tx.append(
         [
           {
@@ -544,9 +590,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
               flow_id: page,
               version: flowVersionOf(definition),
               definition,
-              pinned: pinned.data,
+              pinned,
               by,
-              seen: planned.data.seen,
+              seen: open.data.seen,
               ask,
               key,
             },
@@ -1049,6 +1095,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     service,
     startRun,
     startedWith,
+    entryCanStart,
     recordMissed,
     runPeople,
     hooks,

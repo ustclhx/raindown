@@ -23,6 +23,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     [1, '规范复核交了就自动结束'],
   "hub/src/ledger/basis-checks.ts: if (basis.kind === 'norm_review') return reviewProblem(p, basis)":
     [1, '规范复核建单时核对它核的是哪份结果'],
+  "hub/src/delivery/service.ts: const byPage = basis?.kind === 'relayed' && basis.by_page === true":
+    [1, '同一个重发号：分清总入口原来填的是做法，还是指给人、按默认那一页'],
   "hub/src/ledger/norm-reviews.ts: if (p.basis?.kind === 'flow' || p.basis?.kind === 'norm_review') return []":
     [1, '工作流的步骤和复核自己不开复核'],
   "hub/src/ledger/norm-reviews.ts: p.basis?.kind !== 'flow' && unclearNorms(p.knowledge).length > 0":
