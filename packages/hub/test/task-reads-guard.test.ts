@@ -310,7 +310,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskRound: 1,
     },
   ],
-  'hub/src/flows/view.ts': [OWNER, { latestTaskEvent: 1, taskEvents: 1, taskSubmissions: 1 }],
+  'hub/src/flows/view.ts': [
+    OWNER,
+    { latestTaskEvent: 1, taskEvents: 1, taskSubmissions: 1, taskClaims: 1 },
+  ],
   'hub/src/inbox/reactor.ts': [
     OWNER,
     {
@@ -515,6 +518,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 1,
     },
   ],
+  'hub/src/ui/project-playbooks.ts': [OWNER, { listInboxItems: 1 }],
+  'hub/src/ui/run-facts.ts': [OWNER, { getTask: 1, listSuggestions: 1, flowTasks: 1 }],
   'hub/src/ui/source-routes.tsx': [OWNER, { chats: 1, listSuggestions: 2 }],
   'hub/src/ui/source-views.tsx': [OWNER, { chats: 1 }],
   'hub/src/ui/suggestion-routes.tsx': [OWNER, { getSuggestion: 7, listSuggestions: 1 }],

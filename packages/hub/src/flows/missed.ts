@@ -33,6 +33,7 @@ export interface FlowMissedItem {
   body: string
 }
 export const MISSED_REF = 'every:'
+export const missedRef = (workspace: string, page: string) => `${MISSED_REF}${workspace}:${page}`
 
 export function missedItem({ seq, workspace, payload }: Missed): FlowMissedItem {
   const { page, planned, reason } = payload
@@ -41,7 +42,7 @@ export function missedItem({ seq, workspace, payload }: Missed): FlowMissedItem 
     item_id: `flow.missed.${seq}`,
     source_seq: seq,
     workspace: ref,
-    source_ref: `${MISSED_REF}${ref}:${page}`,
+    source_ref: missedRef(ref, page),
     title: `[${ref}] 该自己开始的没开成：${page}`,
     body: [
       '来源：工作流',

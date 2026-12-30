@@ -1,12 +1,12 @@
 import {
   BRIEF_OBSERVATIONS_MAX,
   blocksWithoutAnswer,
-  CHECKERS,
   checkAssignee,
   DECISION_TEXT_MAX,
   EVIDENCE_ACK_TEXT,
   type EvidenceAck,
   evidenceOutcomeText,
+  fail,
   fixedRoleOnly,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
@@ -17,7 +17,6 @@ import {
   type KnowledgeSnapshot,
   knowledgeEntryIds,
   knowledgeSnapshots,
-  listDeliverables,
   listPrincipals,
   localDate,
   MISCONFIGURED_TEXT,
@@ -91,11 +90,21 @@ import {
   sheetRequestFromForm,
   TOO_LARGE,
 } from './forms.ts'
-import { brokenPlaybooks, entryTitle, playbooksFor } from './knowledge-pages.ts'
+import { brokenPlaybooks, entryTitle, playbookOk, playbooksFor } from './knowledge-pages.ts'
 import { entryWorkspace, readKbSnapshot } from './knowledge-read.ts'
-import { type NewTaskModel, NewTaskPage, playbookIn, playbookValue } from './new-task-views.tsx'
+import {
+  GENERAL,
+  type NewTaskModel,
+  NewTaskPage,
+  playbookIn,
+  playbookValue,
+  type RunChoice,
+  seenIn,
+} from './new-task-views.tsx'
 import { normLinks } from './norm-links.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
+import { confirmField, stepOrder, stepWho } from './playbook-steps.ts'
+import { previewLacks, usableIn } from './playbook-use.ts'
 import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
@@ -163,7 +172,7 @@ export interface TaskPagesDeps {
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
   /** 工作流里的一步链接到那次运行（add-flows D12）；没接上时不给链接。 */
-  flows?: Pick<FlowService, 'stepOf' | 'waitingRuns' | 'waitingForYou'>
+  flows?: Pick<FlowService, 'stepOf' | 'waitingRuns' | 'waitingForYou' | 'preview'>
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
   signOffStatus?: PlatformSignOffReader
   /** 看板：从清单里签收、退回后回到清单（redesign-web-ui D5）。 */
@@ -183,6 +192,7 @@ function evidenceAckOf(form: FormValues): EvidenceAck {
 /** 网页建任务表单认得的项（D6：带 `trial` 或其他不认识的项一律按未知字段拒绝，不建任务）。 */
 const CREATE_FORM_FIELDS = new Set([
   '_key',
+  '_seen',
   'workspace',
   'goal',
   'deliverable',
@@ -193,6 +203,14 @@ const CREATE_FORM_FIELDS = new Set([
   'sign_off',
   'skills',
 ])
+/** 开成一次运行时带不进去的几样，在页面上叫什么。 */
+const RUN_CANNOT: Record<string, string> = {
+  assignee: '指给谁',
+  skills: '另外要参考的技能',
+  context: '参考资料',
+  parent: '上级任务',
+  owner_sign_off: '我要亲自看',
+}
 /** 换手表单认得的项。 */
 const HANDOFF_FORM_FIELDS = new Set([
   'mode',
@@ -338,28 +356,58 @@ export function mountTaskPages(
       .join('、')
   }
 
+  /**
+   * 会开成一次运行的做法，和它在每个能用的项目里的样子；写坏的另外列。选着的那一个组合，步骤、人和版本都取自同一份预览。
+   */
+  const runChoices = async (
+    know: KnowledgeSnapshot,
+    refs: readonly string[],
+    names: ReadonlyMap<string, string>,
+    picked: string,
+  ): Promise<RunChoice[]> => {
+    const { flows } = deps
+    if (know.state !== 'ok' || flows === undefined) return []
+    const all = [...know.skills.values()].map(async (skill): Promise<RunChoice[]> => {
+      const listed = playbookOk(know, skill.name) ? skill.run?.graph : null
+      if (listed == null) return []
+      const at = await Promise.all(
+        usableIn(know, skill.name, refs).map(async (workspace) => ({
+          workspace,
+          preview: await flows.preview(workspace, skill.name),
+        })),
+      )
+      const now = at.find((x) => x.workspace === picked)?.preview
+      const graph = now?.ok ? now.data.graph : listed
+      const steps = stepOrder(graph)
+      return [
+        {
+          name: skill.name,
+          description: skill.pin?.description ?? skill.name,
+          steps: steps.map((s) => ({ id: s.id, title: s.goal, who: stepWho(s) })),
+          copies: steps.reduce((n, s) => n + s.copies, 0),
+          confirm: confirmField(graph),
+          at: at.map(({ workspace, preview }) => ({
+            workspace,
+            posts: preview.ok
+              ? preview.data.posts.map(({ post, who }) => ({
+                  post,
+                  who: who.map((id) => names.get(id) || id),
+                }))
+              : [],
+            missing: previewLacks(preview),
+            seen: preview.ok ? preview.data.seen : null,
+          })),
+        },
+      ]
+    })
+    return (await Promise.all(all)).flat()
+  }
+
   const newTaskModel = async (
     values: NewTaskModel['values'],
     error: PageError | null = null,
     submitted = false,
   ): Promise<NewTaskModel> => {
-    const listed = listDeliverables(deps.home, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    })
-    const deliverables = listed.entries.flatMap((e) =>
-      e.name === 'general'
-        ? [
-            {
-              name: e.name,
-              title: e.title,
-              version: e.version,
-              // 没勾"我要亲自看"时，用这份约定的任务也要你看（约定里写了要你签收）。
-              human_confirm: signOffReason({ owner_sign_off: false }, { spec: e.spec }) !== null,
-            },
-          ]
-        : [],
-    )
     const projects = await projectNames()
     const { roles, unread } = await roleContext()
     // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的标“已设为收通知”。
@@ -396,14 +444,10 @@ export function mountTaskPages(
           titleOf,
         }),
       ),
+      runs: hideDeep(await runChoices(know, projects.refs, namesOf(roles), values.workspace)),
       playbooks_broken: hideDeep(brokenPlaybooks(know)),
       role_names: namesOf(roles),
       skills: hideDeep(skills),
-      deliverables: hideDeep(deliverables),
-      deliverables_unread: {
-        files: [],
-        all: false,
-      },
       assignees: hideDeep(assignees),
       roles_unread: unread,
       values: hideDeep(values),
@@ -421,7 +465,7 @@ export function mountTaskPages(
       // 没指定项目时预选第一个，和浏览器原本的默认一致；从做法页来的预选那一页，否则预选 general。
       workspace: c.req.query('workspace') ?? GLOBAL_REF,
       goal: '',
-      deliverable: playbook ? playbookValue(playbook) : 'general',
+      deliverable: playbook ? playbookValue(playbook) : GENERAL,
       context: '',
       parent: c.req.query('parent') ?? '',
       assignee: '',
@@ -1149,6 +1193,7 @@ export function mountTaskPages(
     path: string,
     max: number,
     handler: (c: Context, form: FormValues) => Promise<Response> | Response,
+    maxParts?: number,
   ) =>
     app.post(path, async (c) => {
       if (!gate.sameOrigin(c)) {
@@ -1159,7 +1204,7 @@ export function mountTaskPages(
         })
       }
       if (!gate.authed(c)) return gate.login(c)
-      const form = await readLimitedForm(c, max)
+      const form = await readLimitedForm(c, max, maxParts)
       if (!form.ok) {
         const tooLarge =
           (form.error.details as { reason?: string } | undefined)?.reason === TOO_LARGE
@@ -1305,11 +1350,11 @@ export function mountTaskPages(
     }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
-    // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口的缺省约定 general 上。
+    // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口缺省的“通用”上。
     const missing = [
       ...(values.workspace.trim() ? [] : ['请选择项目']),
       ...(values.goal.trim() ? [] : ['请填写目标']),
-      ...(values.deliverable.trim() ? [] : ['请选一页做法或交付约定']),
+      ...(values.deliverable.trim() ? [] : ['请选一页做法']),
     ]
     if (missing.length > 0) {
       const model = await newTaskModel(
@@ -1320,25 +1365,44 @@ export function mountTaskPages(
       return gate.page(c, <NewTaskPage model={model} />, 400)
     }
     const playbook = playbookIn(values.deliverable)
-    const r = await deps.delivery.createTask(
-      {
-        workspace: values.workspace,
-        goal: values.goal,
-        ...(playbook === null ? {} : { playbook }),
-        ...(context.length > 0 ? { context } : {}),
-        ...(values.parent ? { parent: values.parent } : {}),
-        // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。
-        ...(values.assignee ? { assignee: values.assignee } : {}),
-        // 只读（D14）：本人手建的只读任务，与命令行 --readonly 同一个字段。
-        ...(values.readonly ? { readonly: true } : {}),
-        // 要不要你亲自看（add-auto-accept D2）：缺省不用，检查都通过就自动完成。
-        ...(values.sign_off ? { owner_sign_off: true } : {}),
-        // 技能：建任务时由服务固定当时的版本；个数上限与是否存在由服务核对。
-        ...(values.skills.length > 0 ? { skills: values.skills } : {}),
-        ...(key ? { idempotency_key: key } : {}),
-      },
-      { caller: USER_CALLER },
-    )
+    const seen =
+      playbook === null ? undefined : seenIn(formValue(form, '_seen'), values.workspace, playbook)
+    const know = await knowledge.take()
+    const opensRun =
+      playbook !== null &&
+      know.state === 'ok' &&
+      know.skills.get(playbook)?.run?.opens === 'run' &&
+      usableIn(know, playbook, [values.workspace]).length > 0 &&
+      playbookOk(know, playbook)
+    const isRun = seen !== undefined || opensRun
+    // 会开成运行的，要他看过这个项目里此刻由谁做才开；刚换了选的、当时没读到的，先给他看。
+    const r =
+      opensRun && seen === undefined
+        ? fail(
+            'failure',
+            'flow_changed',
+            '还没有开始。先看“按什么做”下面写的由谁做，再点一次“现在开一次”',
+          )
+        : await deps.delivery.createTask(
+            {
+              workspace: values.workspace,
+              goal: values.goal,
+              ...(playbook === null ? {} : { playbook }),
+              ...(seen === undefined ? {} : { seen }),
+              ...(context.length > 0 ? { context } : {}),
+              ...(values.parent ? { parent: values.parent } : {}),
+              // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。
+              ...(values.assignee ? { assignee: values.assignee } : {}),
+              // 只读（D14）：本人手建的只读任务，与命令行 --readonly 同一个字段。
+              ...(values.readonly ? { readonly: true } : {}),
+              // 要不要你亲自看（add-auto-accept D2）：缺省不用，检查都通过就自动完成。
+              ...(values.sign_off ? { owner_sign_off: true } : {}),
+              // 技能：建任务时由服务固定当时的版本；个数上限与是否存在由服务核对。
+              ...(values.skills.length > 0 ? { skills: values.skills } : {}),
+              ...(key ? { idempotency_key: key } : {}),
+            },
+            { caller: USER_CALLER, ...(seen === undefined ? { only_task: true } : {}) },
+          )
     if (r.ok) {
       if ('task' in r.data) return done(c, r.data.task.id)
       await deps.settle?.()
@@ -1347,12 +1411,19 @@ export function mountTaskPages(
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
     const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
     const pages = Array.isArray(details) ? [] : (details?.pages ?? [])
+    const ranBefore =
+      r.error.code === 'idempotency_conflict'
+        ? (r.error.details as { run_id?: string } | undefined)?.run_id
+        : undefined
     const permitText: Record<string, string> = {
       pages_unreadable: `任务没有创建：所选角色读不到${await pagesWithProject(pages)}。请换一个角色，或给它加上对应的项目（或全局）。`,
       external_reader_limit:
         '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
       readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
     }
+    const cannot = !isRun
+      ? []
+      : (Array.isArray(details) ? details : []).flatMap((p) => RUN_CANNOT[String(p?.field)] ?? [])
     const assigneeRejected =
       Object.hasOwn(permitText, r.error.code) ||
       r.error.code === 'role_not_authorized' ||
@@ -1363,36 +1434,55 @@ export function mountTaskPages(
       r.error.code === 'invalid_arguments' &&
       Array.isArray(details) &&
       details.some((p) => p?.field === 'playbook')
-    const error = assigneeRejected
-      ? {
-          code: r.error.code,
-          message: Object.hasOwn(permitText, r.error.code)
-            ? (permitText[r.error.code] as string)
-            : r.error.code === 'role_not_authorized'
-              ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
-              : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
-          problems: [],
-          ...(r.error.code === 'pages_unreadable'
-            ? { links: [{ href: '/ui/roles', title: 'bot 和角色', text: '去这里给它加项目' }] }
-            : {}),
-        }
-      : playbookRejected
+    const error =
+      cannot.length > 0
         ? {
             code: r.error.code,
-            message:
-              '任务没有创建：“按什么做”选的做法在这个项目里用不了，或者写坏了、已经不在了。请重新选一个；想看哪里不对，到“知识”里打开那一页。',
+            message: `没有开始：这页做法带不了${cannot.map((x) => `“${x}”`).join('')}，请去掉再点一次“现在开一次”。`,
             problems: [],
           }
-        : r.error.code === 'norms_unclear'
+        : assigneeRejected
           ? {
-              ...pageError(r.error),
-              message: '任务没有创建：有规范要先改好。',
-              ...(await normLinks(
-                { home: deps.home, today: localDate(new Date(deps.now())), hide },
-                r.error,
-              )),
+              code: r.error.code,
+              message: Object.hasOwn(permitText, r.error.code)
+                ? (permitText[r.error.code] as string)
+                : r.error.code === 'role_not_authorized'
+                  ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
+                  : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
+              problems: [],
+              ...(r.error.code === 'pages_unreadable'
+                ? {
+                    links: [{ href: '/ui/roles', title: 'bot 和角色', text: '去这里给它加项目' }],
+                  }
+                : {}),
             }
-          : pageError(r.error)
+          : playbookRejected
+            ? {
+                code: r.error.code,
+                message:
+                  '任务没有创建：“按什么做”选的做法在这个项目里用不了，或者写坏了、已经不在了。请重新选一个；想看哪里不对，到“知识”里打开那一页。',
+                problems: [],
+              }
+            : r.error.code === 'norms_unclear'
+              ? {
+                  ...pageError(r.error),
+                  message: '任务没有创建：有规范要先改好。',
+                  ...(await normLinks(
+                    { home: deps.home, today: localDate(new Date(deps.now())), hide },
+                    r.error,
+                  )),
+                }
+              : ranBefore !== undefined
+                ? {
+                    code: r.error.code,
+                    message:
+                      '这张表单刚才已经开过一次运行，后来又改了，改过的没有开始。要照现在写的另开一次，再点一次提交。',
+                    problems: [],
+                    links: [
+                      { href: runHref(ranBefore), title: '上次那次运行', text: '点开看走到哪了' },
+                    ],
+                  }
+                : pageError(r.error)
     const model = await newTaskModel(values, error, true)
     return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
   })

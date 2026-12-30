@@ -7,6 +7,10 @@
 const check = ({ phone, name }) => {
   const out = []
   const root = document.documentElement
+  // 浏览器插件的浮标挂在 body 外面，会压住页面上的按钮，也会拍进截图。
+  for (const el of root.children)
+    if (el !== document.head && el !== document.body)
+      el.style.setProperty('display', 'none', 'important')
   if (root.scrollWidth > root.clientWidth) {
     const wide = [...document.querySelectorAll('main *')].find(
       (el) => el.getBoundingClientRect().right > root.clientWidth + 1,

@@ -311,7 +311,7 @@ export const saveWorkspaceEntry = (
   ref: string,
   next: WorkspaceEntryNext | null,
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
 ): Promise<Result<SavedWorkspaceEntry>> =>
   saveWorkspacePart(home, ref, seen, check, {
     read: () => readWorkspaceEntrySync(home, ref),
@@ -320,24 +320,29 @@ export const saveWorkspaceEntry = (
     did: next === null ? '取消' : '修改',
   })
 
-/** 改一个岗位由谁担任，或一页做法的开关（add-playbook-flows F3）；规矩和改总入口一样。 */
-export const saveWorkspaceItem = async (
+/** 改几个岗位由谁担任，或几页做法的开关（add-playbook-flows F3）：一次写入，有一项不合格就都不写；规矩和改总入口一样。 */
+export const saveWorkspaceItems = async (
   home: string,
   ref: string,
-  edit: WorkspaceItemEdit,
+  edits: readonly WorkspaceItemEdit[],
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
 ): Promise<Result<WorkspaceItemsRead & { recorded: boolean }>> => {
-  const [bad] =
-    edit.next === null
-      ? []
-      : workspaceItems({ [edit.section]: { [edit.item]: edit.next } }).problems
+  const [bad] = edits.flatMap(({ section, item, next }) =>
+    next === null ? [] : workspaceItems({ [section]: { [item]: next } }).problems,
+  )
   if (bad !== undefined) return fail('usage', 'invalid_arguments', `没有改：${bad.message}`)
   return saveWorkspacePart(home, ref, seen, check, {
     read: () => readWorkspaceItemsSync(home, ref),
-    edit: (text) => editWorkspaceItem(text, edit),
-    what: edit.section === 'posts' ? `岗位 ${edit.item} ` : `做法 ${edit.item} `,
-    did: edit.next === null ? '去掉' : '修改',
+    edit: (text) =>
+      edits.reduce<string | null>(
+        (now, edit) => (now === null ? null : editWorkspaceItem(now, edit)),
+        text,
+      ),
+    what: edits
+      .map(({ section, item }) => `${section === 'posts' ? '岗位' : '做法'} ${item} `)
+      .join('和'),
+    did: edits.every((e) => e.next === null) ? '去掉' : '修改',
   })
 }
 
@@ -345,7 +350,7 @@ async function saveWorkspacePart<R extends { name: string; text: string; version
   home: string,
   ref: string,
   seen: string,
-  check: () => Result<unknown>,
+  check: () => Result<unknown> | Promise<Result<unknown>>,
   o: {
     read: () => R | null
     edit: (text: string) => string | null
@@ -400,7 +405,7 @@ async function saveWorkspacePart<R extends { name: string; text: string; version
     if (now === null) return unusable()
     if (now.version !== seen)
       return changed(`${o.what}的设置刚才变了，这次没有改。下面是最新的，请看过再改`)
-    const checked = check()
+    const checked = await check()
     if (!checked.ok) return checked
     const edited = o.edit(now.text)
     if (edited === null) {

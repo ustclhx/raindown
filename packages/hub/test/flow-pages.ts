@@ -1,5 +1,7 @@
 import { writeWorkspace } from '../../core/test/helpers.ts'
 import type { FlowService } from '../src/flows/types.ts'
+import { knownSecretRedactor } from '../src/ledger/scrub.ts'
+import { runFacts } from '../src/ui/run-facts.ts'
 import type { FormFields } from './browser-form.ts'
 import {
   APP,
@@ -44,9 +46,9 @@ export async function demoFlows(home: string, now: number, made?: FlowStates) {
   const real = shiftedFlows(h.service, now)
   const flows: FlowService = {
     ...real,
-    runs: (ws, limit) =>
+    runs: (ws, limit, page) =>
       realOf(ws)
-        .flatMap((w) => real.runs(w, limit))
+        .flatMap((w) => real.runs(w, limit, page))
         .slice(0, limit),
     run: (id) => {
       const r = real.run(id)
@@ -57,6 +59,11 @@ export async function demoFlows(home: string, now: number, made?: FlowStates) {
   }
   return {
     flows,
+    facts: runFacts({
+      home: h.home,
+      ledger: h.store,
+      registeredSecrets: knownSecretRedactor((t) => t),
+    }),
     runs: states.runs,
     reviewStep: h.stepOf(states.runs.running, 'review'),
     drop: async () => {
@@ -103,8 +110,27 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
   ['project-runs', 'GET /ui/projects/:id', at(projectUrl(APP))],
   ['project-no-runs', 'GET /ui/projects/:id', at(projectUrl(EMPTY))],
   ...RUN_STATES.map((name: RunState) => runPage(name, (w) => w.runs[name])),
+  // 图在下面，另拍几张。
+  ...(['your_turn', 'done', 'two_pauses', 'swapped'] as const).map(
+    (name): (typeof FLOW_PAGES)[number] => [
+      `canvas-${name.replaceAll('_', '-')}`,
+      GET_RUN,
+      at((w) => `${runUrl(w.runs[name])}#canvas`),
+    ],
+  ),
+  ['canvas-no-pages', GET_RUN, at((w) => `${runUrl(w.runs.done)}?pages=off#canvas`)],
   ...Object.entries(LEGACY_RUNS).map(([name, id]) => runPage(`legacy_${name}`, () => id)),
   ['run-unknown-missing', GET_RUN, at(runUrl('r-0000000000000000'))],
+  [
+    'flow-old-new-missing',
+    'GET /ui/projects/:id/new-flow',
+    at('/ui/projects/product-app/new-flow'),
+  ],
+  [
+    'flow-old-missing',
+    'GET /ui/projects/:id/flows/:flow',
+    at('/ui/projects/product-app/flows/plan'),
+  ],
   [
     'run-decide-rejected',
     DECIDE,

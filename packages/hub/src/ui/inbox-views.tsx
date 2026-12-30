@@ -27,6 +27,7 @@ import {
 import { type FC, Fragment, type ReactNode } from 'react'
 import { AWAIT_ADVICE } from '../delivery/claim-again.ts'
 import { chatHref, KB_PATROL, REASON_LABEL, Time } from './page.tsx'
+import { playbookAnchor } from './playbook-views.tsx'
 import { SitePage } from './shell.tsx'
 
 /**
@@ -127,6 +128,12 @@ interface Go {
   mark?: Record<`data-${string}`, string | boolean>
 }
 
+const itemAnchor = (id: string) => `item-${id}`
+/** “全部提醒”页上的这一条。 */
+export const reminderHref = (id: string) => `/ui/inbox#${itemAnchor(id)}`
+/** 没开成的工作流没有运行可去，正文末尾写的是项目页。 */
+const PROJECT_LINK_RE = /\n去处理：(\/ui\/projects\/\S+)$/
+
 const taskHref = (id: string, hash = '') => `/ui/tasks/${encodeURIComponent(id)}${hash}`
 
 const runGo = (run: string): Go => ({
@@ -143,6 +150,16 @@ function linkInBody({ item, run }: UiItem, body: string): { body: string; go: Go
       body: body.endsWith(line) ? body.slice(0, -line.length) : body,
       go: runGo(run),
     }
+  }
+  if (item.source === 'flow') {
+    const m = PROJECT_LINK_RE.exec(body)
+    const page = item.source_ref.split(':').at(-1) as string
+    return m
+      ? {
+          body: body.slice(0, m.index),
+          go: { href: `${m[1]}#${playbookAnchor(page)}`, label: '去处理' },
+        }
+      : null
   }
   if (item.source === 'outcome') {
     const m = OUTCOME_LINK_RE.exec(body)
@@ -367,7 +384,7 @@ const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   return (
     <article
       className="group data-done:opacity-50"
-      id={`item-${item.id}`}
+      id={itemAnchor(item.id)}
       data-id={item.id}
       data-level={item.level}
       data-updated={item.updated_at}

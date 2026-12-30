@@ -42,7 +42,7 @@ import type {
 /** 运行页和列表的样子（add-flows D12）：都从此刻的事实现算，句子在这里写好。 */
 
 export interface ViewInput {
-  ledger: Pick<LedgerStore, 'taskSubmissions' | 'latestTaskEvent' | 'taskEvents'>
+  ledger: Pick<LedgerStore, 'taskSubmissions' | 'taskClaims' | 'latestTaskEvent' | 'taskEvents'>
   facts: RunFacts & Pick<LedgerRunFacts, 'pinned'>
   ask: string
   by: FlowStartedBy
@@ -122,7 +122,9 @@ export function runReader(v: ViewInput) {
     const claim =
       seat.claim_id ??
       ledger.taskSubmissions(seat.task_id).find((s) => s.submission_id === seat.submission_id)
-        ?.claim_id
+        ?.claim_id ??
+      // 报了失败的：领过、可能也读过，不能写成还没开始。
+      (seat.state === 'failed' ? ledger.taskClaims(seat.task_id).at(-1)?.claim_id : undefined)
     if (claim === undefined) return null
     const events = ledger.taskEvents(seat.task_id)
     return mustRead(knowledgeIn(events)).flatMap(({ id }) =>

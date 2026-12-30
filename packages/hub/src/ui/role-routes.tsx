@@ -88,6 +88,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
+import { pageTitle } from './project-playbooks.ts'
 import {
   type AutomationModel,
   type ConfigModel,
@@ -959,8 +960,9 @@ export function mountRolePages(
         registeredSecrets: deps.registeredSecrets,
       }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : [])),
     )
+    const know = await knowledge.take()
     const titleOf = (name: string) => titles.get(name) ?? name
-    const facts = { home: deps.home, knowledge: await knowledge.take(), workspaces: projects.refs }
+    const facts = { home: deps.home, knowledge: know, workspaces: projects.refs }
     return {
       limits: RULE_FIXED_LIMITS,
       rules: rules.map((rule, i) => {
@@ -990,15 +992,19 @@ export function mountRolePages(
         if (why.length > 0) {
           notes.push(`今天有满足条件却没建成的：${why.join('；')}。跳过的不会补建。`)
         }
-        const problems = ruleConfigProblems(rule, i, role, facts).map((p) => ({
-          item: ruleItemText(p.path),
-          message: projects.inText(p.message),
-        }))
+        const problems = ruleConfigProblems(rule, i, role, facts)
+          // “总是”另有一句说明和样例的链接，不重复写。
+          .filter((p) => !(rule.if.check === 'always' && p.path.endsWith('.if.check')))
+          .map((p) => ({ item: ruleItemText(p.path), message: projects.inText(p.message) }))
         return {
           id: rule.id,
+          retired: rule.if.check === 'always',
           when_text: projects.inText(ruleWhenText(rule)),
           if_text: ruleIfText(rule, titleOf),
-          then_text: ruleThenText(rule, titleOf),
+          then_text: ruleThenText(
+            rule,
+            rule.then.playbook === undefined ? titleOf : (name) => hide(pageTitle(know, name)),
+          ),
           per_day: rule.per_day,
           today: counts.opened,
           today_notes: notes,

@@ -24,9 +24,10 @@ test('等回话时只换有变化的：打着的字、光标、展开的、填�
     带上草稿: [
       [
         { form: 'two', fields: { _text: '第二份\n两行', _to: 'bb' } },
+        { form: 'four', fields: { was: 'aa', who: '' } },
         { form: 'lost', fields: { text: '上次的' } },
       ],
-      ['one', 'lost'],
+      ['one', 'four', 'lost'],
       null,
     ],
     跟着勾选: [

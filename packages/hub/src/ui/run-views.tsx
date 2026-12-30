@@ -12,6 +12,7 @@ import {
   cn,
   Disclosure,
   Field,
+  FlowCanvas,
   Input,
   ItemRow,
   ItemRows,
@@ -25,6 +26,7 @@ import {
   type Status,
   StatusBadge,
   sectionCrumb,
+  statusLabel,
   Textarea,
   TextLink,
 } from '@raindown/ui'
@@ -42,13 +44,24 @@ import type {
   RunTurnView,
   RunView,
 } from '../flows/types.ts'
+import { canvasOfRun, isActive, seatAnchor, stepAnchor, versionText } from './canvas-model.ts'
 import { CONNECT_HREF } from './connect-parts.tsx'
-import { fieldText, fieldValue, headline, RUN_BADGE, runHref } from './flow-words.ts'
+import {
+  fieldText,
+  fieldValue,
+  headline,
+  ownerBadge,
+  runBadge,
+  runHref,
+  seatBadge,
+} from './flow-words.ts'
 import { KnowledgeBody } from './knowledge-body.tsx'
-import { AbsoluteTime, Time } from './page.tsx'
+import { AbsoluteTime, kbEntryHref, Time } from './page.tsx'
 import { projectHref } from './project-names.ts'
 import { textareaValue } from './render.ts'
+import type { RunEditView, RunPages } from './run-facts.ts'
 import { SitePage } from './shell.tsx'
+import type { PinNow } from './task-knowledge.ts'
 import { mutedNote } from './task-parts.tsx'
 import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
 
@@ -71,6 +84,10 @@ export interface TriedDecision {
 
 export interface RunPageModel {
   run: RunView | LegacyRunView
+  /** 流程图上的几页，和这次运行提议改的。 */
+  pages: RunPages
+  edits: RunEditView[]
+  showPages: boolean
   project: string
   now: number
   error: PageError | null
@@ -103,7 +120,7 @@ export const RunRows: FC<{ runs: RunSummary[]; now: number }> = ({ runs, now }) 
         data-run={r.run_id}
         href={runHref(r.run_id)}
         title={headline(r.ask)}
-        status={<StatusBadge status={RUN_BADGE[r.status]} />}
+        status={<StatusBadge status={runBadge(r)} />}
         meta={
           <MetaLine
             who={r.name}
@@ -173,7 +190,13 @@ const sameSpot = (t: TriedDecision | null, o: { op: string; step?: string; seat?
 // ---------- 几种决定 ----------
 
 /** 换成谁：能换的列在下拉里，不能换的写明为什么。 */
-const SwapFields: FC<{ at: At; offer: Placed; who: RunPerson }> = ({ at, offer, who }) => {
+const SwapFields: FC<{
+  at: At
+  offer: Placed
+  who: RunPerson
+  /** 只有一个能选时先替他选上；同时有几份要换人的不选，不然都选成同一个。 */
+  preselect?: boolean
+}> = ({ at, offer, who, preselect = true }) => {
   const others = (offer.people ?? []).filter((p) => p.id !== who.id)
   const can = others.filter((p) => p.blocked === null)
   const cannot = others.filter((p) => p.blocked !== null)
@@ -186,7 +209,8 @@ const SwapFields: FC<{ at: At; offer: Placed; who: RunPerson }> = ({ at, offer, 
           name="to"
           options={can.map((p) => ({ value: p.id, label: p.name }))}
           defaultValue={
-            can.find((p) => p.id === tried?.to)?.id ?? (can.length === 1 ? can[0]?.id : undefined)
+            can.find((p) => p.id === tried?.to)?.id ??
+            (preselect && can.length === 1 ? can[0]?.id : undefined)
           }
           placeholder="选一个 bot"
         />
@@ -276,7 +300,7 @@ const SeatOffer: FC<{ at: At; offer: Placed; who: RunPerson }> = ({ at, offer, w
 
 // ---------- 停下的原因 ----------
 
-const PauseOffer: FC<{ at: At; offer: Placed }> = ({ at, offer }) => {
+const PauseOffer: FC<{ at: At; offer: Placed; alone: boolean }> = ({ at, offer, alone }) => {
   const { op, step, seat, blocked } = offer
   if (op === 'swap') {
     const who = at.run.rows
@@ -285,7 +309,7 @@ const PauseOffer: FC<{ at: At; offer: Placed }> = ({ at, offer }) => {
       ?.seats.find((s) => s.seat === seat)?.who
     if (who === undefined) return null
     return blocked === null ? (
-      <SwapFields at={at} offer={offer} who={who} />
+      <SwapFields at={at} offer={offer} who={who} preselect={alone} />
     ) : (
       <NoOne why={blocked} />
     )
@@ -310,7 +334,7 @@ const PauseOffer: FC<{ at: At; offer: Placed }> = ({ at, offer }) => {
             defaultValue={tried?.hours || String(FLOW_HOURS)}
           />
         </Field>
-        <Button variant="primary">{label}</Button>
+        <Button {...(alone ? { variant: 'primary' as const } : {})}>{label}</Button>
       </DecideForm>
     ) : (
       <Blocked op={op} label={label} why={blocked} />
@@ -351,7 +375,12 @@ const Pauses: FC<{ at: At }> = ({ at }) => {
           <Alert variant="waiting" title={p.message}>
             <div className="flex flex-col gap-6 pt-3 text-foreground">
               {p.offers.map((o) => (
-                <PauseOffer key={`${o.op}/${o.step}/${o.seat}`} at={at} offer={o} />
+                <PauseOffer
+                  key={`${o.op}/${o.step}/${o.seat}`}
+                  at={at}
+                  offer={o}
+                  alone={pauses.flatMap((x) => x.offers).length === 1}
+                />
               ))}
             </div>
           </Alert>
@@ -374,7 +403,9 @@ const Doc: FC<{ doc: RunDocView }> = ({ doc }) => (
   </Card>
 )
 
-const TURN_LABEL: Partial<Record<FlowOp, string>> = { seen: '可以', rework: '退回并写一句' }
+const TURN_LABEL = { seen: '可以，走完', rework: '退回重做' } as const satisfies Partial<
+  Record<FlowOp, string>
+>
 
 /** 这一稿此刻能点哪几个，写到哪；写过没交成的原样放回去。 */
 function turnWays({ run, tried }: At, turn: RunTurnView) {
@@ -393,7 +424,12 @@ const Turn: FC<{ at: At; turn: RunTurnView; title?: string }> = ({ at, turn, tit
     {turn.offers
       .filter((o) => o.blocked !== null)
       .map((o) => (
-        <Blocked key={o.op} op={o.op} label={TURN_LABEL[o.op] ?? ''} why={o.blocked ?? ''} />
+        <Blocked
+          key={o.op}
+          op={o.op}
+          label={o.op === 'seen' ? TURN_LABEL.seen : TURN_LABEL.rework}
+          why={o.blocked ?? ''}
+        />
       ))}
     <Doc doc={turn.doc} />
     {title === undefined || at.run.pauses.length > 0 ? null : <TurnForm at={at} turn={turn} />}
@@ -462,8 +498,8 @@ function turnBar(at: At): ReactNode {
   if (turn === undefined || run.turns.length > 1 || run.pauses.length > 0) return undefined
   const { seen, rework, mine } = turnWays(at, turn)
   const rest = {
-    submitLabel: '可以',
-    returnLabel: '退回并写一句',
+    submitLabel: TURN_LABEL.seen,
+    returnLabel: TURN_LABEL.rework,
     fields: seenField(run),
     note: {
       limit: FLOW_NOTE_MAX,
@@ -473,28 +509,17 @@ function turnBar(at: At): ReactNode {
     },
   }
   if (seen !== null)
-    return <SignOffBar action={seen} {...(rework ? { returnAction: rework } : {})} {...rest} />
+    return (
+      <SignOffBar
+        action={seen}
+        {...(rework ? { returnAction: rework, foldReturn: true } : {})}
+        {...rest}
+      />
+    )
   return rework ? <SignOffBar returnAction={rework} {...rest} /> : undefined
 }
 
 // ---------- 每一步 ----------
-
-const SEAT_BADGE: Record<RunSeatView['state'], { status: Status; detail?: string }> = {
-  waiting: { status: 'not_yet' },
-  open: { status: 'todo' },
-  working: { status: 'doing' },
-  asking: { status: 'waiting', detail: '在问你' },
-  answered: { status: 'doing', detail: '你答了，等它接着做' },
-  expired: { status: 'stuck', detail: '到时间还没交' },
-  submitted: { status: 'handed_in' },
-  failed: { status: 'failed' },
-  absent: { status: 'absent' },
-}
-/** 停掉以后，没做完的不再写"还没轮到"。 */
-const seatBadge = (run: RunView, seat: RunSeatView) =>
-  run.status === 'stopped' && seat.state === 'waiting'
-    ? ({ status: 'cancelled' } as const)
-    : SEAT_BADGE[seat.state]
 
 /** 模型是使用者填的，还是它自己报的：分开写，都没有核实过。 */
 export function modelText(model: RunSeatView['model']): string | null {
@@ -507,9 +532,6 @@ export function modelText(model: RunSeatView['model']): string | null {
   if (registered) return `模型：${registered}（你填的，Raindown 没有核实）`
   return reported ? `模型：${reported}（它自己报的，Raindown 没有核实）` : null
 }
-
-const stepId = (step: string) => `step-${step}`
-const seatId = (step: string, seat: number) => `seat-${step}-${seat}`
 
 const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<string> }> = ({
   at,
@@ -527,7 +549,11 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
     seat.instead_of === null ? null : `接替 ${seat.instead_of.name}`,
   ].filter((x) => x !== null)
   return (
-    <div id={seatId(step.id, seat.seat)} data-seat={seat.state} className="min-w-0 scroll-mt-12">
+    <div
+      id={seatAnchor(step.id, seat.seat)}
+      data-seat={seat.state}
+      className="min-w-0 scroll-mt-12"
+    >
       <Card className="h-full">
         <CardHeader level={4} title={seat.who.name} />
         <CardContent className="flex flex-1 flex-col items-start gap-3 pt-2">
@@ -539,8 +565,11 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
           </div>
           {model === null ? null : <p className={mutedNote}>{model}</p>}
           {seat.why === null ? null : <p className="wrap-anywhere">{seat.why}</p>}
-          {seat.result === null ? null : (
-            <Result seat={seat} result={seat.result} asIs={step.as_is} />
+          {seat.result === null ? null : <Result result={seat.result} asIs={step.as_is} />}
+          {seat.task_id === null ? null : (
+            <ButtonLink size="sm" href={taskHref(seat.task_id)} className="self-start">
+              打开这张任务
+            </ButtonLink>
           )}
           {seat.back === null ? null : (
             <div className="min-w-0 wrap-anywhere" data-back="">
@@ -560,8 +589,13 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
 }
 
 /** 走完了的最后结果：有长文的给长文，没有的给它写的一句话和各项。 */
-const Final: FC<{ final: RunFinalView }> = ({ final }) => (
+const Final: FC<{ final: RunFinalView; run: RunView }> = ({ final, run }) => (
   <Section title="最后的结果" data-section="final">
+    {run.verdict === 'as_expected' || run.verdict === 'differs' ? (
+      <p data-verdict={run.verdict}>
+        {statusLabel(run.verdict)}：按它交来的选项比的，Raindown 没有去查证过。
+      </p>
+    ) : null}
     {final.doc === null ? (
       <Card>
         <CardContent className="flex flex-col gap-3">
@@ -587,10 +621,9 @@ const Fields: FC<{ fields: { name: string; text: string }[] }> = ({ fields }) =>
 
 /** 它交的照实写；使用者没照它说的改，就在旁边注明是使用者定的。 */
 const Result: FC<{
-  seat: RunSeatView
   result: NonNullable<RunSeatView['result']>
   asIs: boolean
-}> = ({ seat, result, asIs }) => (
+}> = ({ result, asIs }) => (
   <>
     <p className="wrap-anywhere whitespace-pre-wrap">{result.summary}</p>
     {asIs ? (
@@ -599,14 +632,7 @@ const Result: FC<{
       </p>
     ) : null}
     <Disclosure summary="它交了什么">
-      <div className="flex flex-col gap-3">
-        <Fields fields={result.fields} />
-        {seat.task_id === null ? null : (
-          <p>
-            <TextLink href={taskHref(seat.task_id)}>看全文</TextLink>
-          </p>
-        )}
-      </div>
+      <Fields fields={result.fields} />
     </Disclosure>
   </>
 )
@@ -621,7 +647,7 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
   const wide = step.seats.length > 1
   return (
     <li
-      id={stepId(step.id)}
+      id={stepAnchor(step.id)}
       className="flex min-w-0 scroll-mt-12 flex-col gap-3"
       data-step={step.id}
       data-state={step.state}
@@ -629,7 +655,7 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
       <h3 className="flex flex-wrap items-center gap-2 text-body font-semibold wrap-anywhere">
         <span className="text-muted-foreground">第 {n} 步</span>
         <span className="min-w-0">{step.goal}</span>
-        {step.owner ? <OwnerBadge run={at.run} state={step.state} /> : null}
+        {step.owner ? <StatusBadge {...ownerBadge(at.run, step)} /> : null}
       </h3>
       {lines.map((l) => (
         <p key={l} className="wrap-anywhere">
@@ -647,12 +673,6 @@ const Step: FC<{ at: At; n: number; step: RunStepView; hidden: Set<string> }> = 
   )
 }
 
-const OwnerBadge: FC<{ run: RunView; state: RunStepView['state'] }> = ({ run, state }) => {
-  if (state === 'owner_turn') return <StatusBadge status="waiting" />
-  if (state === 'done') return <StatusBadge status="done" />
-  return <StatusBadge status={run.status === 'stopped' ? 'cancelled' : 'not_yet'} />
-}
-
 const offerKey = (o: { op: string; step?: string; seat?: number }) =>
   `${o.op}/${o.step ?? ''}/${o.seat ?? ''}`
 
@@ -663,16 +683,17 @@ const NowAt: FC<{ run: RunView }> = ({ run }) => {
   const at = run.rows
     .flat()
     .map((step, i) => ({ step, n: i + 1 }))
-    .filter(({ step }) => step.seats.some((s) => ACTIVE.has(s.state)))
+    .filter(({ step }) => step.seats.some(isActive))
   if (at.length === 0) return null
   return (
     <div className="flex flex-col gap-1" data-now="">
       {at.map(({ step, n }) => {
-        const left = step.seats.filter((s) => ACTIVE.has(s.state))
+        const left = step.seats.filter(isActive)
         const names = left.map((s) => s.who.name).join('、')
         return (
           <p key={step.id} className="wrap-anywhere">
-            现在做到第 {n} 步<TextLink href={`#${stepId(step.id)}`}>{step.goal}</TextLink>，
+            正在做第 {n} 步
+            <TextLink href={`#${stepAnchor(step.id)}`}>“{headline(step.goal, 16)}”</TextLink>，
             {left.every((s) => s.state === 'open') ? `在等 ${names} 开始。` : `还差 ${names}。`}
           </p>
         )
@@ -680,7 +701,6 @@ const NowAt: FC<{ run: RunView }> = ({ run }) => {
     </div>
   )
 }
-const ACTIVE = new Set<RunSeatView['state']>(['open', 'working', 'asking', 'answered', 'expired'])
 
 /** 有人在问、有人到时间没交：这两种不算停下，也要他处理，写在最上面。 */
 const Asks: FC<{ run: RunView }> = ({ run }) =>
@@ -688,7 +708,7 @@ const Asks: FC<{ run: RunView }> = ({ run }) =>
     .flat()
     .flatMap((step) => step.seats.map((seat) => ({ step, seat })))
     .map(({ step, seat }) => {
-      const key = seatId(step.id, seat.seat)
+      const key = seatAnchor(step.id, seat.seat)
       if (seat.state === 'asking' && seat.task_id !== null)
         return (
           <div key={key} data-asks={key}>
@@ -773,13 +793,19 @@ const Asked: FC<{ ask: string }> = ({ ask }) =>
     </Disclosure>
   )
 
+const column = cn('flex w-full max-w-detail flex-col gap-6')
+
 /** 外壳和页头，新旧两种运行共用；`more` 写在开始时间后面。 */
 const RunShell: FC<{
   model: RunPageModel
   more?: ReactNode[]
   footer?: ReactNode
+  /** 流程图：比别的宽，不受正文宽度限制。 */
+  canvas?: ReactNode
+  /** 排在图下面的。 */
+  below?: ReactNode
   children: ReactNode
-}> = ({ model: { run, project, now, error }, more = [], footer, children }) => {
+}> = ({ model: { run, project, now, error }, more = [], footer, canvas, below, children }) => {
   const title = headline(run.ask)
   const ended = run.ended_at
   return (
@@ -790,36 +816,37 @@ const RunShell: FC<{
       crumbs={[sectionCrumb('projects'), { href: projectHref(run.workspace), label: project }]}
       project={run.workspace}
     >
-      <PageBody {...(footer ? { footer } : {})}>
-        {ended === null && error === null ? <div hidden data-refresh="" /> : null}
-        <PageHeader
-          title={title}
-          status={<StatusBadge status={RUN_BADGE[run.status]} />}
-          meta={
-            <MetaLine
-              who={run.name}
-              project={project}
-              time={
-                <>
-                  <Time iso={run.started_at} now={now} />
-                  开始
-                </>
-              }
-              more={
-                ended === null
-                  ? more
-                  : [
-                      <>
-                        <Time iso={ended} now={now} />
-                        {run.status === 'stopped' ? '停掉' : '做完'}
-                      </>,
-                    ]
-              }
-            />
-          }
-        />
-        <ErrorBanner error={error} />
-        {children}
+      <PageBody width="full" {...(footer ? { footer } : {})}>
+        <div className={column}>
+          {ended === null && error === null ? <div hidden data-refresh="" /> : null}
+          <PageHeader
+            title={title}
+            status={<StatusBadge status={runBadge(run)} />}
+            meta={
+              <MetaLine
+                who={run.name}
+                project={project}
+                time={<Time iso={run.started_at} now={now} then="开始" />}
+                more={
+                  ended === null
+                    ? more
+                    : [
+                        <Time
+                          key="ended"
+                          iso={ended}
+                          now={now}
+                          then={run.status === 'stopped' ? '停掉' : '做完'}
+                        />,
+                      ]
+                }
+              />
+            }
+          />
+          <ErrorBanner error={error} />
+          {children}
+        </div>
+        {canvas}
+        {below ? <div className={column}>{below}</div> : null}
       </PageBody>
     </SitePage>
   )
@@ -864,6 +891,47 @@ const OldRun: FC<{ model: RunPageModel; run: LegacyRunView }> = ({ model, run })
   </RunShell>
 )
 
+/** 走到哪了：按开始时固定的那一版画，状态和下面的列表是同一次读到的。 */
+const Canvas: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
+  const { pages, edits, showPages } = model
+  const { playbook, norms } = run.pinned
+  const version = playbook.version === null ? '当时的版本' : versionText(playbook.version)
+  return (
+    <Section title="走到哪了" id="canvas" data-section="canvas">
+      <p data-pinned="">
+        按
+        <TextLink href={kbEntryHref(playbook.id)}>
+          “{pages.titleOf(playbook.id) ?? run.name}”
+        </TextLink>
+        {version}做{PIN_TEXT[pages.now(playbook)]}。
+      </p>
+      <FlowCanvas
+        model={canvasOfRun(run, { titleOf: pages.titleOf, edits })}
+        pages={showPages}
+        toggle
+      />
+      {norms.length === 0 ? null : (
+        <Disclosure summary={`这次用到 ${norms.length} 条规范`}>
+          <ul className="flex flex-col gap-1" data-norms="">
+            {norms.map((n) => (
+              <li key={n.id}>
+                <TextLink href={kbEntryHref(n.id)}>{pages.titleOf(n.id) ?? n.id}</TextLink>{' '}
+                {versionText(n.version)}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+    </Section>
+  )
+}
+const PIN_TEXT = {
+  same: '',
+  newer: '，现在已有新版，这次不受影响',
+  gone: '，这一页现在已经删了，这次不受影响',
+  unknown: '，现在读不到知识库，不知道有没有新版',
+} as const satisfies Record<PinNow, string>
+
 const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
   const { now, tried } = model
   const at: At = { run, tried }
@@ -891,34 +959,39 @@ const LiveRun: FC<{ model: RunPageModel; run: RunView }> = ({ model, run }) => {
             ]
       }
       footer={footer}
+      canvas={<Canvas model={model} run={run} />}
+      below={
+        <>
+          <Section title="每一步" data-section="steps">
+            <ol className="flex flex-col gap-6">
+              {run.rows.map((row) => {
+                const steps = row.map((step) => (
+                  <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
+                ))
+                return row.length === 1 ? (
+                  steps
+                ) : (
+                  <li key={row.map((s) => s.id).join()} data-together="">
+                    <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
+                  </li>
+                )
+              })}
+            </ol>
+          </Section>
+          <Stop
+            run={run}
+            note="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开始。"
+          />
+        </>
+      }
     >
       {run.status === 'running' ? <NowAt run={run} /> : null}
       {tried && !notePlaced(at) ? <KeptText title="你刚才写的字">{tried.note}</KeptText> : null}
       <Pauses at={at} />
       <Asks run={run} />
       <Turns at={at} />
-      {run.final ? <Final final={run.final} /> : null}
+      {run.final ? <Final final={run.final} run={run} /> : null}
       <Asked ask={run.ask} />
-      <Section title="每一步" data-section="steps">
-        <ol className="flex flex-col gap-6">
-          {run.rows.map((row) => {
-            const steps = row.map((step) => (
-              <Step key={step.id} at={at} n={++n} step={step} hidden={hidden} />
-            ))
-            return row.length === 1 ? (
-              steps
-            ) : (
-              <li key={row.map((s) => s.id).join()} data-together="">
-                <ol className="grid gap-6 lg:grid-cols-2">{steps}</ol>
-              </li>
-            )
-          })}
-        </ol>
-      </Section>
-      <Stop
-        run={run}
-        note="没做完的都会取消，已经交了的还看得到。停掉以后不能接着做，要做得重新开始。"
-      />
     </RunShell>
   )
 }

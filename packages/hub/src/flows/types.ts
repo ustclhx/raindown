@@ -46,8 +46,8 @@ export interface FlowService {
   preview(workspace: string, page: string): Promise<Result<StartPreview>>
   /** 三种开始都走它；每一种要核的不一样，见 `RunStart`。 */
   startRun(input: RunStart): Promise<Result<{ run_id: string; created: boolean }>>
-  /** 新开的在前。 */
-  runs(workspace: string, limit: number): RunSummary[]
+  /** 新开的在前；`page` 只要这一页做法开的。 */
+  runs(workspace: string, limit: number, page?: string): RunSummary[]
   run(run_id: string): Result<RunView | LegacyRunView>
   /** 开始时那一版里，这次运行叫什么、这一步做什么；没有这次运行或这一步时是 null。不读结果单。 */
   stepOf(run_id: string, step: string): { name: string; goal: string } | null
@@ -117,6 +117,8 @@ export interface RunMissed {
 
 export interface StartPreview {
   graph: StepGraph
+  /** 用到的岗位此刻由谁担任；没人的是空的。和 `seen` 是同一次读到的。 */
+  posts: { post: string; who: string[] }[]
   playbook: PinnedPage
   reads: PinnedPage[]
   /** 每步是谁；岗位没人时为 null。 */

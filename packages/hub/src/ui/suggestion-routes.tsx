@@ -46,7 +46,7 @@ import {
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
-import { kbErrorText } from './kb-error-text.ts'
+import { impactReason, kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { normLinks } from './norm-links.ts'
@@ -100,8 +100,8 @@ const TASK_FIELDS = new Set([
   '_note',
   '_preview',
 ])
-const KB_FIELDS = new Set(['fingerprint', 'verdict', '_note'])
-const REVERT_FIELDS = new Set(['verdict', '_note', 'resume'])
+const KB_FIELDS = new Set(['fingerprint', 'impact', 'verdict', '_note'])
+const REVERT_FIELDS = new Set(['verdict', '_note', 'resume', 'impact'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -220,12 +220,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       registeredSecrets: deps.registeredSecrets,
     })
     const title = titles.get(deliverable) ?? deliverable
-    if (!pinned.ok) out.push(`交付约定 ${title} 现在不能用了`)
-    else if (pinned.data.version !== seen.deliverable.version) out.push(`交付约定 ${title} 已更新`)
+    if (!pinned.ok) out.push(`做法“${title}”现在不能用了`)
+    else if (pinned.data.version !== seen.deliverable.version) out.push(`做法“${title}”已更新`)
     return out
   }
 
-  /** 角色名字表与交付约定的显示名（只写标题，同名时带名字）。 */
+  /** 角色名字表与做法的显示名（只写标题，同名时带名字）。 */
   const lookups = async () => {
     const all = await roles()
     const listed = listDeliverables(deps.home, {
@@ -247,12 +247,18 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
    * 批或驳一份知识修改没成：发生了什么、知识库变没变、接下来做什么。页面随后按此刻的状态重画（不是空白页），
    * 内容变了的就显示最新的差异。
    */
-  const kbNotice = (op: 'approve' | 'reject' | 'revert' | 'resume', error: Failure): PageError => ({
+  const kbNotice = (
+    op: 'approve' | 'reject' | 'revert' | 'resume',
+    error: Failure,
+    seen?: string,
+  ): PageError => ({
     code: error.code,
     message: kbErrorText(
       op,
       error.code,
-      (error.details as { reason?: string } | undefined)?.reason,
+      error.code === 'impact_changed'
+        ? impactReason(seen, error.details)
+        : (error.details as { reason?: string } | undefined)?.reason,
     ),
     problems: [],
   })
@@ -446,6 +452,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice: extra.notice,
       error: extra.error,
       note: extra.note,
+      impact: review?.impact ? { shown: redactDeep(review.impact, out), projects } : null,
+      revert_impact: d.revert_impact ? { shown: redactDeep(d.revert_impact, out), projects } : null,
       held: review ? heldText(review.auto, record) : null,
       auto: d.suggestion.auto === true,
       change: applied
@@ -543,7 +551,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           cand.fingerprint ||
         hide(cand.goal) !== cand.goal
       ) {
-        problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和交付约定。'
+        problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和做法。'
         cand = undefined
       } else {
         const conflict =
@@ -586,7 +594,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         assignee: choiceOfAssignee(content.task.assignee),
       })
       problem = again.ok
-        ? '按现在的建法没法建任务，请在下方换一个角色或交付约定再看。'
+        ? '按现在的建法没法建任务，请在下方换一个角色或做法再看。'
         : (CANDIDATE_TEXT[again.error.code] ?? pageError(again.error).message)
     }
     // 批准时发现变了：顶部横幅已逐条写明，批准区不再重复原因。
@@ -736,6 +744,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       }
       const r = await deps.suggestions.approve(id, {
         fingerprint: formValue(form, 'fingerprint') ?? '',
+        ...(form.has('impact') ? { impact: formValue(form, 'impact') } : {}),
       })
       if (r.ok) {
         await deps.settle?.()
@@ -743,7 +752,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       }
       if (r.error.code === 'not_found') return notFound(c)
       return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-        notice: kbNotice('approve', r.error),
+        notice: kbNotice('approve', r.error, formValue(form, 'impact')),
         note,
       })
     }
@@ -785,7 +794,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         note,
         error: {
           code: 'suggestion_changed',
-          message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或交付约定。',
+          message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或做法。',
           problems: [],
         },
       })
@@ -834,11 +843,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       return render(c, id, query, 409, {
         note,
         changed: {
-          reasons: (reasons.length > 0 ? reasons : ['所选角色或交付约定与打开页面时不一致']).map(
-            hide,
-          ),
+          reasons: (reasons.length > 0 ? reasons : ['所选角色或做法与打开页面时不一致']).map(hide),
           next: Object.hasOwn(CANDIDATE_TEXT, code)
-            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或交付约定，点“更新预览”后再批准。'
+            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或做法，点“更新预览”后再批准。'
             : '下面已经换成最新的设置，核对后再批准。',
         },
       })
@@ -923,6 +930,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const op = resume ? 'resume' : 'revert'
     const note = formValue(form, '_note') ?? ''
     const verdict = REJECT_VERDICTS.find((v) => v === formValue(form, 'verdict'))
+    const impact = formValue(form, 'impact')
     const bad = (reason?: string) =>
       render(c, id, {}, 400, {
         notice: {
@@ -935,17 +943,18 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     if ([...form.keys()].some((k) => !REVERT_FIELDS.has(k))) return bad()
     if (!resume && record.reverted === null && verdict === undefined) return bad('verdict')
-    const r = await deps.suggestions.revert(
-      id,
-      resume ? { resume: true } : { kind: verdict, ...(note.trim() ? { note: note.trim() } : {}) },
-    )
+    const r = await deps.suggestions.revert(id, {
+      ...(resume ? { resume: true } : { kind: verdict }),
+      ...(!resume && note.trim() ? { note: note.trim() } : {}),
+      ...(impact === undefined ? {} : { impact }),
+    })
     if (r.ok) {
       await deps.settle?.()
       return c.redirect(suggestionHref(id), 303)
     }
     if (r.error.code === 'not_found') return notFound(c)
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-      notice: kbNotice(op, r.error),
+      notice: kbNotice(op, r.error, impact),
       note,
       verdict,
     })

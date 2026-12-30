@@ -19,6 +19,8 @@ import { type FC, Fragment, type ReactNode } from 'react'
 import { deliverableLabels } from './deliverable-label.ts'
 import { type PlaybookChoice, programLine, reviewerLine, SIGN_OFF_LINE } from './knowledge-pages.ts'
 import { kbEntryHref } from './page.tsx'
+import type { Lack } from './playbook-use.ts'
+import { Lacks } from './playbook-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { SitePage } from './shell.tsx'
@@ -28,22 +30,37 @@ import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 /** 新建任务页（`/ui/tasks/new`）。 */
 
+/** 按这一页会开成一次运行（add-playbook-flows F3）。 */
+export interface RunChoice {
+  name: string
+  description: string
+  steps: { id: string; title: string; who: string }[]
+  copies: number
+  /** 走完前给本人看的那一项；没有为 null。 */
+  confirm: string | null
+  /** 能用它的每个项目，各是一次现算的预览。`seen` 是此刻这一版的编号；算不出为 null，就还不能开始。 */
+  at: {
+    workspace: string
+    posts: { post: string; who: string[] }[]
+    missing: Lack[]
+    seen: string | null
+  }[]
+}
+
 export interface NewTaskModel {
   projects: ProjectNames
   /** 能用来建任务的做法页；读不到知识库时是空的。 */
   playbooks: PlaybookChoice[]
   /** 写坏了、没列出来的做法页。 */
   playbooks_broken: { id: string; title: string }[]
+  /** 会开成一次运行的那几页：每个项目里由谁做、还缺什么。 */
+  runs: RunChoice[]
   /** 角色的名字，写"交了以后谁核"用。 */
   role_names: ReadonlyMap<string, string>
-  /** 合法的约定：名字、标题与版本；要不要你签收（要的话，不勾也等你）。 */
-  deliverables: { name: string; title: string; version: string; human_confirm: boolean }[]
-  /** 列不出来的约定：写错的文件名；整个文件夹读不了时 `all`。 */
-  deliverables_unread: { files: string[]; all: boolean }
   values: {
     workspace: string
     goal: string
-    /** 按什么做：交付约定的名字，或者 `playbook:<做法>`。 */
+    /** 按什么做：`general` 是自带的“通用”，别的是 `playbook:<做法>`。 */
     deliverable: string
     context: string
     parent: string
@@ -122,38 +139,48 @@ const Choice: FC<{
   )
 }
 
-/** "按什么做"里做法的值：和交付约定的名字分得开。 */
+/** "按什么做"里做法的值：和自带的“通用”分得开。 */
 const PLAYBOOK_VALUE = 'playbook:'
 export const playbookValue = (name: string): string => `${PLAYBOOK_VALUE}${name}`
-/** 选的是哪一页做法；选的是交付约定为 null。 */
+/** 选的是哪一页做法；不是做法为 null。 */
 export const playbookIn = (value: string): string | null =>
   value.startsWith(PLAYBOOK_VALUE) ? value.slice(PLAYBOOK_VALUE.length) : null
+export const GENERAL = 'general'
 
-/** 做法和交付约定的叫法：短描述、标题；相同的才带上名字。 */
+const waysIn = (model: NewTaskModel) => [
+  ...model.playbooks.map(({ name, description, workspaces }) => ({
+    name,
+    description,
+    workspaces,
+  })),
+  ...model.runs.map(({ name, description, at }) => ({
+    name,
+    description,
+    workspaces: at.map((a) => a.workspace),
+  })),
+]
+/** 做法的叫法：短描述，相同的才带上名字。 */
 const wayLabels = (model: NewTaskModel) =>
-  deliverableLabels([
-    ...model.playbooks.map((p) => ({ name: playbookValue(p.name), title: p.description })),
-    ...model.deliverables,
-  ])
+  deliverableLabels(waysIn(model).map((p) => ({ name: p.name, title: p.description })))
 
-/** 按什么做：先列所选项目能用的做法，再列交付约定。 */
+/** 按什么做：先列所选项目能用的做法，再列自带的“通用”。 */
 const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }> = ({
   model,
   labels,
 }) => {
   const { deliverable: chosen, workspace } = model.values
-  const label = (value: string) => labels.get(value) ?? value
-  const book = playbookIn(chosen)
+  const book = playbookIn(chosen) ?? chosen
+  const ways = waysIn(model)
   return (
     <Choice
       id="nt-deliverable"
       name="deliverable"
       label="按什么做"
-      ask="选一页做法或交付约定"
-      gone={book === null ? `交付约定「${chosen}」` : `做法「${labels.get(chosen) ?? book}」`}
+      ask="选一页做法"
+      gone={`做法「${labels.get(book) ?? book}」`}
       options={[
         ...model.projects.refs.flatMap((ws) => {
-          const books = model.playbooks.filter((p) => p.workspaces.includes(ws))
+          const books = ways.filter((p) => p.workspaces.includes(ws))
           return books.length === 0
             ? []
             : [
@@ -162,16 +189,13 @@ const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }
                   when: ws,
                   options: books.map((p) => ({
                     value: playbookValue(p.name),
-                    label: label(playbookValue(p.name)),
+                    label: labels.get(p.name) ?? p.name,
                   })),
                 },
               ]
         }),
-        {
-          label: '交付约定：只写明交什么',
-          options: model.deliverables.map((d) => ({ value: d.name, label: label(d.name) })),
-        },
-      ].filter((g) => g.options.length > 0)}
+        { label: '自带的', options: [{ value: GENERAL, label: '通用' }] },
+      ]}
       selected={chosen}
       dependsOn={{ name: 'workspace', value: workspace }}
       submitted={model.submitted === true}
@@ -179,6 +203,65 @@ const WayChoice: FC<{ model: NewTaskModel; labels: ReadonlyMap<string, string> }
     />
   )
 }
+
+/** 选中的这页会开成一次运行：几步、各由谁做、这个项目还缺什么、哪几样带不进去。 */
+const RunNote: FC<{ model: NewTaskModel; run: RunChoice; label: string }> = ({
+  model,
+  run,
+  label,
+}) => (
+  <Chosen of="deliverable" value={playbookValue(run.name)} now={model.values.deliverable}>
+    <div
+      className="flex flex-col gap-1 text-body wrap-anywhere"
+      data-run-note={run.name}
+      role="status"
+    >
+      <p>
+        <TextLink href={kbEntryHref(`skills/${run.name}`)} external>
+          {label}
+        </TextLink>
+        ，一共 {run.steps.length} 步、{run.copies} 份活：
+      </p>
+      <ol className="list-decimal pl-6">
+        {run.steps.map((s) => (
+          <li key={s.id}>
+            {s.title}：{s.who}
+          </li>
+        ))}
+      </ol>
+      <p>
+        {run.confirm === null
+          ? '最后一步交齐就走完，不用你签收。'
+          : `最后一步做完，先给你看“${run.confirm}”，你说可以才算走完。`}
+      </p>
+      {run.at.map(({ workspace, posts, missing }) => {
+        const staffed = posts.filter((p) => p.who.length > 0)
+        return (
+          <Chosen
+            key={workspace}
+            of="workspace"
+            value={workspace}
+            now={model.values.workspace}
+            className="flex flex-col gap-1"
+          >
+            {staffed.length === 0 ? null : (
+              <p>
+                项目“{model.projects.of(workspace)}”里：
+                {staffed.map((p) => `${p.post} 岗位是 ${p.who.join('、')}`).join('；')}
+              </p>
+            )}
+            {missing.length === 0 ? null : (
+              <div className="text-destructive" data-run-missing={workspace}>
+                <p>项目“{model.projects.of(workspace)}”里还不能开始：</p>
+                <Lacks list={missing} project={workspace} external />
+              </div>
+            )}
+          </Chosen>
+        )
+      })}
+    </div>
+  </Chosen>
+)
 
 /** 选中的做法：交哪几项、必读哪几页、交了以后谁核、要不要你看。 */
 const PlaybookNote: FC<{ model: NewTaskModel; book: PlaybookChoice; label: string }> = ({
@@ -275,38 +358,20 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
   )
 }
 
-/** 哪些做法和约定没列出来、怎么恢复；都正常时没有。 */
-const waysUnread = (model: NewTaskModel): ReactNode => {
-  const { files, all } = model.deliverables_unread
-  const broken = model.playbooks_broken
-  const unlisted = model.deliverables.length === 0
-  const none = unlisted && model.playbooks.length === 0
-  if (!all && files.length === 0 && broken.length === 0 && !unlisted) return null
-  return (
-    <span className="text-waiting-text" data-ways-unread={none ? 'all' : 'some'}>
-      {none ? '现在没有能用的做法和交付约定，建不了任务。' : ''}
-      {broken.length > 0 ? (
-        <>
-          以下做法写得有问题，没有列在这里：
-          {broken.map(({ id, title }, i) => (
-            <Fragment key={id}>
-              {i > 0 ? '、' : ''}
-              <TextLink href={kbEntryHref(id)}>{title}</TextLink>
-            </Fragment>
-          ))}
-          。打开能看到哪里不对、怎么改。
-        </>
-      ) : null}
-      {files.length > 0
-        ? `${files.join('、')} 暂时读不出来，没有列在这里。请在电脑的终端里运行 raindown doctor，会写明怎么改，改好再刷新。`
-        : all
-          ? '放交付约定的文件夹读不出来。请在电脑的终端里运行 raindown doctor 查看原因，修好再刷新。'
-          : unlisted
-            ? '在终端运行 raindown init 会补上自带的几份交付约定，再刷新。'
-            : ''}
+/** 写坏了没列出来的做法，和怎么改；都正常时没有。 */
+const waysUnread = ({ playbooks_broken: broken }: NewTaskModel): ReactNode =>
+  broken.length === 0 ? null : (
+    <span className="text-waiting-text" data-ways-unread="">
+      以下做法写得有问题，没有列在这里：
+      {broken.map(({ id, title }, i) => (
+        <Fragment key={id}>
+          {i > 0 ? '、' : ''}
+          <TextLink href={kbEntryHref(id)}>{title}</TextLink>
+        </Fragment>
+      ))}
+      。打开能看到哪里不对、怎么改。
     </span>
   )
-}
 
 /** 选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
 const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
@@ -344,13 +409,48 @@ const moreOpen = ({ values: v, assignees }: NewTaskModel): boolean =>
   v.parent !== '' ||
   assignees.some((g) => g.roles.some((r) => r.id === v.assignee && r.external))
 
+/** 看到的是哪个项目、哪一页的哪一版：只带打开这一页时选着的那一个，换了选的就先给他看新的。 */
+const seenValue = (model: NewTaskModel): string | null => {
+  const { workspace, deliverable } = model.values
+  const page = playbookIn(deliverable)
+  const at = model.runs.find((r) => r.name === page)?.at.find((x) => x.workspace === workspace)
+  return at?.seen == null ? null : `${workspace} ${page} ${at.seen}`
+}
+export const seenIn = (value: string | undefined, workspace: string, page: string) => {
+  const head = `${workspace} ${page} `
+  return value?.startsWith(head) ? value.slice(head.length) : undefined
+}
+
+/** 开成一次运行时带不进去的几项：平常收起来，填过的才留着，写明要去掉。 */
+const NotForRuns: FC<{
+  model: NewTaskModel
+  name: 'assignee' | 'sign_off' | 'skills' | 'context' | 'parent'
+  children: ReactNode
+}> = ({ model, name, children }) => {
+  const { [name]: v, deliverable: now } = model.values
+  const runs = runValues(model)
+  const filled = typeof v === 'boolean' ? v : v.length > 0
+  return (
+    <Chosen of="deliverable" except={runs} unlessFilled={{ names: [name], filled }} now={now}>
+      {children}
+      <Chosen of="deliverable" value={runs} now={now}>
+        <p className="pt-1 text-note text-destructive" data-not-for-runs={name}>
+          选的这页做法带不了这一项，请去掉。
+        </p>
+      </Chosen>
+    </Chosen>
+  )
+}
+const runValues = (model: NewTaskModel) => model.runs.map((r) => playbookValue(r.name))
+
 export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   const v = model.values
   const labels = wayLabels(model)
-  const confirmed = [
-    ...model.playbooks.map((p) => ({ ...p, name: playbookValue(p.name) })),
-    ...model.deliverables,
-  ].flatMap((d) => (d.human_confirm ? [`“${labels.get(d.name)}”`] : []))
+  const seen = seenValue(model)
+  const runs = runValues(model)
+  const confirmed = model.playbooks.flatMap((p) =>
+    p.human_confirm ? [`“${labels.get(p.name)}”`] : [],
+  )
   return (
     <SitePage current="board" title="新建任务" crumbs={[sectionCrumb('board')]}>
       <PageBody width="form">
@@ -364,6 +464,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
           data-form="create"
         >
           <input type="hidden" name="_key" value={model.key} />
+          {seen === null ? null : <input type="hidden" name="_seen" value={seen} />}
           <Choice
             id="nt-workspace"
             name="workspace"
@@ -392,57 +493,95 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
                 key={book.name}
                 model={model}
                 book={book}
-                label={labels.get(playbookValue(book.name)) ?? book.description}
+                label={labels.get(book.name) ?? book.description}
+              />
+            ))}
+            {model.runs.map((run) => (
+              <RunNote
+                key={run.name}
+                model={model}
+                run={run}
+                label={labels.get(run.name) ?? run.description}
               />
             ))}
           </div>
-          <AssigneeChoice model={model} />
-          <div data-field="sign_off">
-            <Checkbox
-              id="nt-sign-off"
-              name="sign_off"
-              value="yes"
-              defaultChecked={v.sign_off}
-              label="我要亲自看"
-              help={
-                <span data-sign-off-help>
-                  {signOffHelp(
-                    confirmed.length > 0
-                      ? `${confirmed.join('、')}本来就要你签收，不勾也一样。`
-                      : '',
-                  )}
-                </span>
-              }
-            />
-          </div>
-          <Disclosure summary="更多设置" open={moreOpen(model)} openWith="external" id="nt-more">
-            <div className="flex flex-col gap-6">
-              <div data-field="readonly">
-                <Checkbox
-                  id="nt-readonly"
-                  name="readonly"
-                  value="yes"
-                  defaultChecked={v.readonly}
-                  label="只读"
-                  help={READONLY_HELP}
-                />
-              </div>
-              {model.skills?.length === 0 ? null : <SkillChoice model={model} />}
-              <Field
-                id="nt-context"
-                label="参考资料"
-                help="一行一条：网页地址、文件路径或笔记编号。"
-              >
-                <Textarea name="context" rows={3} defaultValue={textareaValue(v.context)} />
-              </Field>
-              <Field id="nt-parent" label="上级任务">
-                <Input name="parent" defaultValue={v.parent} placeholder="填任务编号" />
-              </Field>
+          <NotForRuns model={model} name="assignee">
+            <AssigneeChoice model={model} />
+          </NotForRuns>
+          <NotForRuns model={model} name="sign_off">
+            <div data-field="sign_off">
+              <Checkbox
+                id="nt-sign-off"
+                name="sign_off"
+                value="yes"
+                defaultChecked={v.sign_off}
+                label="我要亲自看"
+                help={
+                  <span data-sign-off-help>
+                    {signOffHelp(
+                      confirmed.length > 0
+                        ? `${confirmed.join('、')}本来就要你签收，不勾也一样。`
+                        : '',
+                    )}
+                  </span>
+                }
+              />
             </div>
-          </Disclosure>
-          <Button variant="primary" className="self-start">
-            新建任务
-          </Button>
+          </NotForRuns>
+          <Chosen
+            of="deliverable"
+            except={runs}
+            unlessFilled={{
+              names: ['skills', 'context', 'parent'],
+              filled: v.skills.length > 0 || v.context !== '' || v.parent !== '',
+            }}
+            now={v.deliverable}
+          >
+            <Disclosure summary="更多设置" open={moreOpen(model)} openWith="external" id="nt-more">
+              <div className="flex flex-col gap-6">
+                {/* 运行里每一步本来就只读。 */}
+                <Chosen of="deliverable" except={runs} now={v.deliverable}>
+                  <div data-field="readonly">
+                    <Checkbox
+                      id="nt-readonly"
+                      name="readonly"
+                      value="yes"
+                      defaultChecked={v.readonly}
+                      label="只读"
+                      help={READONLY_HELP}
+                    />
+                  </div>
+                </Chosen>
+                {model.skills?.length === 0 ? null : (
+                  <NotForRuns model={model} name="skills">
+                    <SkillChoice model={model} />
+                  </NotForRuns>
+                )}
+                <NotForRuns model={model} name="context">
+                  <Field
+                    id="nt-context"
+                    label="参考资料"
+                    help="一行一条：网页地址、文件路径或笔记编号。"
+                  >
+                    <Textarea name="context" rows={3} defaultValue={textareaValue(v.context)} />
+                  </Field>
+                </NotForRuns>
+                <NotForRuns model={model} name="parent">
+                  <Field id="nt-parent" label="上级任务">
+                    <Input name="parent" defaultValue={v.parent} placeholder="填任务编号" />
+                  </Field>
+                </NotForRuns>
+              </div>
+            </Disclosure>
+          </Chosen>
+          <Chosen of="deliverable" except={runs} now={v.deliverable}>
+            <Button variant="primary">新建任务</Button>
+          </Chosen>
+          {runs.length === 0 ? null : (
+            <Chosen of="deliverable" value={runs} now={v.deliverable}>
+              <Button variant="primary">现在开一次</Button>
+            </Chosen>
+          )}
         </form>
       </PageBody>
     </SitePage>

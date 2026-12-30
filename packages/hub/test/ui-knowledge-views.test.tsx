@@ -48,6 +48,8 @@ const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbRe
   after: '',
   needs_verdict: false,
   held: null,
+  impact: null,
+  revert_impact: null,
   auto: false,
   change: null,
   revert: null,
@@ -246,7 +248,7 @@ describe('审知识修改：第二步改的说法与交互', () => {
     }
   })
 
-  test('内部知识可以批准时说角色查到的就是这份；规范与技能说已建任务不变', () => {
+  test('内部知识可以批准时说角色查到的就是这份；规范与技能说正在跑的不变', () => {
     const internal = html(
       <KbReviewPage
         model={{
@@ -261,7 +263,7 @@ describe('审知识修改：第二步改的说法与交互', () => {
     )
     expect([
       text(internal).includes(KB_REVIEW_READY_INTERNAL),
-      text(norm).includes('已经建好的任务仍按原来的版本'),
+      text(norm).includes('正在跑的仍按原来的版本'),
     ]).toEqual([true, true])
   })
 

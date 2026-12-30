@@ -438,6 +438,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       graph,
       playbook,
       reads,
+      posts: posts.map((post) => ({ post, who: items.posts[post] ?? [] })),
       seen,
       ...staffed,
       switches: items.playbooks[page] ?? {},
@@ -1137,9 +1138,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const service: FlowService = {
     preview,
     startRun,
-    runs: (workspace, limit) => {
+    runs: (workspace, limit, page) => {
       const people = peopleNow()
-      return ledger.flowRuns({ workspace, limit }).flatMap((r) => {
+      return ledger.flowRuns({ workspace, page, limit }).flatMap((r) => {
         if (r.legacy) return [legacySummary(r)]
         const read = reader(r.run_id, people)
         return read === null ? [] : [read.summary()]

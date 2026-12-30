@@ -45,7 +45,7 @@ const retired = (id: string, message: string, hint: string): DoctorCheck => ({
 })
 
 const REMOVE = '改写好以后，旧文件你自己删'
-const SAMPLE = (name: string) => `在知识库新建一页做法，照“${name}”那页样例写`
+const SAMPLE = (name: string) => `在知识库新建一页做法，照“${name}”那份样例写`
 
 /** 这种规则问题是升级前的写法，不是写错：体检单列，同一角色的别的规则照常。 */
 export const isRetiredRule = (p: RuleProblem): boolean =>
@@ -70,7 +70,7 @@ export function retiredRuleCheck(
           retired(
             `rule.${role}.always`,
             `角色 ${file} 里到点就开的规则没有在执行：${always}`,
-            `${SAMPLE('每日检查')}，用 every 写几点开始，再到项目里打开“自己开始”；然后把这条规则从角色文件里删掉`,
+            `${SAMPLE('每天检查')}，用 every 写几点开始，再到项目里打开“自己开始”；然后把这条规则从角色文件里删掉`,
           ),
         ]),
     ...(custom === ''
@@ -79,7 +79,7 @@ export function retiredRuleCheck(
           retired(
             `rule.${role}.deliverable`,
             `角色 ${file} 里的规则写着已经没有的交付约定，没有在执行：${custom}`,
-            `${SAMPLE('单步')}，再把规则里的 deliverable 换成 playbook，写那一页的名字`,
+            `${SAMPLE('单独做一件')}，再把规则里的 deliverable 换成 playbook，写那一页的名字`,
           ),
         ]),
   ]
@@ -153,7 +153,7 @@ export function retiredChecks(home: string, registered: RegisteredSecrets): Doct
       retired(
         'flows',
         `config/flows/ 里的工作流没有生效：${list(flowFiles)}`,
-        `${SAMPLE('几个人各写、合稿、复核')}，再到项目的岗位里填上由谁担任；${REMOVE}`,
+        `${SAMPLE('分头写再合稿')}，再到项目的岗位里填上由谁担任；${REMOVE}`,
       ),
     )
 
@@ -164,7 +164,7 @@ export function retiredChecks(home: string, registered: RegisteredSecrets): Doct
       retired(
         'deliverables',
         `config/deliverables/ 里你改过的、自己写的交付约定没有生效：${list(files)}`,
-        `现在用的是自带的约定，原来写了要你确认的也不再等你点头。还要用的，${SAMPLE('单步')}，要你确认的写进去，再到新建任务、总入口或角色的规则里选那一页；${REMOVE}`,
+        `现在用的是自带的约定，原来写了要你确认的也不再等你点头。还要用的，${SAMPLE('单独做一件')}，要你确认的写进去，再到新建任务、总入口或角色的规则里选那一页；${REMOVE}`,
       ),
     )
 
@@ -185,7 +185,7 @@ export function retiredChecks(home: string, registered: RegisteredSecrets): Doct
         retired(
           `entry.${ref}`,
           `项目 ${ref} 的总入口写着已经没有的交付约定 ${hideSecrets(entry.deliverable, registered)}，现在派不了活`,
-          `${SAMPLE('单步')}，再到项目的总入口设置里选那一页`,
+          `${SAMPLE('单独做一件')}，再到项目的总入口设置里选那一页`,
         ),
       )
   }

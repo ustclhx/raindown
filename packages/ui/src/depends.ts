@@ -107,9 +107,15 @@ export function openDisclosures() {
 }
 
 interface Shown {
-  dataset: { chosenOf?: string; chosenValue?: string }
+  dataset: {
+    chosenOf?: string
+    chosenValue?: string
+    chosenExcept?: string
+    chosenFilled?: string
+  }
   toggleAttribute(name: string, force: boolean): boolean
   closest(selector: 'form'): Select['form']
+  querySelectorAll(selector: string): Iterable<{ type: string; checked?: boolean; value: string }>
 }
 
 /** `Chosen`：跟着同一张表单里那个下拉的所选值显示。 */
@@ -119,7 +125,20 @@ export function showChosen() {
     if (!form) continue
     const sync = () => {
       const chosen = form.elements.namedItem(el.dataset.chosenOf ?? '')?.value
-      el.toggleAttribute('data-on', chosen === el.dataset.chosenValue)
+      const { chosenValue, chosenExcept, chosenFilled } = el.dataset
+      const listed = (chosenExcept ?? chosenValue ?? '').split(' ').includes(String(chosen))
+      const filled =
+        chosenFilled !== undefined &&
+        [
+          ...el.querySelectorAll(
+            chosenFilled
+              .split(' ')
+              .map((name) => `[name="${name}"]`)
+              .join(),
+          ),
+        ].some((x) => (x.type === 'checkbox' ? x.checked === true : x.value.trim() !== ''))
+      const on = chosenExcept === undefined ? listed : !listed || filled
+      el.toggleAttribute('data-on', on)
     }
     // 别的下拉跟着变时（`dependsOn`）不发 change，等它们变完再看。
     const later = () => setTimeout(sync)

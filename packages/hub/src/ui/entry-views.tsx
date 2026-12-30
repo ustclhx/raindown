@@ -17,11 +17,12 @@ import {
 import type { FC } from 'react'
 import type { EntrySetting } from '../chat/types.ts'
 import { deliverableLabels } from './deliverable-label.ts'
+import { GENERAL, playbookIn, playbookValue } from './new-task-views.tsx'
 import { projectHref } from './project-names.ts'
 import { SitePage } from './shell.tsx'
 import { roleOptionLabel } from './task-parts.tsx'
 
-/** 项目页上"总入口"一节（add-conversation D6、D15）：设谁、能派给谁、用哪份约定、暂停，今天派了几张。 */
+/** 项目页上"总入口"一节（add-conversation D6、D15）：设谁、能派给谁、照哪页做法派、暂停，今天派了几张。 */
 
 export interface EntryCandidate {
   id: string
@@ -48,7 +49,8 @@ export interface EntryModel {
   problem: string | null
   /** 已经保存，另有要写明的：没能记进历史。 */
   note: string | null
-  deliverables: { name: string; title: string }[]
+  /** 派得出去的做法页：只有开普通任务的。读不到知识库时是空的。 */
+  playbooks: { name: string; title: string }[]
   /** 没保存成时填着的和原因。 */
   draft: EntryDraft | null
 }
@@ -59,7 +61,8 @@ export interface EntryDraft {
   /** 派给全部，还是只派给选中的；还没选是空的。 */
   scope: EntryScope | ''
   send_to: string[]
-  deliverable: string
+  /** 和新建任务页的“按什么做”一样的值。 */
+  playbook: string
   paused: boolean
   message: string
 }
@@ -87,14 +90,15 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
     role: setting?.role ?? '',
     scope: setting?.can_send_to ? 'some' : 'all',
     send_to: setting?.can_send_to ?? [],
-    deliverable: setting?.playbook ?? 'general',
+    playbook: setting?.playbook ? playbookValue(setting.playbook) : GENERAL,
     paused: setting?.paused ?? false,
   }
-  const titles = deliverableLabels(model.deliverables)
+  const titles = deliverableLabels(model.playbooks)
   const action = `${projectHref(model.ref)}/entry`
   /** 原来选的已经没有了：空着，要他重新选，不替他换成别的。 */
   const noRole = v.role !== '' && !roles.some((r) => r.id === v.role)
-  const noDeliverable = !model.deliverables.some((d) => d.name === v.deliverable)
+  const chosen = playbookIn(v.playbook)
+  const gone = v.playbook !== GENERAL && !model.playbooks.some((d) => d.name === chosen)
   return (
     <form
       method="post"
@@ -151,20 +155,22 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
         ))}
       </fieldset>
       <Field
-        id="entry-deliverable"
-        label="派出去的任务用哪份交付约定"
-        error={
-          noDeliverable && v.deliverable !== '' ? '原来选的约定已经没有了，请重新选。' : undefined
-        }
+        id="entry-playbook"
+        label="派出去的任务按什么做"
+        help="分几步做、或能自己开始的做法，在项目页的“做法”里点“让总入口能用”。"
+        error={gone && v.playbook !== '' ? '原来选的做法现在用不了，请重新选。' : undefined}
       >
         <Select
-          name="deliverable"
-          defaultValue={noDeliverable ? '' : v.deliverable}
-          {...(noDeliverable ? { placeholder: '请选一份约定' } : {})}
-          options={model.deliverables.map((d) => ({
-            value: d.name,
-            label: titles.get(d.name) ?? d.title,
-          }))}
+          name="playbook"
+          defaultValue={gone ? '' : v.playbook}
+          {...(gone ? { placeholder: '请选一页做法' } : {})}
+          options={[
+            ...model.playbooks.map((d) => ({
+              value: playbookValue(d.name),
+              label: titles.get(d.name) ?? d.title,
+            })),
+            { value: GENERAL, label: '通用' },
+          ]}
         />
       </Field>
       <Checkbox
@@ -188,7 +194,7 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
 
 export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
   const { setting, roles, draft } = model
-  const titles = deliverableLabels(model.deliverables)
+  const titles = deliverableLabels(model.playbooks)
   const { gone, problem } = model
   const names = new Map([
     ...gone.map((r) => [r.id, `${r.name}（已经不在这个项目里）`] as const),
@@ -215,7 +221,13 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
       ) : (
         <>
           {setting.problem ? (
-            <Alert variant="waiting" title="现在不能用">
+            <Alert
+              variant="waiting"
+              title={
+                // 只挡派活，它仍是总入口。
+                setting.problem.code === 'playbook_unusable' ? '现在派不了任务' : '现在不能用'
+              }
+            >
               {setting.problem.message}
             </Alert>
           ) : null}
@@ -230,8 +242,11 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
                     : setting.can_send_to.map((r) => names.get(r) ?? r).join('、') || '一个都没有',
               },
               {
-                label: '交付约定',
-                value: titles.get(setting.playbook ?? 'general') ?? setting.playbook,
+                label: '按什么做',
+                value:
+                  setting.playbook === null
+                    ? '通用'
+                    : (titles.get(setting.playbook) ?? setting.playbook),
               },
               {
                 label: '今天派了',

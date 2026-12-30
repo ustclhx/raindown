@@ -114,6 +114,10 @@ const compare = (pinned: string, current: string | null | undefined): PinNow =>
         ? 'same'
         : 'newer'
 
+/** 固定的一页或一个技能和当前提交比。 */
+export const pinNow = (know: KnowledgeSnapshot, id: string, pinned: string): PinNow =>
+  compare(pinned, contentNow(know, id))
+
 type Claim = { claim_id: string; claimant: string }
 
 /** 读取看哪一次领取：正在做的这一次；已经结束的任务看最后一次。 */
@@ -262,7 +266,7 @@ export function taskKnowledgeView(o: {
     id: p.id,
     title: o.titleOf(p.id),
     version: p.version,
-    now: compare(p.content, contentNow(know, p.id)),
+    now: pinNow(know, p.id, p.content),
     read: readState(task, events, claim, p),
   })
   const reviewing = task.basis?.kind === 'norm_review'
@@ -270,7 +274,7 @@ export function taskKnowledgeView(o: {
   const outcomes = reviewing
     ? []
     : outcomesOf(o.ledger, task.id, created, live, fixed.norms, o.hide)
-  const pinNow = (n: PinnedNorm): PinNow =>
+  const normNow = (n: PinnedNorm): PinNow =>
     compare(
       n.digest,
       know.state === 'ok' ? (know.norms.find((x) => x.id === n.id)?.digest ?? null) : undefined,
@@ -286,7 +290,7 @@ export function taskKnowledgeView(o: {
       effective_on: n.effective_on,
       text: n.text,
       outcome: outcomes[i] ?? null,
-      now: pinNow(n),
+      now: normNow(n),
     })),
     omitted: fixed.norms_omitted,
     broken: (fixed.norms_broken ?? []).map((b) => ({
@@ -298,7 +302,7 @@ export function taskKnowledgeView(o: {
       id: s.id,
       version: s.version,
       description: s.description,
-      now: compare(s.tree, contentNow(know, s.id)),
+      now: pinNow(know, s.id, s.tree),
     })),
     earlier: reviewing
       ? []
@@ -311,7 +315,7 @@ export function taskKnowledgeView(o: {
                 const n = fixed.norms[i] as PinnedNorm
                 return outcome.kind === 'review' &&
                   !['before', 'flow', 'skip'].includes(outcome.state)
-                  ? [{ id: n.id, title: o.titleOf(n.id), outcome, now: pinNow(n) }]
+                  ? [{ id: n.id, title: o.titleOf(n.id), outcome, now: normNow(n) }]
                   : []
               },
             ),

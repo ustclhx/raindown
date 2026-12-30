@@ -40,11 +40,11 @@ const submissions = (e: UiEnv, id: string) => e.store.taskSubmissions(id)
 const typesOf = (e: UiEnv, id: string) => e.types(id)
 
 describe('新建任务页', () => {
-  test('自带的约定只列通用那份、只显示标题；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
+  test('没有做法时只列“通用”；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
     const e = await setup()
     const page = await e.get('/ui/tasks/new')
     expect(page.status).toBe(200)
-    expect(page.html).toContain('<option value="general" selected="">通用交付</option>')
+    expect(page.html).toContain('<option value="general" selected="">通用</option>')
     const form = {
       _key: e.hidden(page.html, '_key'),
       workspace: WS,

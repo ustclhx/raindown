@@ -130,6 +130,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/chats/:id/turns/:turn/again',
   'POST /ui/chats/:id/turns/:turn/move',
   'POST /ui/chats/:id/turns/:turn/stop',
+  'POST /ui/projects/:id/playbooks/post',
+  'POST /ui/projects/:id/playbooks/switch',
   'POST /ui/projects/:id/entry',
   'POST /ui/projects/:id/entry/remove',
   // 新建项目（add-workspace-create）
@@ -140,6 +142,9 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   // 工作流的几页（add-flows D12）
   'GET /ui/runs/:run',
   'POST /ui/runs/:run/decide',
+  // 旧工作流的两个地址：写明不用了、去哪里
+  'GET /ui/projects/:id/new-flow',
+  'GET /ui/projects/:id/flows/:flow',
   'GET /ui/reports',
   'GET /ui/reports/:date',
   'POST /ui/projects/:id/sources',
