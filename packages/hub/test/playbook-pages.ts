@@ -243,7 +243,7 @@ export const TEAM_PROJECT_PAGES: Row[] = [
   ],
   [
     'run-of-page',
-    'GET /ui/runs/:id',
+    'GET /ui/runs/:run',
     get(() => {
       const last = usual['evening-check']?.last
       return `/ui/runs/${last?.state === 'started' ? last.run_id : ''}`
