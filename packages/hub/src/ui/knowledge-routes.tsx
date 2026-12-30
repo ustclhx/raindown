@@ -149,6 +149,8 @@ import { webWording } from './wording.tsx'
  * 写锁），Raindown 在停时不写。
  */
 
+const NAME_TAKEN = '这个名字已经被占用了'
+
 /** 保存成功后条目页上方的一句。规范和技能说明只影响之后新建的任务。 */
 const savedText = (kind: string | undefined) =>
   kind === 'norm' || kind === 'skill'
@@ -1170,7 +1172,20 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       const draft = kind === 'skill' ? name : 'new-page'
       const description = values.description.trim() || '新做法'
       const text = kbFileOf(tier, { ...values, name: draft, description }, null, null, false)
-      return again(200, await lookAhead(`skills/${draft}`, text))
+      const ahead = await lookAhead(`skills/${draft}`, text)
+      const taken = await readKbFacts(deps.home, `skills/${draft}`, null)
+      if (!taken.ok || taken.data.current === null) return again(200, ahead)
+      // 和保存时说的一样；那一页的影响和这份新的无关。
+      return again(200, {
+        ...ahead,
+        impact: null,
+        error: ahead.error ?? {
+          code: 'entry_exists',
+          message: '已经有一条用这个名字的知识了，保存之前请换一个名字。',
+          problems: [],
+        },
+        problems: new Map([...ahead.problems, ['name', [NAME_TAKEN]]]),
+      })
     }
     if (name === '' || kind !== tier) {
       return again(400, {
@@ -1217,7 +1232,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (r.error.code === 'entry_exists') {
       return again(409, {
         error: { code: 'entry_exists', message: r.error.message, problems: [] },
-        problems: new Map([['name', ['这个名字已经被占用了']]]),
+        problems: new Map([['name', [NAME_TAKEN]]]),
       })
     }
     return again(kbStatus(r.error), {

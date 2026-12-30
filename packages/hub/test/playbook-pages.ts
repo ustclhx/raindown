@@ -94,6 +94,10 @@ export const withTeam = (demo: FlowService, real: FlowService): FlowService => (
   ...demo,
   preview: real.preview,
   startRun: real.startRun,
+  run: (id) => {
+    const r = demo.run(id)
+    return r.ok ? r : real.run(id)
+  },
   runs: (ws, limit) => (ws === TEAM ? real.runs(ws, limit) : demo.runs(ws, limit)),
 })
 const MISSED = {
@@ -223,6 +227,14 @@ export const TEAM_PROJECT_PAGES: Row[] = [
     '#playbooks',
   ],
   ['project-playbooks', 'GET /ui/projects/:id', get(URL_OF_TEAM)],
+  [
+    'run-of-page',
+    'GET /ui/runs/:id',
+    get(() => {
+      const last = usual['evening-check']?.last
+      return `/ui/runs/${last?.state === 'started' ? last.run_id : ''}`
+    }),
+  ],
   [
     'project-old-flows',
     'GET /ui/projects/:id',

@@ -124,6 +124,16 @@ describe('写一页做法', () => {
     expect(String(formFields(seen.html).body)).toContain('kind: plan-check')
   })
 
+  test('先看一眼时名字已经被占用：这时就说，图照样画，不写成会影响原来那一页', async () => {
+    const e = await setup()
+    await withPage(e, 'daily')
+    const fields = formFields((await open(e, sample('daily'))).html)
+    const seen = await e.post('/ui/knowledge/new', { ...fields, _preview: '1' })
+    expect(text(seen.html)).toContain('这个名字已经被占用了')
+    expect(seen.html).toContain('data-step=')
+    expect(seen.html).not.toContain('data-section="impact"')
+  })
+
   test('写错的按行说，写好的都在', async () => {
     const e = await setup()
     const fields = formFields((await open(e, sample('several'))).html)

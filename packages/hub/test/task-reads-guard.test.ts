@@ -518,6 +518,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 1,
     },
   ],
+  'hub/src/ui/project-playbooks.ts': [OWNER, { listInboxItems: 1 }],
   'hub/src/ui/run-facts.ts': [OWNER, { getTask: 1, listSuggestions: 1, flowTasks: 1 }],
   'hub/src/ui/source-routes.tsx': [OWNER, { chats: 1, listSuggestions: 2 }],
   'hub/src/ui/source-views.tsx': [OWNER, { chats: 1 }],
