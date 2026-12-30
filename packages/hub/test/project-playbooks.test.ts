@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readWorkspaceItemsSync } from '@raindown/core'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
 import type { EveryState } from '../src/flows/schedule.ts'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-samples.ts'
 import { WS } from './delivery-fixtures.ts'
 import { entryInFile } from './entry-file.ts'
 import { commitBrain, doc, put } from './kb-diff-fixtures.ts'
-import { oldRule, TEAM_ROLES } from './playbook-pages.ts'
+import { lateFlows, oldRule, TEAM_ROLES } from './playbook-pages.ts'
 import {
   block,
   open,
@@ -17,7 +18,7 @@ import {
   swapPerson,
   text,
 } from './playbook-web-fixtures.ts'
-import type { UiEnv } from './ui-fixtures.ts'
+import { formFields, type UiEnv } from './ui-fixtures.ts'
 
 /** 项目页的“做法”一节：看能不能开始，填岗位，打开关掉（add-playbook-flows 5.4）。 */
 
@@ -40,16 +41,22 @@ const file = (e: UiEnv) =>
   readFileSync(join(e.home, 'config', 'workspaces', `${WS.slice('ws/'.length)}.yaml`), 'utf8')
 const versionIn = (html: string) => /name="version" value="([^"]*)"/.exec(html)?.[1] as string
 const row = (html: string, page: string) => block(html, `data-playbook="${page}"`, '</li>')
-const post = (e: UiEnv, version: string, name: string, who: string[], more: object = {}) =>
-  e.post(
-    `${PROJECT}/playbooks/post`,
-    {
-      ...{ version, post: name },
-      ...Object.fromEntries(who.map((id, i) => [`who_${i + 1}`, id])),
-      ...more,
-    },
-    { handmade: true },
-  )
+/** 岗位那张表单上现在填着的。 */
+const postsIn = (html: string) => {
+  const at = html.indexOf('data-keep="posts"')
+  return formFields(html.slice(at, html.indexOf('</form>', at)))
+}
+/** 在这一页的岗位表单里把几个岗位改成这几个人，点保存。 */
+const post = (e: UiEnv, html: string, change: Record<string, string[]>) => {
+  const fields = postsIn(html)
+  for (const [name, who] of Object.entries(change))
+    for (let i = 1; i <= 8; i++) {
+      const field = `who.${name}.${i}`
+      if (field in fields || who[i - 1]) fields[field] = who[i - 1] ?? ''
+    }
+  return e.post(`${PROJECT}/playbooks/post`, fields, { handmade: true })
+}
+const postsOf = (e: UiEnv) => readWorkspaceItemsSync(e.home, WS)?.posts
 /** 照这一页上写的去点；页面上没有按钮的、旧页面留下的也交得过来。 */
 const flip = (e: UiEnv, html: string, what: string, to: string, page = 'daily-check') => {
   const forms = html.slice(html.indexOf(`data-switch="${page}/`))
@@ -134,18 +141,14 @@ test('填岗位：旧页面上保存不写，给出最新的，写好的留着�
   const first = await open(e, PROJECT)
   swapPerson(e, 'dd', 'cc')
   const before = file(e)
-  const refused = await post(e, versionIn(first.html), 'writer', ['bb', 'dd'])
+  const refused = await post(e, first.html, { writer: ['bb', 'dd'] })
   expect(refused.status).toBe(409)
   expect(file(e)).toBe(before)
-  const form = refused.html.slice(refused.html.indexOf('data-form="post-writer"'))
-  expect([...form.matchAll(/value="(\w+)" selected/g)].slice(0, 2).map((m) => m[1])).toEqual([
-    'bb',
-    'dd',
-  ])
+  expect(postsIn(refused.html)).toMatchObject({ 'who.writer.1': 'bb', 'who.writer.2': 'dd' })
   // 别的岗位给的是最新的。
   expect(block(refused.html, 'data-post="reviewer"', '</li>')).toContain('写手cc')
 
-  const saved = await post(e, versionIn(refused.html), 'writer', ['bb', 'dd', ''])
+  const saved = await post(e, refused.html, {})
   expect(saved.status).toBe(303)
   expect((await open(e, saved.location as string)).text).toContain('岗位已保存')
   expect(file(e)).toContain('# 复核的人每月换')
@@ -158,14 +161,14 @@ test('选了两次、选了进不来的、中间空着、不存在的岗位：�
   const e = await setup(['several'])
   setItems(e, STAFFED)
   const before = file(e)
-  const version = versionIn((await open(e, PROJECT)).html)
+  const { html } = await open(e, PROJECT)
   for (const [name, who, said] of [
     ['writer', ['aa', 'aa'], '同一个 bot 选了两次'],
     ['writer', ['aa', 'nobody'], '进不了这个项目'],
     ['writer', ['', 'aa'], '第 1 个还空着'],
     ['ghost', ['aa'], 'ghost 岗位已经没有做法用到了'],
   ] as const) {
-    const r = await post(e, version, name, [...who])
+    const r = await post(e, html, { [name]: [...who] })
     expect(r.status).toBe(400)
     expect(text(r.html)).toContain(said)
   }
@@ -211,6 +214,7 @@ test('看过以后这一页改了、删了又重建：不打开，给出现在�
   expect(row(changed, 'daily-check')).toContain('打开后每天 07:30 自己开始。')
   // 内容一字不差地重建，也不是他看到的那一页了。
   await rewrite(e, 'daily', null)
+  // 提交时间只到秒，隔开一秒才是两次创建；同一秒里删了又重建，人做不出来，不处理。
   await Bun.sleep(1100)
   await rewrite(e, 'daily', body.replace('daily_at: 09:00', 'daily_at: 07:30'))
   const again = await refused(changed)
@@ -232,43 +236,107 @@ test('单步页写了由谁做却没人：不能让总入口用，本人照旧�
   expect((await flip(e, shown.html, 'entry', 'on', name)).status).toBe(409)
   expect(file(e)).not.toContain(name)
 
-  const filled = await post(e, versionIn(shown.html), 'clerk', ['aa'])
+  const filled = await post(e, shown.html, { clerk: ['aa'] })
   expect(filled.status).toBe(303)
   const on = await flip(e, (await open(e, PROJECT)).html, 'entry', 'on', name)
   expect(on.status).toBe(303)
   expect(row((await open(e, PROJECT)).html, name)).toContain('总入口能用')
 })
 
-test('保存一个岗位：因此能开始的做法给出链接；别的岗位选了没存的留着', async () => {
+test('一次保存改过的几个岗位：清空的也写进去，没改的不动，因此能开始的给出链接', async () => {
   const e = await setup(['daily', 'several'])
-  setItems(e, { posts: { writer: ['aa', 'bb'], lead: ['cc'] } })
+  setItems(e, { posts: { writer: ['aa', 'bb'], reviewer: ['dd'] } })
   const first = await open(e, PROJECT)
-  const drafts = JSON.stringify([{ form: 'post-reviewer', fields: { who_1: 'dd' } }])
-  const kept = await post(e, versionIn(first.html), 'checker', ['aa'], { _drafts: drafts })
-  expect(kept.status).toBe(200)
-  expect(text(kept.html)).toContain('岗位已保存')
-  expect(text(kept.html)).toContain('能开始了')
-  expect(kept.html).toContain('href="#playbook-daily-check"')
-  expect(file(e)).toContain('checker')
-  expect(file(e)).not.toContain('reviewer')
-  const form = kept.html.slice(kept.html.indexOf('data-form="post-reviewer"'))
-  expect(/value="(\w+)" selected/.exec(form)?.[1]).toBe('dd')
-
-  const saved = await post(e, versionIn(kept.html), 'reviewer', ['dd'])
+  const saved = await post(e, first.html, { checker: ['aa'], reviewer: [] })
   expect(saved.status).toBe(303)
-  expect((await open(e, saved.location as string)).html).toContain(
-    `href="#playbook-${PLAYBOOK_SAMPLES.several.name}"`,
+  expect(postsOf(e)).toEqual({ writer: ['aa', 'bb'], checker: ['aa'] })
+  const next = await open(e, saved.location as string)
+  expect(next.text).toContain('岗位已保存')
+  expect(next.html).toContain('href="#playbook-daily-check"')
+  expect(next.html).not.toContain(`href="#playbook-${PLAYBOOK_SAMPLES.several.name}"`)
+})
+
+test('有一个岗位不合格：都不写，那一个写明为什么，别的改动和清空的都留着', async () => {
+  const e = await setup(['several'])
+  setItems(e, STAFFED)
+  const before = file(e)
+  const first = await open(e, PROJECT)
+  const r = await post(e, first.html, { writer: ['bb', 'bb'], lead: ['aa'], reviewer: [] })
+  expect([r.status, file(e)]).toEqual([400, before])
+  expect(block(r.html, 'data-unsaved')).toContain('这次都没有保存')
+  expect(block(r.html, 'data-post="writer"', '</li>')).toContain('同一个 bot 选了两次')
+  expect(postsIn(r.html)).toMatchObject({
+    ...{ 'who.writer.1': 'bb', 'who.writer.2': 'bb', 'who.lead.1': 'aa', 'who.reviewer.1': '' },
+  })
+  expect((await post(e, r.html, { writer: ['bb', 'aa'] })).status).toBe(303)
+  expect(postsOf(e)).toEqual({ writer: ['bb', 'aa'], lead: ['aa'] })
+})
+
+test('有人进不了这个项目了：没动它的照样能存别的岗位', async () => {
+  const e = await setup(['several'])
+  setItems(e, { posts: { writer: ['aa', 'gone'], lead: ['cc'] } })
+  const first = await open(e, PROJECT)
+  expect(first.text).toContain('gone 进不了这个项目了，请换一个')
+  expect((await post(e, first.html, { reviewer: ['dd'] })).status).toBe(303)
+  expect(postsOf(e)).toEqual({ writer: ['aa', 'gone'], lead: ['cc'], reviewer: ['dd'] })
+})
+
+test('点开关时岗位改了没保存：选的和清空的都留着', async () => {
+  const e = await setup(['daily', 'several'])
+  setItems(e, { posts: { checker: ['aa'], reviewer: ['dd'] } })
+  const first = await open(e, PROJECT)
+  const fields = { ...postsIn(first.html), 'who.reviewer.1': '', 'who.lead.1': 'cc' }
+  const { version: _, ...picked } = fields as Record<string, string>
+  const at = first.html.indexOf('data-switch="daily-check/auto/on"')
+  const on = formFields(first.html.slice(at, first.html.indexOf('</form>', at)))
+  const r = await e.post(
+    `${PROJECT}/playbooks/switch`,
+    { ...on, _drafts: JSON.stringify([{ form: 'posts', fields: picked }]) },
+    { handmade: true },
   )
+  expect(r.status).toBe(200)
+  expect(postsIn(r.html)).toMatchObject({
+    ...{ 'who.reviewer.1': '', 'who.lead.1': 'cc', 'who.checker.1': 'aa' },
+  })
+  expect((await post(e, r.html, {})).status).toBe(303)
+  expect(postsOf(e)).toEqual({ checker: ['aa'], lead: ['cc'] })
+})
+
+test('别的做法后来开了很多次：这一页的上次还在', async () => {
+  const late = lateFlows()
+  const e = await playbookEnv(() => null, {}, { late })
+  envs.push(e)
+  for (const name of ['daily-check', 'other-check']) {
+    const { description, body } = PLAYBOOK_SAMPLES.daily
+    put(e.e, `skills/${name}/SKILL.md`, doc(skillHeaderOf(name, { description }), body))
+  }
+  await commitBrain(e.e)
+  setItems(e, { posts: { checker: ['aa'] } })
+  const { service } = late.runtime()
+  const runOnce = async (page: string, n: number) => {
+    const by = { kind: 'user' } as const
+    const r = await service.startRun({ workspace: WS, page, by, ask: '看一遍', key: `k${n}` })
+    if (!r.ok) throw new Error(r.error.message)
+    const run = service.run(r.data.run_id)
+    if (!run.ok) throw new Error(run.error.message)
+    await service.decide(r.data.run_id, { op: 'stop' }, run.data.seq)
+    return r.data.run_id
+  }
+  const old = await runOnce('daily-check', 0)
+  for (let n = 1; n <= 51; n++) await runOnce('other-check', n)
+  const { html } = await open(e, PROJECT)
+  const at = html.indexOf('data-playbook="daily-check"')
+  expect(html.slice(at, html.indexOf('</li>', at))).toContain(`/ui/runs/${old}`)
 })
 
 test('岗位刚从做法里去掉：没有保存，选的是谁和原因都还写着', async () => {
   const e = await setup(['daily'])
   const first = await open(e, PROJECT)
   await rewrite(e, 'daily', PLAYBOOK_SAMPLES.daily.body.replace('post: checker', 'post: looker'))
-  const r = await post(e, versionIn(first.html), 'checker', ['bb'])
+  const r = await post(e, first.html, { checker: ['bb'] })
   expect(r.status).toBe(400)
   const said = block(r.html, 'data-lost="checker"', '</div></div>')
-  expect(said).toContain('checker 岗位已经没有做法用到了，这次没有保存')
+  expect(said).toContain('checker 岗位已经没有做法用到了')
   expect(said).toContain('写手bb')
   expect(file(e)).not.toContain('checker')
 })

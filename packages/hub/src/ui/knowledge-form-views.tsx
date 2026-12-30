@@ -82,6 +82,8 @@ export interface KbFormModel {
   preview: PlaybookView | null
   /** 改这一页会影响哪里；没有哪里在用为 null。 */
   impact: PlaybookImpact | null
+  /** 这次没写影响时，上次看过的是哪一份；没看过是空的。 */
+  seen: string
   /** 选种类的链接要带上的参数（项目、出处）。 */
   carry: string
   projects: ProjectNames
@@ -1296,11 +1298,11 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
               </div>
             )}
             <div className={cn(part, 'gap-4')}>
+              {model.impact === null && model.seen === '' ? null : (
+                <input type="hidden" name="impact" value={model.impact?.seen ?? model.seen} />
+              )}
               {model.impact === null ? null : (
-                <>
-                  <input type="hidden" name="impact" value={model.impact.seen} />
-                  <Impact impact={model.impact} projects={model.projects} />
-                </>
+                <Impact impact={model.impact} projects={model.projects} />
               )}
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <Button variant="primary">保存</Button>

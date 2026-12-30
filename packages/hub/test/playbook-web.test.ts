@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-samples.ts'
 import { WS } from './delivery-fixtures.ts'
@@ -292,26 +294,53 @@ describe('改了会影响哪里', () => {
     expect((await e.post(EDIT, formFields(seen.html))).status).toBe(303)
   })
 
-  test('编辑：看过影响以后因为别的没存成，影响还在，改好再存不用多看一次', async () => {
+  test('编辑：看过影响以后写坏了，只说哪里要改；原样改回来就能存，换成别的内容要重看', async () => {
     const e = await inUse()
-    const first = await e.post(EDIT, await edited(e))
-    const fields = formFields(first.html)
-    const bad = await e.post(EDIT, { ...fields, description: '' })
-    expect([bad.status, bad.html.includes('data-error-code="validation_failed"')]).toEqual([
-      400,
-      true,
-    ])
-    expect(String(formFields(bad.html).body)).toContain('daily_at: 07:30')
+    const before = readBrain(e.e, FILE)
+    const first = formFields((await e.post(EDIT, await edited(e))).html)
+    const bad = await e.post(EDIT, { ...first, description: '' })
+    expect(bad.status).toBe(400)
+    expect(bad.html).toContain('data-error-code="validation_failed"')
+    expect(bad.html).not.toContain('data-section="impact"')
+    const back = formFields(bad.html)
+    const other = String(back.body).replace('07:30', '06:15')
+    const again = await e.post(EDIT, {
+      ...back,
+      description: first.description as string,
+      body: other,
+    })
+    expect([again.status, readBrain(e.e, FILE)]).toEqual([409, before])
+    expect(shownIn(again.html)).toContain('改完每天 06:15')
+    expect((await e.post(EDIT, { ...back, description: first.description as string })).status).toBe(
+      303,
+    )
+    expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
   })
 
-  test('新建：规则已经选了这个名字的，先写明影响，再点一次才建', async () => {
+  test('先看一眼时正文写坏了：不说这一页没有了，只说哪里要改', async () => {
+    const e = await inUse()
+    const { body, ...fields } = await edited(e)
+    const bad = String(body).replace('type: choice', 'type: pick')
+    const r = await e.post(EDIT, { ...fields, body: bad, _preview: '1' })
+    expect(r.html).toContain('data-error-code="validation_failed"')
+    expect(r.html).not.toContain('data-section="impact"')
+  })
+
+  test('新建：规则已经选了这个名字的，先写明影响，再点一次才建；看过以后规则又变了要重看', async () => {
     const e = await setup(undefined, { tidier: tidier() })
     const fields = formFields((await open(e, sample('daily'))).html)
     const plain = { ...fields, body: ONE_STEP }
     const first = await e.post('/ui/knowledge/new', plain)
     expect(first.status).toBe(409)
     expect(shownIn(first.html)).toContain('收拾的 的自动化规则 tidy')
-    expect((await e.post('/ui/knowledge/new', formFields(first.html))).status).toBe(303)
+    const role = join(e.home, 'config', 'principals', 'tidier.yaml')
+    writeFileSync(role, readFileSync(role, 'utf8').replace('08:00', '10:45'))
+    const again = await e.post('/ui/knowledge/new', formFields(first.html))
+    expect(again.status).toBe(409)
+    expect(existsSync(join(e.home, 'brain', FILE))).toBe(false)
+    expect(shownIn(again.html)).toContain('每天 10:45')
+    expect(formFields(again.html).body).toBe(formFields(first.html).body as string)
+    expect((await e.post('/ui/knowledge/new', formFields(again.html))).status).toBe(303)
   })
 
   test('规则：写明时刻、条件、哪个项目；改完执行不了的写原因', async () => {

@@ -48,6 +48,8 @@ export interface PlaybookUse {
   auto: SwitchState | null
   /** 项目没设总入口，或总入口用不了这页（单步的没写由哪个岗位做）为 null。 */
   entry: SwitchState | null
+  /** 项目里还开着、这一页现在却用不上的开关：只能关掉。 */
+  leftover: ('auto' | 'entry')[]
   /** 自己开始的此刻怎样；项目没打开、这页没写什么时候开始的为 null。 */
   state: EveryState | null
   /** 打开开关时带回去：看的是哪一份内容、哪一次建的。写坏了、历史读不到为 null，不能打开。 */
@@ -114,6 +116,9 @@ export async function playbookUse(
       ? []
       : previewLacks(preview)
   const tree = know.skills.get(page)?.pin?.tree
+  const leftover: PlaybookUse['leftover'] = []
+  if (every === null && set?.auto !== undefined) leftover.push('auto')
+  if (!book.ok && !canEntry && set?.entry !== undefined) leftover.push('entry')
   return {
     page,
     workspace,
@@ -126,6 +131,7 @@ export async function playbookUse(
     copies: steps.reduce((n, s) => n + s.copies, 0) || 1,
     auto: every === null ? null : stateOf(set?.auto),
     entry: canEntry ? stateOf(set?.entry) : null,
+    leftover,
     state: deps.everyState?.(workspace, page) ?? null,
     plan:
       !book.ok || tree === undefined || added === Number.POSITIVE_INFINITY

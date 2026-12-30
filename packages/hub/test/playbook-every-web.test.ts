@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { knowledgeSnapshots, raindownPaths } from '@raindown/core'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
 import { createFlowSchedule, type FlowSchedule } from '../src/flows/schedule.ts'
@@ -8,6 +10,7 @@ import { PLAYBOOK_SAMPLES } from '../src/ui/playbook-samples.ts'
 import { WS } from './delivery-fixtures.ts'
 import { local, savePageAt } from './flow-schedule-fixtures.ts'
 import { doc } from './kb-diff-fixtures.ts'
+import { commitAll } from './playbook-fixtures.ts'
 import { lateFlows } from './playbook-pages.ts'
 import { block, open, playbookEnv, setItems } from './playbook-web-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -155,5 +158,38 @@ test('那一页在文件夹里改坏了：写没登记上和原因', async () =>
   const text = doc(skillHeaderOf(name, { description }), bad)
   await savePageAt(h.e.home, name, text, local('2026-12-20T08:05'))
   await h.down('2026-12-20T08:10')
-  expect((await h.row()).said).toContain('没登记上，不会自己开始')
+  const { html, said } = await h.row()
+  expect(said).toContain('没登记上，不会自己开始')
+  expect(html).toContain(`data-switch="${PAGE}/auto/off"`)
 })
+
+const STRAYS: [string, string | null, string, boolean][] = [
+  ['整页读不出来', '只剩一句话\n', '这一页写坏了，点进去看哪里要改', true],
+  ['删掉了', null, '知识库里没有这一页了', false],
+  [
+    '不再是做法',
+    doc(skillHeaderOf(PAGE, { description: '每日检查' }), '看一眼。\n'),
+    '这一页里没有写要交什么，点进去补上',
+    true,
+  ],
+]
+for (const [how, text, why, link] of STRAYS)
+  test(`开着的一页${how}：还列着，写没登记上、为什么、去哪修，能关掉`, async () => {
+    const h = await setup()
+    if (text === null) {
+      rmSync(join(raindownPaths(h.e.home).brain, 'skills', PAGE), { recursive: true })
+      await commitAll(h.e.home)
+    } else await savePageAt(h.e.home, PAGE, text, local('2026-12-20T08:05'))
+    await h.down('2026-12-20T08:10')
+    const { html } = await open(h.e, PROJECT)
+    const at = html.indexOf(`data-stray="${PAGE}"`)
+    const row = html.slice(at, html.indexOf('</li>', at))
+    expect(block(html, `data-stray="${PAGE}"`, '</li>')).toContain(`没登记上，不会自己开始：${why}`)
+    expect(row.includes(`href="/ui/knowledge/entry/skills/${PAGE}"`)).toBe(link)
+    if (link)
+      await h.e.get(`/ui/knowledge/entry/skills/${PAGE}`).then((r) => expect(r.status).toBe(200))
+    const off = formFields(row.slice(row.indexOf('<form'), row.indexOf('</form>')))
+    const r = await h.e.post(`${PROJECT}/playbooks/switch`, off, { handmade: true })
+    expect(r.status).toBe(303)
+    expect((await open(h.e, PROJECT)).html).not.toContain(PAGE)
+  })

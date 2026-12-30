@@ -1411,6 +1411,10 @@ export function mountTaskPages(
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
     const details = r.error.details as { pages?: string[] } | { field?: unknown }[] | undefined
     const pages = Array.isArray(details) ? [] : (details?.pages ?? [])
+    const ranBefore =
+      r.error.code === 'idempotency_conflict'
+        ? (r.error.details as { run_id?: string } | undefined)?.run_id
+        : undefined
     const permitText: Record<string, string> = {
       pages_unreadable: `任务没有创建：所选角色读不到${await pagesWithProject(pages)}。请换一个角色，或给它加上对应的项目（或全局）。`,
       external_reader_limit:
@@ -1468,7 +1472,17 @@ export function mountTaskPages(
                     r.error,
                   )),
                 }
-              : pageError(r.error)
+              : ranBefore !== undefined
+                ? {
+                    code: r.error.code,
+                    message:
+                      '这张表单刚才已经开过一次运行，后来又改了，改过的没有开始。要照现在写的另开一次，再点一次提交。',
+                    problems: [],
+                    links: [
+                      { href: runHref(ranBefore), title: '上次那次运行', text: '点开看走到哪了' },
+                    ],
+                  }
+                : pageError(r.error)
     const model = await newTaskModel(values, error, true)
     return gate.page(c, <NewTaskPage model={model} />, failureStatus(r.error))
   })

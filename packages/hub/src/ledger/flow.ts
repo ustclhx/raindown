@@ -255,6 +255,8 @@ export interface FlowReads {
   flowRun(run_id: string): FlowRunRow | null
   flowRuns(filter?: {
     workspace?: string
+    /** 哪一页做法开的。 */
+    page?: string | undefined
     state?: FlowRunRow['state']
     limit?: number
   }): FlowRunRow[]
@@ -322,12 +324,16 @@ export function createFlowReads(
 
   return {
     flowRun: (run_id) => findRun(q, run_id),
-    flowRuns({ workspace, state, limit } = {}) {
+    flowRuns({ workspace, page, state, limit } = {}) {
       const where = ['1 = 1']
       const params: SqlValue[] = []
       if (workspace !== undefined) {
         where.push('r.workspace = ?')
         params.push(workspace)
+      }
+      if (page !== undefined) {
+        where.push('r.flow_id = ?')
+        params.push(page)
       }
       if (state !== undefined) {
         where.push('r.state = ?')

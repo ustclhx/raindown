@@ -758,10 +758,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     | 'measure'
     | 'replacements'
     | 'sample'
+    | 'seen'
     | 'preview'
     | 'impact'
   > &
-    Partial<Pick<KbFormModel, 'sample' | 'preview' | 'impact'>> & {
+    Partial<Pick<KbFormModel, 'sample' | 'preview' | 'impact' | 'seen'>> & {
       projects?: ProjectNames
     }
   /** 能选来取代这一条的：还在用的、不是它自己。 */
@@ -798,6 +799,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       sample: null,
       preview: null,
       impact: null,
+      seen: '',
       ...base,
       projects: base.projects ?? (await projectNames()),
       deliverables: valid,
@@ -853,13 +855,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const r = await readPlaybookImpact(deps.home, id, text)
     return r.ok ? r.data : null
   }
-  /** 没存成时表单下面写的影响：被拦下的用返回的那一份；看过影响、因为别的没存成的照旧摆着，再存不用重看。 */
-  const impactAfter = async (error: Failure, seen: string, id: string, text: string) =>
+  /** 没存成时表单下面写的影响。因为别的没存成的不算：写坏了的一页算出来是“没有了”；看过的那一份照旧带着，改好再存不用重看。 */
+  const impactAfter = (error: Failure): Partial<Pick<KbFormModel, 'impact' | 'seen'>> =>
     error.code === 'impact_changed'
-      ? (error.details as { impact: PlaybookImpact | null }).impact
-      : seen === ''
-        ? null
-        : impactOf(id, text)
+      ? { impact: (error.details as { impact: PlaybookImpact | null }).impact, seen: '' }
+      : {}
   /** 还没保存的一页会怎么走；写坏了的写在正文下面。 */
   const draftOf = async (id: string, text: string) => {
     const snap = await readKbSnapshot(deps.home, today())
@@ -870,12 +870,13 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   }
   /** 点了“先看一眼”：什么都不写，把流程、每一步和会影响哪里摆在同一张表单下面。 */
   const lookAhead = async (id: string, text: string) => {
-    const [ahead, impact] = [await draftOf(id, text), await impactOf(id, text)]
+    const ahead = await draftOf(id, text)
     const view = ahead === 'unavailable' ? null : ahead
     const bad = view === null || view.problems.length > 0
     return {
       preview: bad ? null : view,
-      impact,
+      impact: bad ? null : await impactOf(id, text),
+      ...(bad ? {} : { seen: '' }),
       problems: new Map(view !== null && bad ? [['body', view.problems.map(hide)]] : []),
       error: bad
         ? {
@@ -1124,7 +1125,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
 
   /** 没保存、回到表单时带上的。 */
   type Again = Pick<KbFormModel, 'error' | 'problems'> &
-    Partial<Pick<KbFormModel, 'preview' | 'impact'>>
+    Partial<Pick<KbFormModel, 'preview' | 'impact' | 'seen'>>
 
   app.post('/knowledge/new', async (c) => {
     const form = await readForm(c)
@@ -1154,6 +1155,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           error: f.error,
           preview: f.preview ?? null,
           impact: f.impact ?? null,
+          seen: f.seen ?? formValue(form, 'impact') ?? '',
           choose_type: tier === 'internal' && values.type === '',
           kind_fixed: c.req.query('kind') === 'dataset',
           carry: '',
@@ -1237,7 +1239,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     return again(kbStatus(r.error), {
       ...failureOf(r.error, sourceKind, headerLines(file), values, seen),
-      impact: await impactAfter(r.error, seen, id, file),
+      ...impactAfter(r.error),
     })
   })
 
@@ -1898,6 +1900,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           error: f.error,
           preview: f.preview ?? null,
           impact: f.impact ?? null,
+          seen: f.seen ?? formValue(form, 'impact') ?? '',
           choose_type: false,
           carry: '',
         },
@@ -1978,7 +1981,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     return refused(kbStatus(r.error), {
       ...failureOf(r.error, sourceKind, headerLines(written), values, seen),
-      impact: await impactAfter(r.error, seen, id, written),
+      ...impactAfter(r.error),
     })
   })
 

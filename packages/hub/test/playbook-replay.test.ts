@@ -13,6 +13,7 @@ import {
   reportLines,
 } from './playbook-e2e-rig.ts'
 import { CASES, type ReplayCase, type Want } from './playbook-replay-cases.ts'
+import { formFields } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
@@ -101,8 +102,11 @@ async function open(c: ReplayCase): Promise<string> {
   if (c.opened === 'entry') return (await byEntry(c)).run_id
   if (c.opened === 'user') return h.live.start({ workspace: APP, playbook: c.page }, c.what)
   if (c.opened === 'user_web') {
+    // 从做法页点“现在开一次”进来，看过由谁做再交。
+    const at_page = `/ui/tasks/new?workspace=${encodeURIComponent(APP)}&playbook=${c.page}`
     const at = await h.live.post('/ui/tasks', {
-      ...{ workspace: APP, goal: c.what, deliverable: `playbook:${c.page}` },
+      ...formFields((await h.live.page(at_page)).html),
+      goal: c.what,
     })
     const run = /^\/ui\/runs\/(r-[0-9a-f]{16})/.exec(at.location ?? '')?.[1]
     if (run === undefined) throw new Error(`网页上没开成：${at.status} ${at.text}`)

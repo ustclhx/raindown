@@ -26,7 +26,7 @@ import {
   type SourceSnapshot,
   sameSourceIdentity,
   sanitizeExternal,
-  saveWorkspaceItem,
+  saveWorkspaceItems,
   snapshotOf,
   sourceKeyIssueRequest,
   subjectKey,
@@ -65,10 +65,11 @@ import { playbookAnchor } from './playbook-views.tsx'
 import { loadProjectNames } from './project-names.ts'
 import {
   carriedPosts,
+  changedPosts,
+  isPostField,
   nextSwitch,
-  PLACE_FIELDS,
+  type PostDraft,
   projectPlaybooks,
-  trimPlaces,
 } from './project-playbooks.ts'
 import { NoReportPage, ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
@@ -189,6 +190,9 @@ const SOURCE_FORM_FIELDS = new Set([
 ])
 const PROJECT_FORM_FIELDS = new Set(['id', 'name', 'description', 'repos', 'kind'])
 const SOURCE_FORM_PARTS_MAX = 64
+/** 岗位都在一张表单里，每个岗位最多九项。 */
+const POSTS_FORM_PARTS_MAX = 2000
+const SWITCH_FIELDS = new Set(['version', 'page', 'what', 'to', 'plan', DRAFTS_FIELD])
 const DUPLICATE_ID = '这个标识已经用过了，请换一个'
 
 /** 服务与模式的说明里的字段名换成表单上的叫法；只换叫法，不回显写进来的值。 */
@@ -724,57 +728,64 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const items = (
     path: string,
-    fields: ReadonlySet<string>,
+    known: (field: string) => boolean,
     handler: (
       c: Context,
       form: FormValues,
       at: { ref: string; name: string; now: WorkspaceItemsRead },
     ) => Promise<Response>,
   ) =>
-    write(path, async (c, form) => {
-      const ref = refOf(c)
-      const names = await projectNames()
-      const now = names.refs.includes(ref) ? readWorkspaceItemsSync(deps.home, ref) : null
-      if (now === null) return gate.page(c, <ProjectNotFoundPage />, 404)
-      if ([...form.keys()].some((k) => !fields.has(k)))
-        return messagePage(c, 400, '没有保存', badForm('保存'))
-      return handler(c, form, { ref, name: names.of(ref), now })
-    })
+    write(
+      path,
+      async (c, form) => {
+        const ref = refOf(c)
+        const names = await projectNames()
+        const now = names.refs.includes(ref) ? readWorkspaceItemsSync(deps.home, ref) : null
+        if (now === null) return gate.page(c, <ProjectNotFoundPage />, 404)
+        if ([...form.keys()].some((k) => !known(k)))
+          return messagePage(c, 400, '没有保存', badForm('保存'))
+        return handler(c, form, { ref, name: names.of(ref), now })
+      },
+      { maxParts: POSTS_FORM_PARTS_MAX },
+    )
   if (deps.flows) {
     const { flows } = deps
     const NOT_RECORDED: Notice = { title: '已经生效，只是没能记进历史', lines: [] }
     const playbooksOf = (ref: string) => projectPlaybooks({ ...deps, flows, knowledge }, ref)
     items(
       '/projects/:id/playbooks/post',
-      new Set(['version', 'post', ...PLACE_FIELDS, DRAFTS_FIELD]),
+      (k) => k === 'version' || k === DRAFTS_FIELD || isPostField(k),
       async (c, form, at) => {
-        const post = formValue(form, 'post') ?? ''
-        const who = trimPlaces(PLACE_FIELDS.map((name) => formValue(form, name) ?? ''))
-        const others = (posts: WorkspaceItemsRead['posts']) =>
-          carriedPosts(carriedDrafts(form), posts).filter((d) => d.post !== post)
-        const refused = (status: number, message: string) =>
-          projectPage(c, at.ref, at.name, {
-            status,
-            drafts: [{ post, who, message }, ...others(at.now.posts)],
-          })
+        const changed = changedPosts(
+          new Map([...form.keys()].map((k) => [k, formValue(form, k) ?? ''])),
+        )
+        const refused = (status: number, unsaved: string, drafts = changed) =>
+          projectPage(c, at.ref, at.name, { status, drafts, unsaved })
         const before = await playbooksOf(at.ref)
         const people = new Set(before?.people.map((p) => p.id))
-        const picked = who.filter((id) => id !== '')
-        const gap = who.indexOf('')
-        const why = !before?.posts.some((p) => p.post === post)
-          ? `${post} 岗位已经没有做法用到了，这次没有保存`
-          : gap >= 0
-            ? `第 ${gap + 1} 个还空着，这次没有保存。先选上它，或者把后面的往前挪`
-            : new Set(picked).size < picked.length
-              ? '同一个 bot 选了两次，这次没有保存。每个只选一次'
-              : picked.some((id) => !people.has(id))
-                ? '有选的 bot 进不了这个项目，这次没有保存。请换一个'
-                : null
-        if (why !== null) return refused(400, why)
-        const r = await saveWorkspaceItem(
+        const wrongIn = ({ post, who }: PostDraft): string | null => {
+          const picked = who.filter((id) => id !== '')
+          const gap = who.indexOf('')
+          return !before?.posts.some((p) => p.post === post)
+            ? `${post} 岗位已经没有做法用到了`
+            : gap >= 0
+              ? `第 ${gap + 1} 个还空着。先选上它，或者把后面的往前挪`
+              : new Set(picked).size < picked.length
+                ? '同一个 bot 选了两次，每个只选一次'
+                : picked.some((id) => !people.has(id))
+                  ? '有选的 bot 进不了这个项目，请换一个'
+                  : null
+        }
+        const checked = changed.map((d) => ({ ...d, message: wrongIn(d) }))
+        if (checked.some((d) => d.message !== null))
+          return refused(400, '有岗位没填对，这次都没有保存。选好的都还在', checked)
+        const r = await saveWorkspaceItems(
           deps.home,
           at.ref,
-          { section: 'posts', item: post, next: who.length === 0 ? null : who },
+          changed.map(({ post, who }) => ({
+            ...{ section: 'posts', item: post },
+            next: who.length === 0 ? null : who,
+          })),
           formValue(form, 'version') ?? '',
           () => ok(null),
         )
@@ -799,16 +810,12 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               : [],
           ),
         }
-        const drafts = others(r.data.posts)
-        // 别的岗位还有选了没保存的：直接出这一页，把它们带回来。
-        return drafts.length > 0
-          ? projectPage(c, at.ref, at.name, { drafts, notice })
-          : c.redirect(projectHref(at.ref, keep(at.ref, notice)), 303)
+        return c.redirect(projectHref(at.ref, keep(at.ref, notice)), 303)
       },
     )
     items(
       '/projects/:id/playbooks/switch',
-      new Set(['version', 'page', 'what', 'to', 'plan', DRAFTS_FIELD]),
+      (k) => SWITCH_FIELDS.has(k),
       async (c, form, at) => {
         const page = formValue(form, 'page') ?? ''
         const [what, to] = [formValue(form, 'what'), formValue(form, 'to')]
@@ -837,8 +844,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         }
         const edit = { section: 'playbooks', item: page, next } as const
         const seen = formValue(form, 'version') ?? ''
-        const r = await saveWorkspaceItem(deps.home, at.ref, edit, seen, check)
-        const drafts = carriedPosts(carriedDrafts(form), at.now.posts)
+        const r = await saveWorkspaceItems(deps.home, at.ref, [edit], seen, check)
+        const drafts = carriedPosts(carriedDrafts(form))
         if (!r.ok)
           return projectPage(c, at.ref, at.name, {
             status: statusOf(r.error.code, r.error.kind),

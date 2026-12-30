@@ -46,9 +46,9 @@ export async function demoFlows(home: string, now: number, made?: FlowStates) {
   const real = shiftedFlows(h.service, now)
   const flows: FlowService = {
     ...real,
-    runs: (ws, limit) =>
+    runs: (ws, limit, page) =>
       realOf(ws)
-        .flatMap((w) => real.runs(w, limit))
+        .flatMap((w) => real.runs(w, limit, page))
         .slice(0, limit),
     run: (id) => {
       const r = real.run(id)

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { skillHeaderOf, writeWorkspace } from '../../core/test/helpers.ts'
 import type { FlowSchedule } from '../src/flows/schedule.ts'
@@ -98,7 +98,7 @@ export const withTeam = (demo: FlowService, real: FlowService): FlowService => (
     const r = demo.run(id)
     return r.ok ? r : real.run(id)
   },
-  runs: (ws, limit) => (ws === TEAM ? real.runs(ws, limit) : demo.runs(ws, limit)),
+  runs: (ws, ...rest) => (ws === TEAM ? real : demo).runs(ws, ...rest),
 })
 const MISSED = {
   ...{ planned: '2026-12-22T09:00', state: 'missed' as const, id: 'miss-1' },
@@ -228,6 +228,20 @@ export const TEAM_PROJECT_PAGES: Row[] = [
   ],
   ['project-playbooks', 'GET /ui/projects/:id', get(URL_OF_TEAM)],
   [
+    'project-stray-playbooks',
+    'GET /ui/projects/:id',
+    async (w) => {
+      const path = join(w.o.home, 'config', 'workspaces', `${TEAM.slice('ws/'.length)}.yaml`)
+      const now = readFileSync(path, 'utf8')
+      const gone = `playbooks:\n  old-check: { auto: ${ON}, entry: ${ON} }\n`
+      writeFileSync(path, now.replace(/^playbooks:\n/m, gone))
+      const { status, html } = await w.u.get(URL_OF_TEAM)
+      writeFileSync(path, now)
+      return { status, html, url: null }
+    },
+    '#playbook-old-check',
+  ],
+  [
     'run-of-page',
     'GET /ui/runs/:id',
     get(() => {
@@ -257,7 +271,10 @@ export const TEAM_PROJECT_PAGES: Row[] = [
       const version = /name="version" value="([^"]*)"/.exec(html)?.[1] ?? ''
       const { status, html: back } = await w.u.post(
         `${URL_OF_TEAM}/playbooks/post`,
-        { version, post: 'writer', who_1: 'team-lead', who_2: 'team-lead' },
+        {
+          ...{ version, 'who.writer.1': 'team-lead', 'who.writer.2': 'team-lead' },
+          ...{ 'who.checker.1': '', 'who.lead.1': 'team-write-a' },
+        },
         { handmade: true },
       )
       return { status, html: back, url: null }

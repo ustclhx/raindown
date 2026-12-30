@@ -11,7 +11,7 @@ import {
   raindownPaths,
   readWorkspaceEntrySync,
   readWorkspaceItemsSync,
-  saveWorkspaceItem,
+  saveWorkspaceItems,
   switchedOn,
   type WorkspaceItemEdit,
 } from '../src/index.ts'
@@ -103,7 +103,7 @@ describe('逐项读', () => {
     expect(r.problems.map((p) => [p.section, p.item])).toEqual([['playbooks', 'example']])
     expect(readWorkspaceEntrySync(home, 'ws/demo-app')?.entry?.role).toBe('demo-bot')
     const edit = { section: 'posts', item: 'writer', next: ['cc'] } as const
-    const saved = await saveWorkspaceItem(home, 'ws/demo-app', edit, r.version, () => ok(null))
+    const saved = await saveWorkspaceItems(home, 'ws/demo-app', [edit], r.version, () => ok(null))
     expect(saved).toMatchObject({ ok: true, data: { posts: { writer: ['cc'] } } })
   })
 
@@ -174,7 +174,7 @@ describe('改一项', () => {
   ])('%s：不存，写明为什么，文件没动', async (_, edit, why) => {
     const home = await homeWith({ 'demo-app': FILE })
     const { version } = read(home)
-    const r = await saveWorkspaceItem(home, 'ws/demo-app', edit, version, () => ok(null))
+    const r = await saveWorkspaceItems(home, 'ws/demo-app', [edit], version, () => ok(null))
     expect(r).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
     expect(r.ok ? '' : r.error.message).toContain(why)
     expect(read(home).text).toBe(FILE)
@@ -192,7 +192,7 @@ describe('改一项', () => {
     const { version } = read(home)
     const edit: WorkspaceItemEdit = { section: 'posts', item: 'writer', next: ['cc'] }
     const save = (seen: string, check = () => ok(null) as ReturnType<typeof ok<null>>) =>
-      saveWorkspaceItem(home, 'ws/demo-app', edit, seen, check)
+      saveWorkspaceItems(home, 'ws/demo-app', [edit], seen, check)
     const saved = await save(version)
     expect(saved).toMatchObject({ ok: true, data: { posts: { writer: ['cc'] }, recorded: true } })
     const text = () => readFileSync(join(raindownPaths(home).workspaces, 'demo-app.yaml'), 'utf8')
@@ -200,6 +200,21 @@ describe('改一项', () => {
     const now = text()
     expect(await save(version)).toMatchObject({ ok: false })
     expect(text()).toBe(now)
+  })
+
+  test('几项一次写入：都写上；有一项不合格就一项也不写', async () => {
+    const home = await homeWith({ 'demo-app': FILE })
+    const { version } = read(home)
+    const save = (...edits: WorkspaceItemEdit[]) =>
+      saveWorkspaceItems(home, 'ws/demo-app', edits, version, () => ok(null))
+    const writer = { section: 'posts', item: 'writer', next: ['cc'] } as const
+    expect(await save(writer, { section: 'posts', item: 'lead', next: [] })).toMatchObject({
+      ok: false,
+    })
+    expect(read(home).text).toBe(FILE)
+    await save(writer, { section: 'posts', item: 'reviewer', next: null })
+    expect(read(home).posts).toEqual({ writer: ['cc'] })
+    expect(read(home).text).toContain('# 先甲后乙')
   })
 })
 

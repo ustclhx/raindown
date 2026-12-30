@@ -87,6 +87,10 @@ document.body.innerHTML = `${html(
         ]}
       />
     </form>
+    <form id="清空的" action="/chats/x/four" data-keep="four">
+      <input type="hidden" name="was" value="aa" data-was="" />
+      <Select name="who" options={[{ value: '', label: '不选' }]} />
+    </form>
     <form id="空的" action="/chats/x/three" data-keep="three">
       <textarea name="_text" />
     </form>
