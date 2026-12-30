@@ -266,7 +266,7 @@ export function createRejectionLog(): RejectionLog {
 export interface DeliveryServiceOptions {
   stopping?: () => boolean
   ledger: DeliveryLedger
-  /** 数据目录：约定从 `config/deliverables/` 现读，不缓存。 */
+  /** 数据目录：角色、项目设置和知识库都从这里现读。 */
   home: string
   workspaceExists: WorkspaceCheck
   /**

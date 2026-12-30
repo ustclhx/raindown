@@ -1,8 +1,8 @@
 /**
- * 演示环境里"监测与分诊"和"知识"的那一整套（add-observations-and-triage D19、add-reviewed-knowledge D17）：两个数据源、六个角色、三份交付约定、知识样例（见 `demo-knowledge.ts`），
+ * 演示环境里"监测与分诊"和"知识"的那一整套（add-observations-and-triage D19、add-reviewed-knowledge D17）：两个数据源、六个角色、知识样例（见 `demo-knowledge.ts`），
  * 各角色的凭据和 `demo-feed` 的一把接入密钥，以及只记文件位置的 `state/demo-roles.env`。
  *
- * 建法：交付约定直接写进 `config/`；数据源、角色和凭据经中枢的官方入口建（临时起一个中枢，建完就停），
+ * 建法：数据源、角色和凭据经中枢的官方入口建（临时起一个中枢，建完就停），
  * 和使用者在命令行上敲的是同一批操作，不另开签发凭据的路径。临时中枢的时钟不走：不探测、不定时，
  * 所以初始化过程不会留下任何采样或自动化记录。
  */

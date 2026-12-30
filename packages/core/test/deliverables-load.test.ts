@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deliverableSpec } from '../src/deliverables/schema.ts'
+import { leftoverDeliverables } from '../src/doctor-playbooks.ts'
 import {
   BUILTIN_DELIVERABLES,
   builtinDeliverable,
@@ -14,7 +15,6 @@ import {
   deliverableVersion,
   findChecker,
   HUMAN_CONFIRM_DEFAULT_PROMPT,
-  leftoverDeliverables,
   listDeliverables,
   loadDeliverable,
   NO_REGISTERED_SECRETS,

@@ -40,7 +40,6 @@ import {
   ok,
   PLAYBOOK_UNAVAILABLE_MESSAGE,
   type PlaybookSwitch,
-  type Posts,
   type Principal,
   type Provenance,
   parseRoleActor,
@@ -142,8 +141,6 @@ export interface FlowRuntime {
   }): boolean
   /** 该自己开始而没开成的记一条；同一个计划时刻已经记过没开成的，返回原来那条。 */
   recordMissed(missed: RunMissed): Result<{ seq: number }>
-  /** 这一页在这个项目用到的全部人，含候补；开成普通任务的页是它写的那个岗位。 */
-  runPeople(workspace: string, page: string): Promise<Result<string[]>>
   hooks: DeliveryHooks
   /** 角色按页读长文；`service.readDoc` 就是它。 */
   readDoc(
@@ -647,20 +644,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       { actor: 'hub', at: now() },
     )
     return written.ok ? ok({ seq: written.data.seq }) : written
-  }
-
-  const runPeople: FlowRuntime['runPeople'] = async (workspace, page) => {
-    const found = playbookOf(await knowledge.take(), page, workspace)
-    if (!found.ok) return found
-    const posts: Posts = readWorkspaceItemsSync(home, workspace)?.posts ?? {}
-    const book = found.data
-    return ok(
-      book.opens === 'run'
-        ? graphPeople(book.graph, posts)
-        : book.post === null
-          ? []
-          : [...(posts[book.post] ?? [])],
-    )
   }
 
   // ---------- 使用者的决定 ----------
@@ -1184,7 +1167,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     startedWith,
     entryCanStart,
     recordMissed,
-    runPeople,
     hooks,
     readDoc,
     sweep,

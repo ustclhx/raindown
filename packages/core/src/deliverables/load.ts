@@ -4,7 +4,6 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readdirSync,
   readSync,
   realpathSync,
 } from 'node:fs'
@@ -17,14 +16,9 @@ import { typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
 import { BUILTIN_DELIVERABLES, builtinDeliverable, isBuiltinDeliverable } from './builtin.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_FIELD_TYPES, deliverableSpec } from './schema.ts'
-import {
-  hideSecrets,
-  NO_REGISTERED_SECRETS,
-  type RegisteredSecrets,
-  scanSpecSecrets,
-} from './secrets.ts'
+import { hideSecrets, type RegisteredSecrets, scanSpecSecrets } from './secrets.ts'
 import type { DeliverableSpec, PinnedDeliverable, SpecProblem } from './types.ts'
-import { deliverableVersion, withDeliverableDefaults } from './version.ts'
+import { withDeliverableDefaults } from './version.ts'
 
 /**
  * 交付约定（add-delivery-tasks D2、add-playbook-flows F10）：自带三份，别的由做法页编成同一种格式。
@@ -363,33 +357,3 @@ export const listDeliverables = (
     return { name, ok: true, version, title: spec.title, spec }
   }),
 })
-
-/**
- * 体检用：`config/deliverables/` 里升级前改过的、自定义的，都不再生效；内容和随程序发的一样的不算。链接不读，也算一份。
- */
-export function leftoverDeliverables(home: string): { dir: DeliverablesDirState; files: string[] } {
-  const dir = inspectConfigSubdir(home, 'deliverables')
-  if (dir.state !== 'ok') return { dir, files: [] }
-  const files = readdirSync(dir.path)
-    .filter((file) => file.endsWith('.yaml') && !file.startsWith('.'))
-    .sort()
-  return { dir, files: files.filter((file) => !sameAsBuiltin(join(dir.path, file), file)) }
-}
-
-/** 2026-12-23 随程序写进数据目录的 `review`：后来只改了两处措辞，没动过它的人不该被说"改过"。 */
-const SHIPPED_REVIEW = '36a8e436c4dfd9c0'
-
-function sameAsBuiltin(path: string, file: string): boolean {
-  const name = file.slice(0, -'.yaml'.length)
-  if (!isBuiltinDeliverable(name)) return false
-  const read = readRegularFile(path)
-  const yaml = read.kind === 'text' ? parseYaml(read.text) : null
-  if (!yaml?.ok) return false
-  const checked = checkDeliverableSpec(yaml.value, { registeredSecrets: NO_REGISTERED_SECRETS })
-  if (!checked.ok) return false
-  const version = deliverableVersion(checked.spec)
-  return (
-    version === builtinDeliverable(name).version ||
-    (name === 'review' && version === SHIPPED_REVIEW)
-  )
-}

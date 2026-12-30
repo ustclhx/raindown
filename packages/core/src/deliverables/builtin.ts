@@ -119,6 +119,6 @@ export const writtenDeliverable = (
     : fail(
         'failure',
         'unknown_deliverable',
-        `交付约定 ${name} 没有了：config/deliverables/ 里的文件不再生效。把它的要求写成一页做法，再改选那一页`,
+        `交付约定 ${name} 没有了：自己写的约定文件不再生效。把它的要求写成一页做法，再改选那一页`,
         { deliverable: name },
       )
