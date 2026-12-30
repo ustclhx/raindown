@@ -681,6 +681,10 @@ async function open(base: WalkBase, seed: number) {
       else if (idle.includes(seat.status?.status as Status) && !dead(task))
         bad('图和账本对不上', `${key} 在做 ${task.id}，图上写没有人做`)
     }
+    /** 本人点了停掉的那一刻；那以后才取消的，是停的时候还在手上的。 */
+    const stopped = h.store
+      .eventsByPayload('flow.decided', 'run_id', run)
+      .find((e) => e.type === 'flow.decided' && e.payload.op === 'stop')
     for (const step of drawn) {
       /** 在场的每一份：谁手上的哪次领取，还没领的为 null。 */
       const claims: { task: TaskView | undefined; claim: string | null }[] = []
@@ -689,7 +693,15 @@ async function open(base: WalkBase, seed: number) {
         const status = seat.status?.status as Status
         const task = latest.get(key)
         if (status !== 'absent') claims.push({ task, claim: null })
-        if (idle.includes(status)) continue
+        if (idle.includes(status)) {
+          const events = task === undefined ? [] : h.store.taskEvents(task.id)
+          const held = events.some(
+            (e) => e.type === 'task.cancelled' && stopped !== undefined && e.seq > stopped.seq,
+          )
+          // 停掉时在手上的，读过哪几页照样写着。
+          if (held) claims[claims.length - 1] = { task, claim: holderIn(events).claim }
+          continue
+        }
         if (task === undefined) {
           bad('图和账本对不上', `图上 ${key} 写 ${status}，账本里没有这张任务`)
           continue
