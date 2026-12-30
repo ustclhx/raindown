@@ -126,6 +126,8 @@ export async function demoEvery(ledger: LedgerStore, flows: FlowRuntime) {
     ...{ next: iso(22, 20), unregistered: null },
     last: { planned: '2026-12-21T20:00', state: 'started', run_id: r.data.run_id },
   }
+  // 真的定时先读一遍做法页才记没开成，提醒里才写得出标题。
+  await flows.titles.fresh()
   const missed = flows.recordMissed({
     ...{ workspace: TEAM, page: 'daily-check', planned: MISSED.planned, reason: 'not_on_time' },
     detail: MISSED.why,

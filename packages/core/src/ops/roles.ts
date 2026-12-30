@@ -229,7 +229,7 @@ const fields = {
     .string()
     .max(200)
     .meta({
-      description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 字；只用来核对工作流里要求的不同模型`,
+      description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 字；只用来核对做法里要求的不同模型`,
     }),
 }
 

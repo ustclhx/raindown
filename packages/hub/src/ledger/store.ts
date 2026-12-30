@@ -2178,7 +2178,7 @@ function createStore(
         if (status === 'blocked' && blockedBy !== 'question' && !approvalBlock)
           return wrongState(status, draft.type, '领取到期或卡住的任务不收补话，要先换手或重试')
         if (trial || basisChecks.isFlowTask(taskId))
-          return wrongState(status, draft.type, '练习任务和工作流的任务不收补话')
+          return wrongState(status, draft.type, '练习任务和运行里的任务不收补话')
         const { assignee } = meta ?? { assignee: null }
         const next = status === 'queued' && assignee !== null ? roleActor(assignee) : null
         const reader = status === 'queued' ? next : (claim?.claimant ?? lastClaimantOf(taskId))

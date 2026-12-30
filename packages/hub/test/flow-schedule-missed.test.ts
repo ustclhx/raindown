@@ -330,6 +330,23 @@ test('提醒的标题写做法叫什么：改了名字的跟着改，写坏了�
   expect(three?.body).toContain('11:00')
 })
 
+test('以前写着“来源：工作流”的条目：只是叫法改了的不动它', async () => {
+  const b = await opened()
+  await b.down('2026-12-28T10:00')
+  const [item] = await open(b)
+  expect(item?.body).toStartWith('来源：做法\n')
+  const body = String(item?.body).replace('来源：做法', '来源：工作流')
+  const old = { item_id: item?.id as string, body }
+  must(
+    b.h.store.append(
+      { type: 'inbox.item_updated', workspace: APP, payload: old },
+      { actor: 'hub', at: b.clock.now() },
+    ),
+  )
+  await b.down('2026-12-28T10:10')
+  expect((await open(b)).map((i) => i.body)).toEqual([body])
+})
+
 test('标题一次也没读到过的，写文件名', async () => {
   const b = await opened()
   must(

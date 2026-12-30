@@ -647,7 +647,7 @@ function describeConversation(
 }
 
 const onRunPage = (task: TaskView) => rulesOf(task).managed_by === 'run'
-const RUN_PAGE_TEXT = '这张任务是工作流里的一步，要到那次运行的页面去处理。'
+const RUN_PAGE_TEXT = '这张任务是一次运行里的一步，要到那次运行的页面去处理。'
 
 /** 中枢还在查：查通过以后会怎样。照中枢给的阶段说，不在这里另算。 */
 const afterEvidence = (task: ShowTaskData['task']): string => {

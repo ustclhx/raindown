@@ -866,7 +866,7 @@ export function reportTailLines(
     w.questions > 0 ? `等你回答 ${w.questions} 个` : '',
     w.suggestions > 0 ? `待批的建议 ${w.suggestions} 条` : '',
     w.unclaimed > 0 ? `没人来领或没来取 ${w.unclaimed} 个` : '',
-    w.runs ? `等你处理的工作流 ${w.runs} 次` : '',
+    w.runs ? `等你处理的运行 ${w.runs} 次` : '',
   ].filter(Boolean)
   // 前面几项数任务和建议，`decide_items` 数收件箱"等你决定"里开着的提醒：卡住的任务、待批的建议也会在那里各有一条，
   // 所以两个数不相加；只要有一处不为 0，就不能说没有在等你的事。

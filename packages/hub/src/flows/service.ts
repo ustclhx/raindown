@@ -943,7 +943,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     item_id: `flow.${row.started_seq}`,
     source_seq: row.started_seq,
     title: `[${row.workspace}] 升级前开始的，接不着做了：${startedOf(row).payload.definition.name}`,
-    body: ['来源：工作流', `${LEGACY}。`, `去处理：/ui/runs/${row.run_id}`].join('\n'),
+    body: ['来源：做法', `${LEGACY}。`, `去处理：/ui/runs/${row.run_id}`].join('\n'),
   })
 
   function inbox(run_id: string): FlowInboxItem[] {
@@ -957,12 +957,12 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       item_id: `flow.${id}`,
       source_seq,
       title: `[${m.row.workspace}] ${what}：${m.name}`,
-      body: ['来源：工作流', message, `去处理：/ui/runs/${run_id}`].join('\n'),
+      body: ['来源：做法', message, `去处理：/ui/runs/${run_id}`].join('\n'),
       ...(m.mark ? { provenance: m.mark } : {}),
     })
     return [
       ...m.paused.map((p) => ({
-        ...item(String(p.seq), p.seq, '工作流停下了', m.r.pauseMessage(p.pause)),
+        ...item(String(p.seq), p.seq, '运行停下了', m.r.pauseMessage(p.pause)),
         // 到时限那条不靠读人，照常改，写明读不出的是哪几处。
         ...(m.unreadable && p.pause.reason !== 'deadline' ? { keep: true as const } : {}),
       })),
@@ -999,7 +999,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       source_seq: row.ended_seq as number,
       title: `[${row.workspace}] ${state === 'differs' ? '和预期不同' : '没有结果'}：${name}`,
       body: [
-        '来源：工作流',
+        '来源：做法',
         `${planned.replace('T', ' ')} 自己开始的这次走完了，${why}。`,
         `去处理：/ui/runs/${run_id}`,
       ].join('\n'),

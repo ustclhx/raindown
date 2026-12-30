@@ -239,7 +239,7 @@ export function outcomeText(o: NormOutcome, nameOf: (role: string) => string): s
     case 'unknown':
       return o.review === null ? `没有安排 ${who} 核` : `${who} 没核成`
     case 'flow':
-      return `要由 ${who} 核，工作流里还不能复核`
+      return `要由 ${who} 核，运行里的步骤还不能复核`
     case 'skip':
       return `要由 ${who} 核，审查任务不再另外复核`
   }

@@ -768,7 +768,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const { section, doc, claim_id, part } = parsed.data
       if (doc !== undefined && claim_id !== undefined) {
         if (flowBasisOf(ledger.getTask(id)) === null)
-          return fail('usage', 'invalid_arguments', 'doc 只用于工作流的任务，请不带它重新读')
+          return fail('usage', 'invalid_arguments', 'doc 只用于运行里的任务，请不带它重新读')
         if (o.readDoc === undefined) throw new Error('任务服务没有接上工作流的 readDoc')
         const page = o.readDoc(principal, id, claim_id, doc, part ?? 1)
         if (page.ok) onExtra?.(claim_id)

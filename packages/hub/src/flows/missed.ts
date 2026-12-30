@@ -49,7 +49,7 @@ export function missedItem(
     source_ref: missedRef(ref, page),
     title: `[${ref}] 该自己开始的没开成：${title}`,
     body: [
-      '来源：工作流',
+      '来源：做法',
       `${planned.replace('T', ' ')} 那次没开成：${missedWhy(payload).replace(/。$/, '')}。不会自动补开。`,
       `${TO_DO[reason]}。`,
       `去处理：/ui/projects/${ref.slice('ws/'.length)}`,

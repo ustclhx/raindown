@@ -1722,10 +1722,10 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
                       '对话里的话'
                     ) : isRunTrigger(t) ? (
                       t.event === 'flow.missed' ? (
-                        '一次没开成的工作流'
+                        '一次没开成的做法'
                       ) : (
                         <>
-                          工作流 <TextLink href={runHref(t.task_id)}>{t.task_id}</TextLink>
+                          运行 <TextLink href={runHref(t.task_id)}>{t.task_id}</TextLink>
                         </>
                       )
                     ) : (

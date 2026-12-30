@@ -10,7 +10,7 @@ export function runPageOnly(task: Pick<TaskView, 'basis'>): Result<never> | null
   return fail(
     'failure',
     'use_run_page',
-    `这张任务是工作流里的一步，这里不能处理，要到那次运行${run === null ? '' : `（${run}）`}的页面去`,
+    `这张任务是一次运行里的一步，这里不能处理，要到那次运行${run === null ? '' : `（${run}）`}的页面去`,
     run === null ? undefined : { run_id: run },
   )
 }
