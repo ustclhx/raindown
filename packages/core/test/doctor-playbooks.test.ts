@@ -95,7 +95,10 @@ describe('旧设置不再生效，写明怎么改', () => {
   })
 
   test('旧工作流文件和“总是”的规则：各说是哪个、照哪页；同一角色的别的规则照常', async () => {
-    write('flows/weekly.yaml', 'id: weekly\n')
+    // 以前就是这样存的：每个项目一个文件夹。
+    write('flows/demo/weekly.yaml', 'id: weekly\n')
+    write('flows/shop/launch.yaml', 'id: launch\n')
+    write('flows/demo/notes.txt', '不是工作流')
     write('sources/site.yaml', { name: '官网', workspace: 'ws/demo', origin: 'internal' })
     const morning = {
       id: 'morning',
@@ -118,7 +121,7 @@ describe('旧设置不再生效，写明怎么改', () => {
     })
     const got = await said('retired.')
     expect(got.map((g) => g.id)).toEqual(['retired.flows', 'retired.rule.bb.always'])
-    expect(got[0]?.text).toContain('weekly.yaml')
+    expect(got[0]?.text).toContain('没有生效：demo/weekly.yaml、shop/launch.yaml')
     expect(got[0]?.text).toContain('几个人各写、合稿、复核')
     expect(got[1]?.text).toContain('没有在执行：morning')
     expect(got[1]?.text).toContain('每日检查')
@@ -154,6 +157,13 @@ describe('旧设置不再生效，写明怎么改', () => {
     mkdirSync(join(home, 'config/deliverables'))
     symlinkSync(join(outside, 'hidden.yaml'), join(home, 'config/deliverables/linked.yaml'))
     expect((await said('retired.'))[0]?.text).toContain('没有生效：linked.yaml')
+    // 项目那一级是链接的，写出名字，不看里面。
+    mkdirSync(join(home, 'config/flows/demo'), { recursive: true })
+    symlinkSync(join(outside, 'hidden.yaml'), join(home, 'config/flows/demo/linked.yaml'))
+    symlinkSync(outside, join(home, 'config/flows/shop'))
+    const flows = (await said('retired.flows'))[0]?.text
+    expect(flows).toContain('没有生效：demo/linked.yaml、shop')
+    expect(flows).not.toContain('hidden')
   })
 })
 

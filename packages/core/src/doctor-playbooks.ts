@@ -126,6 +126,20 @@ function sameAsBuiltin(path: string, file: string): boolean {
   )
 }
 
+/** 旧的工作流一个项目一个文件夹，写成 `项目/文件`；文件夹是链接的只写它的名字，不看里面。 */
+function leftoverFlows(dir: DeliverablesDirState): string[] {
+  if (dir.state !== 'ok') return []
+  return readdirSync(dir.path, { withFileTypes: true })
+    .flatMap((project) => {
+      if (project.isSymbolicLink()) return [project.name]
+      if (!project.isDirectory()) return []
+      return readdirSync(join(dir.path, project.name))
+        .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
+        .map((f) => `${project.name}/${f}`)
+    })
+    .sort()
+}
+
 /** 旧的工作流文件、改过的和自定义的交付约定、总入口写着的旧约定名。 */
 export function retiredChecks(home: string, registered: RegisteredSecrets): DoctorCheck[] {
   const list = (files: readonly string[]) => files.map((f) => hideSecrets(f, registered)).join('、')
@@ -133,12 +147,7 @@ export function retiredChecks(home: string, registered: RegisteredSecrets): Doct
 
   const flows = inspectConfigSubdir(home, 'flows')
   checks.push(...unread(flows, 'flows', 'flows'))
-  const flowFiles =
-    flows.state === 'ok'
-      ? readdirSync(flows.path)
-          .filter((f) => /\.ya?ml$/.test(f) && !f.startsWith('.'))
-          .sort()
-      : []
+  const flowFiles = leftoverFlows(flows)
   if (flowFiles.length > 0)
     checks.push(
       retired(
