@@ -59,6 +59,8 @@ export interface DoctorCheck {
   message: string
   /** 失败时的修复提示。 */
   hint?: string
+  /** 只和一个项目有关的，写是哪个（`ws/…`）。 */
+  workspace?: string
 }
 
 export interface DoctorReport {

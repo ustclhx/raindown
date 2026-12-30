@@ -67,6 +67,50 @@ export const noteDoc = (body: string) =>
 export const skillDoc = (name: string, body: string, metadata?: Record<string, string>) =>
   front({ name, description: `${name} 的步骤`, ...(metadata ? { metadata } : {}) }, body)
 
+/** 自己写的一份交付约定：要写一段说明，还要使用者确认。 */
+const LONG_TEXT = `title: 写一段说明
+fields:
+  - { name: words, label: 说明, type: text }
+checks:
+  - { checker: required_fields, params: { fields: [words] } }
+  - { checker: human_confirm, params: { prompt: 看一遍说明写得对不对 } }
+`
+/** 旧写法的规则：到点就开的，和数据出错时按自定义约定开的；另有一条没写约定的照常。 */
+const down = (id: string, n: number, then: Record<string, unknown> = {}) => ({
+  id,
+  when: { on: 'data', source: 'site' },
+  if: { check: 'consecutive_failures', n },
+  // biome-ignore lint/suspicious/noThenProperty: 规则里定死的字段名
+  then: { open: 'triage', goal: '看看 {source} 怎么了', ...then },
+})
+const RULES = [
+  {
+    id: 'morning',
+    when: { on: 'schedule', daily_at: '15:00', workspace: WS },
+    if: { check: 'always' },
+    // biome-ignore lint/suspicious/noThenProperty: 规则里定死的字段名
+    then: { open: 'task', goal: '看一遍昨天的情况' },
+  },
+  down('site-down', 3),
+  down('site-long', 4, { deliverable: 'long-text' }),
+]
+
+/** 有做法页以后，规范要写明怎么核；这时另造一张按做法建的、做到一半的任务。 */
+export const BOOK = `---
+name: site-note
+description: 给首页写一段介绍
+metadata: { workspace: ${WS} }
+---
+先看发布步骤，再写。
+
+\`\`\`yaml raindown-run
+kind: site-note
+gives:
+  - { name: words, label: 介绍, type: text, max_length: 2000, required: true }
+reads: [${NOTE}]
+\`\`\`
+`
+
 const SIGNED = [
   'title: 要人签收的活',
   'fields:',
@@ -75,22 +119,13 @@ const SIGNED = [
   '  - { checker: required_fields, params: { fields: [output] } }',
 ]
 
-export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Promise<Seeded> {
-  const ok = async (what: string, args: string[]) => {
-    const r = await w.rd(args)
-    if (r.code !== 0) throw new Error(`${what}：${r.out}`)
-    return r.json.data as Json
-  }
+/** 对着正在运行的中枢建角色、建任务、领、交；编号都记进 `ids`。 */
+function tools(w: World) {
   const call = async (method: 'GET' | 'POST', path: string, body?: unknown, token?: string) => {
     const r = await w.api(method, path, body, token)
     if (r.body?.ok !== true) throw new Error(`${method} ${path} ${r.status} ${r.text}`)
     return r.body.data as Json
   }
-  let files = 0
-  const kb = (id: string, text: string) =>
-    ok(`写 ${id}`, ['kb', 'write', id, '--file', old.tempFile(w, `kb-${++files}.md`, text)])
-
-  // ---------- 角色和凭据、知识、数据源 ----------
   const tokens: Record<string, string> = {}
   const credentials: Record<string, string> = {}
   const role = async (id: string, workspaces: string[], more: Record<string, unknown> = {}) => {
@@ -106,37 +141,6 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
     tokens[id] = readFileSync(credential.file, 'utf8').trim()
     credentials[id] = credential.id
   }
-  // 角色和知识各写各的库，分开并行；同一个库里仍一条条写。
-  const people = async () => {
-    await role('aa', [WS, GLOBAL], { model: 'model-a' })
-    await role('bb', [WS, GLOBAL], { model: 'model-b' })
-    await role('near', [WS])
-    await role('curator', [WS, GLOBAL], { can: ['kb_propose', 'task_propose'] })
-  }
-  const pages = async () => {
-    await kb(NORM_PLAIN, normDoc(1, '写清楚跑了什么、看到了什么。'))
-    await kb(
-      NORM_CHECKER,
-      normDoc(1, '产出一栏要写交付物在哪。', { enforced_by: { checker: 'required_fields' } }),
-    )
-    await kb(NOTE, noteDoc('先发预览地址，看过再正式发。'))
-    await kb('skills/plain', skillDoc('plain', '没有写版本的技能。'))
-    await kb(
-      'skills/numbered',
-      skillDoc('numbered', '写了版本的技能。', { version: '3', workspace: WS }),
-    )
-  }
-  await Promise.all([people(), pages()])
-  await ok('登记数据源', [
-    ...['source', 'add', 'site', '--name', '示例站点', '--workspace', WS, '--origin', 'internal'],
-    ...[`--probe-url=${siteUrl}`, '--every', '1440'],
-  ])
-  writeFileSync(
-    join(w.home, 'config', 'deliverables', 'probed.yaml'),
-    [...SIGNED, '  - { checker: hub_probe, params: { source: site } }', ''].join('\n'),
-  )
-
-  // ---------- 各种状态的任务 ----------
   const tasks: Record<string, string> = {}
   const held: Record<string, Held> = {}
   const open = async (name: string, body: Record<string, unknown> = {}) => {
@@ -160,7 +164,98 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
   }
   const hand = (name: string) =>
     say(name, { status: 'ready', summary: '做好了', fields: { output: '见示例文档' } })
+  return { call, role, open, take, say, hand, ids: { credentials, tasks, held, tokens } }
+}
 
+/** 总入口：派出去的活按 `deliverable` 这份约定。旧程序存总入口也是写这一段。 */
+function setEntry(w: World, deliverable: string) {
+  const file = join(w.home, 'config', 'workspaces', `${WS.slice('ws/'.length)}.yaml`)
+  writeFileSync(
+    file,
+    `${readFileSync(file, 'utf8')}entry:\n  role: lead\n  deliverable: ${deliverable}\n`,
+  )
+}
+
+/** 只用自带设置的一份：一个项目、一个总入口、几张没做完的任务。 */
+export async function seedPlain(w: World): Promise<Seeded> {
+  const { role, open, take, hand, ids } = tools(w)
+  await role('aa', [WS])
+  await role('lead', [WS], { can: ['task_create'] })
+  setEntry(w, 'general')
+  await open('queued')
+  await open('running')
+  await take('running')
+  await open('verifying', { owner_sign_off: true })
+  await take('verifying')
+  await hand('verifying')
+  return { ...ids, suggestions: {}, run: '', reportDate: '' }
+}
+
+export async function seedOld(
+  w: World,
+  old: OldFixtures,
+  siteUrl: string,
+  books: boolean,
+): Promise<Seeded> {
+  const { call, role, open, take, say, hand, ids } = tools(w)
+  const { tokens, tasks, held, credentials } = ids
+  const ok = async (what: string, args: string[]) => {
+    const r = await w.rd(args)
+    if (r.code !== 0) throw new Error(`${what}：${r.out}`)
+    return r.json.data as Json
+  }
+  let files = 0
+  const kb = (id: string, text: string) =>
+    ok(`写 ${id}`, ['kb', 'write', id, '--file', old.tempFile(w, `kb-${++files}.md`, text)])
+
+  // ---------- 角色和凭据、知识、数据源 ----------
+  const remind = books ? { check: 'remind' } : {}
+  // 角色和知识各写各的库，分开并行；同一个库里仍一条条写。
+  const people = async () => {
+    await role('aa', [WS, GLOBAL], { model: 'model-a' })
+    await role('bb', [WS, GLOBAL], { model: 'model-b' })
+    await role('near', [WS])
+    await role('curator', [WS, GLOBAL], { can: ['kb_propose', 'task_propose'] })
+    await role('lead', [WS], { can: ['task_create'] })
+  }
+  const pages = async () => {
+    await kb(NORM_PLAIN, normDoc(1, '写清楚跑了什么、看到了什么。', remind))
+    await kb(
+      NORM_CHECKER,
+      normDoc(
+        1,
+        '产出一栏要写交付物在哪。',
+        books
+          ? {
+              deliverables: ['general'],
+              check: { checker: 'required_fields', fields: ['output'] },
+            }
+          : { enforced_by: { checker: 'required_fields' } },
+      ),
+    )
+    await kb(NOTE, noteDoc('先发预览地址，看过再正式发。'))
+    await kb('skills/plain', skillDoc('plain', '没有写版本的技能。'))
+    await kb(
+      'skills/numbered',
+      skillDoc('numbered', '写了版本的技能。', { version: '3', workspace: WS }),
+    )
+  }
+  await Promise.all([people(), pages()])
+  await ok('登记数据源', [
+    ...['source', 'add', 'site', '--name', '示例站点', '--workspace', WS, '--origin', 'internal'],
+    ...[`--probe-url=${siteUrl}`, '--every', '1440'],
+  ])
+  writeFileSync(
+    join(w.home, 'config', 'deliverables', 'probed.yaml'),
+    [...SIGNED, '  - { checker: hub_probe, params: { source: site } }', ''].join('\n'),
+  )
+
+  writeFileSync(join(w.home, 'config', 'deliverables', 'long-text.yaml'), LONG_TEXT)
+  // 规则要引用上面的数据源和约定，所以最后建。
+  await role('helper', [WS, GLOBAL], { automation: RULES })
+  setEntry(w, 'long-text')
+
+  // ---------- 各种状态的任务 ----------
   await open('queued')
   await Promise.all([
     open('assigned', { assignee: 'bb' }),
@@ -170,6 +265,7 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
     })(),
     // 只能进这个项目，却领着带全局技能的任务：新版不再让它读这页。
     (async () => {
+      if (books) return
       await open('global_skill', { skills: ['plain'] })
       await take('global_skill', 'near')
     })(),
@@ -202,6 +298,18 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
       await say('blocked', { status: 'blocked', summary: '缺材料', ...why })
     })(),
     (async () => {
+      await open('custom', { deliverable: 'long-text' })
+      await take('custom')
+    })(),
+    (async () => {
+      if (!books) return
+      await kb('skills/site-note', BOOK)
+      const task = await open('playbook', { playbook: 'site-note' })
+      await take('playbook')
+      for (const id of ['skills/site-note', NOTE])
+        await call('POST', '/v1/kb/get', { id, task }, tokens.aa)
+    })(),
+    (async () => {
       await open('done')
       await take('done')
       await hand('done')
@@ -217,15 +325,17 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
     })(),
   ])
 
-  // 读不到知识库时建的。
-  const git = join(w.home, 'brain', '.git')
-  renameSync(git, `${git}-away`)
-  try {
-    await open('no_kb')
-  } finally {
-    renameSync(`${git}-away`, git)
+  // 读不到知识库时建的；有做法页的那版这时不让建。
+  if (!books) {
+    const git = join(w.home, 'brain', '.git')
+    renameSync(git, `${git}-away`)
+    try {
+      await open('no_kb')
+    } finally {
+      renameSync(`${git}-away`, git)
+    }
+    await take('no_kb')
   }
-  await take('no_kb')
 
   // ---------- 待批的知识修改和任务建议 ----------
   const suggestions: Record<string, string> = {}
@@ -240,7 +350,10 @@ export async function seedOld(w: World, old: OldFixtures, siteUrl: string): Prom
   })
   await suggest('note', diff(NOTE, noteDoc('先发预览地址，看过再正式发。发完再看一眼首页。')))
   await suggest('skill', diff('skills/plain', skillDoc('plain', '补了一步。')))
-  await suggest('norm', diff(NORM_PLAIN, normDoc(2, '写清楚跑了什么、看到了什么，没验证的写明。')))
+  await suggest(
+    'norm',
+    diff(NORM_PLAIN, normDoc(2, '写清楚跑了什么、看到了什么，没验证的写明。', remind)),
+  )
   await suggest('task', {
     workspace: WS,
     kind: 'task',

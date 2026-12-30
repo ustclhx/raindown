@@ -1,13 +1,25 @@
 import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { RuleProblem } from './automation/config.ts'
 import type { AutomationRule } from './automation/schema.ts'
-import { writtenDeliverable } from './deliverables/builtin.ts'
 import {
+  builtinDeliverable,
+  isBuiltinDeliverable,
+  writtenDeliverable,
+} from './deliverables/builtin.ts'
+import {
+  checkDeliverableSpec,
   type DeliverablesDirState,
   inspectConfigSubdir,
-  leftoverDeliverables,
+  parseYaml,
+  readRegularFile,
 } from './deliverables/load.ts'
-import { hideSecrets, type RegisteredSecrets } from './deliverables/secrets.ts'
+import {
+  hideSecrets,
+  NO_REGISTERED_SECRETS,
+  type RegisteredSecrets,
+} from './deliverables/secrets.ts'
+import { deliverableVersion } from './deliverables/version.ts'
 import type { DoctorCheck } from './doctor.ts'
 import { runProblems } from './flows/ready.ts'
 import type { GitOptions } from './git.ts'
@@ -84,25 +96,84 @@ const unread = (dir: DeliverablesDirState, id: string, sub: string): DoctorCheck
       ]
     : []
 
+/**
+ * 体检用：`config/deliverables/` 里升级前改过的、自定义的，都不再生效；内容和随程序发的一样的不算。链接不读，也算一份。
+ */
+export function leftoverDeliverables(home: string): { dir: DeliverablesDirState; files: string[] } {
+  const dir = inspectConfigSubdir(home, 'deliverables')
+  if (dir.state !== 'ok') return { dir, files: [] }
+  const files = readdirSync(dir.path)
+    .filter((file) => file.endsWith('.yaml') && !file.startsWith('.'))
+    .sort()
+  return { dir, files: files.filter((file) => !sameAsBuiltin(join(dir.path, file), file)) }
+}
+
+/** 2026-12-23 随程序写进数据目录的 `review`：后来只改了两处措辞，没动过它的人不该被说"改过"。 */
+const SHIPPED_REVIEW = '36a8e436c4dfd9c0'
+
+function sameAsBuiltin(path: string, file: string): boolean {
+  const name = file.slice(0, -'.yaml'.length)
+  if (!isBuiltinDeliverable(name)) return false
+  const read = readRegularFile(path)
+  const yaml = read.kind === 'text' ? parseYaml(read.text) : null
+  if (!yaml?.ok) return false
+  const checked = checkDeliverableSpec(yaml.value, { registeredSecrets: NO_REGISTERED_SECRETS })
+  if (!checked.ok) return false
+  const version = deliverableVersion(checked.spec)
+  return (
+    version === builtinDeliverable(name).version ||
+    (name === 'review' && version === SHIPPED_REVIEW)
+  )
+}
+
+/** 旧的工作流一个项目一个文件夹：哪个文件夹里还有哪几个文件；文件夹是链接的不看里面，`files` 为空。 */
+function leftoverFlows(dir: DeliverablesDirState): { folder: string; files: string[] }[] {
+  if (dir.state !== 'ok') return []
+  return readdirSync(dir.path, { withFileTypes: true })
+    .flatMap((project) => {
+      if (project.isSymbolicLink()) return [{ folder: project.name, files: [] }]
+      if (!project.isDirectory()) return []
+      const files = readdirSync(join(dir.path, project.name))
+        .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
+        .sort()
+      return files.length === 0 ? [] : [{ folder: project.name, files }]
+    })
+    .sort((a, b) => (a.folder < b.folder ? -1 : 1))
+}
+
 /** 旧的工作流文件、改过的和自定义的交付约定、总入口写着的旧约定名。 */
 export function retiredChecks(home: string, registered: RegisteredSecrets): DoctorCheck[] {
   const list = (files: readonly string[]) => files.map((f) => hideSecrets(f, registered)).join('、')
   const checks: DoctorCheck[] = []
+  const workspaces = allWorkspaceItems(home)
 
   const flows = inspectConfigSubdir(home, 'flows')
   checks.push(...unread(flows, 'flows', 'flows'))
-  const flowFiles =
-    flows.state === 'ok'
-      ? readdirSync(flows.path)
-          .filter((f) => /\.ya?ml$/.test(f) && !f.startsWith('.'))
-          .sort()
-      : []
-  if (flowFiles.length > 0)
+  const howFlows = `${SAMPLE('分头写再合稿')}，再到项目的岗位里填上由谁担任；${REMOVE}`
+  const projects = new Set(workspaces.map(({ ref }) => ref))
+  const stray: string[] = []
+  for (const { folder, files } of leftoverFlows(flows)) {
+    const workspace = `ws/${folder}`
+    if (!projects.has(workspace)) {
+      stray.push(...(files.length === 0 ? [folder] : files.map((f) => `${folder}/${f}`)))
+      continue
+    }
+    const where = `config/flows/${hideSecrets(folder, registered)}`
+    const what =
+      files.length === 0
+        ? `${where} 是个链接，没有看里面有什么；里面的旧工作流都没有生效`
+        : `${where}/ 里的旧工作流没有生效：${list(files)}`
+    checks.push({
+      ...retired(`flows.${workspace}`, what, howFlows),
+      workspace,
+    })
+  }
+  if (stray.length > 0)
     checks.push(
       retired(
         'flows',
-        `config/flows/ 里的工作流没有生效：${list(flowFiles)}`,
-        `${SAMPLE('分头写再合稿')}，再到项目的岗位里填上由谁担任；${REMOVE}`,
+        `config/flows/ 里的旧工作流没有生效，也对不上现在的任何项目：${list(stray)}`,
+        howFlows,
       ),
     )
 
@@ -117,7 +188,7 @@ export function retiredChecks(home: string, registered: RegisteredSecrets): Doct
       ),
     )
 
-  for (const { ref } of allWorkspaceItems(home)) {
+  for (const { ref } of workspaces) {
     const entry = readWorkspaceEntrySync(home, ref)?.entry
     if (entry?.deliverable === undefined) continue
     const file = `config/workspaces/${ref.slice('ws/'.length)}.yaml`

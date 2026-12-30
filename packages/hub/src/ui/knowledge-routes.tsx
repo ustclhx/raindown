@@ -1,7 +1,8 @@
 import {
   aliasesOf,
+  BUILTIN_DELIVERABLES,
   bodyLinks,
-  CHECKERS,
+  builtinDeliverable,
   classifyEntryId,
   commitPatrolFiles,
   currentPageVersion,
@@ -18,7 +19,6 @@ import {
   type KnowledgeSnapshot,
   knowledgeSnapshots,
   lastAutoApplied,
-  listDeliverables,
   listPrincipals,
   localDate,
   nextNormVersion,
@@ -718,14 +718,14 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     required: { value: string; label: string }[]
   }> => {
     const know = await knowledge.take()
-    const listed = listDeliverables(deps.home, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title, spec: e.spec }] : []))
+    const builtin = BUILTIN_DELIVERABLES.map((name) => {
+      const { spec } = builtinDeliverable(name)
+      return { name, title: spec.title, spec }
+    })
     const books = (know.state === 'ok' ? [...know.skills.values()] : []).flatMap(({ run }) =>
       run?.deliverable ? [{ title: run.deliverable.spec.title, ...run.deliverable }] : [],
     )
-    const all = [...listed, ...books]
+    const all = [...builtin, ...books]
     const titles = deliverableLabels(
       all.filter((d, i) => all.findIndex((x) => x.name === d.name) === i),
     )

@@ -354,15 +354,29 @@ test('升级前写的到点就开：角色页写明不会执行、怎么改写�
   expect(html).not.toContain('data-rule-problems')
 })
 
-test('旧的工作流文件还在：项目页写明没有生效、怎么改写；没有就不提', async () => {
+test('旧的工作流文件还在：每个项目页只写自己的，对不上项目的不写；没有就不提', async () => {
   const e = await setup(['daily'])
-  expect((await open(e, PROJECT)).html).not.toContain('data-retired-flows')
-  const dir = join(e.home, 'config', 'flows')
-  mkdirSync(dir)
-  writeFileSync(join(dir, 'weekly.yaml'), 'steps: []\n')
-  const said = block((await open(e, PROJECT)).html, 'data-retired-flows', '</div></div>')
-  expect(said).toContain('工作流没有生效：weekly.yaml')
-  expect(said).toContain('分头写再合稿')
+  const MARK = 'data-retired-flows'
+  expect((await open(e, PROJECT)).html).not.toContain(MARK)
+  const mine = WS.slice('ws/'.length)
+  const files = { [mine]: 'weekly.yaml', other: 'launch.yaml', gone: 'lost.yaml' }
+  writeFileSync(
+    join(e.home, 'config/workspaces/other.yaml'),
+    file(e).replace(/^id: .*$/m, 'id: other'),
+  )
+  for (const [folder, name] of Object.entries(files)) {
+    mkdirSync(join(e.home, 'config/flows', folder), { recursive: true })
+    writeFileSync(join(e.home, 'config/flows', folder, name), 'steps: []\n')
+  }
+  for (const folder of [mine, 'other']) {
+    const { html } = await open(e, `/ui/projects/${folder}`)
+    expect(html.split(MARK).length - 1).toBe(1)
+    const said = block(html, MARK, '</div></div>')
+    expect(said).toContain(`旧工作流没有生效：${files[folder]}`)
+    expect(said).toContain('分头写再合稿')
+    for (const name of Object.values(files))
+      if (name !== files[folder]) expect(html).not.toContain(name)
+  }
 })
 
 test('角色页：选了做法的规则写那一页的标题，不写文件名', async () => {

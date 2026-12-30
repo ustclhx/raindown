@@ -127,16 +127,6 @@ test('同时来：一个开始、一个记没开成，只成一个', async () =>
   expect(count(h, 'flow.missed') + count(h, 'flow.started')).toBe(1)
 })
 
-test('一页用到谁：运行的是各步岗位里的人，连候补；没有的页说明原因', async () => {
-  const h = await fresh()
-  await h.prepare(APP, makeAndCheck('aa', 'bb'))
-  setPosts(h.home, APP, { checker: ['bb', 'cc'], unused: ['dd'] })
-  expect(must(await h.runtime.runPeople(APP, 'make-and-check')).toSorted()).toEqual([
-    ...['aa', 'bb', 'cc'],
-  ])
-  expect((await h.runtime.runPeople(APP, 'nowhere')).ok).toBe(false)
-})
-
 test('换人不用改页：正在跑的仍由原来的人复核，新开的由换上的复核', async () => {
   const h = await fresh()
   const one = await h.start(APP, makeAndCheck('aa', 'bb'))

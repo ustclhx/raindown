@@ -1,109 +1,118 @@
 {
   "credentials": {
-    "aa": "tok_8a2ba8fa0256",
-    "bb": "tok_60477b283f38",
-    "near": "tok_f840a11f49ab",
-    "curator": "tok_0659e0bc2505"
+    "aa": "tok_360c5be8d159",
+    "bb": "tok_9937830d34d5",
+    "near": "tok_d2434ff9d443",
+    "curator": "tok_090ebd56cea4",
+    "lead": "tok_542c7470c2c0",
+    "helper": "tok_a9e6fcbae228"
   },
   "tasks": {
-    "queued": "t-20261220-140000-979d5a",
-    "verifying": "t-20261220-140000-ad634c",
-    "running": "t-20261220-140000-4f7b4f",
-    "assigned": "t-20261220-140000-c5ce74",
-    "global_skill": "t-20261220-140000-24482f",
-    "returned": "t-20261220-140000-d0c560",
-    "asking": "t-20261220-140000-993740",
-    "cancelled": "t-20261220-140000-e2a81b",
-    "blocked": "t-20261220-140000-56c0fa",
-    "failed": "t-20261220-140000-0a62e4",
-    "done": "t-20261220-140000-ef5424",
-    "no_kb": "t-20261220-140000-6986c8",
-    "flow_make": "t-20261220-140000-5a9054",
-    "flow_check": "t-20261220-140000-731aff",
-    "evidence": "t-20261221-010000-7e8e53"
+    "queued": "t-20261220-140000-0e5f01",
+    "assigned": "t-20261220-140000-55085b",
+    "running": "t-20261220-140000-565a21",
+    "global_skill": "t-20261220-140000-b09de9",
+    "verifying": "t-20261220-140000-0e5fa3",
+    "failed": "t-20261220-140000-1e2ac9",
+    "done": "t-20261220-140000-57b55a",
+    "blocked": "t-20261220-140000-8ad16d",
+    "cancelled": "t-20261220-140000-282aaf",
+    "custom": "t-20261220-140000-aec221",
+    "returned": "t-20261220-140000-243279",
+    "asking": "t-20261220-140000-2bde7a",
+    "no_kb": "t-20261220-140000-fa6d35",
+    "flow_make": "t-20261220-140000-b5a956",
+    "flow_check": "t-20261220-140000-3b43e6",
+    "evidence": "t-20261221-010000-3ee8b1"
   },
   "held": {
-    "verifying": {
-      "role": "aa",
-      "task": "t-20261220-140000-ad634c",
-      "claim": "c-e8fe33b90ae40d1f"
-    },
-    "asking": {
-      "role": "aa",
-      "task": "t-20261220-140000-993740",
-      "claim": "c-bb732d475993f6d5"
-    },
     "global_skill": {
       "role": "near",
-      "task": "t-20261220-140000-24482f",
-      "claim": "c-a71e710d8f216e9c"
-    },
-    "returned": {
-      "role": "aa",
-      "task": "t-20261220-140000-d0c560",
-      "claim": "c-1938b5b9ea9fe0ab"
-    },
-    "blocked": {
-      "role": "aa",
-      "task": "t-20261220-140000-56c0fa",
-      "claim": "c-8c5e5e5ca32002e8"
+      "task": "t-20261220-140000-b09de9",
+      "claim": "c-02cb9a9b82ba4146"
     },
     "running": {
       "role": "aa",
-      "task": "t-20261220-140000-4f7b4f",
-      "claim": "c-1dc34f69ed94c171"
+      "task": "t-20261220-140000-565a21",
+      "claim": "c-86097bfd25d9dc2c"
     },
-    "failed": {
+    "verifying": {
       "role": "aa",
-      "task": "t-20261220-140000-0a62e4",
-      "claim": "c-5ec1218a20fda2ea"
+      "task": "t-20261220-140000-0e5fa3",
+      "claim": "c-cb1623bebcaa38f6"
+    },
+    "blocked": {
+      "role": "aa",
+      "task": "t-20261220-140000-8ad16d",
+      "claim": "c-a4e07956f6483472"
+    },
+    "returned": {
+      "role": "aa",
+      "task": "t-20261220-140000-243279",
+      "claim": "c-8f48c120883afc0f"
     },
     "done": {
       "role": "aa",
-      "task": "t-20261220-140000-ef5424",
-      "claim": "c-43225876a053951b"
+      "task": "t-20261220-140000-57b55a",
+      "claim": "c-c87822fef0c0ed6c"
+    },
+    "failed": {
+      "role": "aa",
+      "task": "t-20261220-140000-1e2ac9",
+      "claim": "c-d11a9db12f216eb4"
+    },
+    "custom": {
+      "role": "aa",
+      "task": "t-20261220-140000-aec221",
+      "claim": "c-cf2e406d1ec0b679"
+    },
+    "asking": {
+      "role": "aa",
+      "task": "t-20261220-140000-2bde7a",
+      "claim": "c-057e3059b589b01c"
     },
     "no_kb": {
       "role": "aa",
-      "task": "t-20261220-140000-6986c8",
-      "claim": "c-3bdd0e948307622e"
+      "task": "t-20261220-140000-fa6d35",
+      "claim": "c-1ab5106b653c9566"
     },
     "flow_make": {
       "role": "aa",
-      "task": "t-20261220-140000-5a9054",
-      "claim": "c-f8aada0cc21b4e0b"
+      "task": "t-20261220-140000-b5a956",
+      "claim": "c-00653a9b288ac885"
     },
     "flow_check": {
       "role": "bb",
-      "task": "t-20261220-140000-731aff",
-      "claim": "c-24280e9065da00a1"
+      "task": "t-20261220-140000-3b43e6",
+      "claim": "c-1b4e1b8e5f56e471"
     },
     "evidence": {
       "role": "aa",
-      "task": "t-20261221-010000-7e8e53",
-      "claim": "c-5f072114ddee549f"
+      "task": "t-20261221-010000-3ee8b1",
+      "claim": "c-2a8165eeb5e60d48"
     }
   },
   "suggestions": {
-    "note": "sg-b9493c375f48",
-    "skill": "sg-a50ae5b6c187",
-    "norm": "sg-4473e38d0cb0",
-    "task": "sg-558529fcba66"
+    "note": "sg-f81ae254aa9f",
+    "skill": "sg-a5ce07d02559",
+    "norm": "sg-ee8ce73bea74",
+    "task": "sg-f23aa0587508"
   },
-  "run": "r-9d0bfca8fa28a4e2",
+  "run": "r-a8756550e4f7a6ba",
   "reportDate": "2026-12-20",
   "statuses": {
     "queued": "queued",
-    "verifying": "verifying",
-    "running": "running",
     "assigned": "queued",
+    "running": "running",
     "global_skill": "running",
-    "returned": "running",
-    "asking": "blocked",
-    "cancelled": "cancelled",
-    "blocked": "blocked",
+    "verifying": "verifying",
     "failed": "failed",
     "done": "done",
+    "blocked": "blocked",
+    "cancelled": "cancelled",
+    "custom": "running",
+    "returned": "running",
+    "asking": "blocked",
     "no_kb": "running",
     "flow_make": "done",
     "flow_check": "running",
@@ -141,13 +150,13 @@
       "observation_limit": []
     },
     "tasks": {
-      "created": 14,
+      "created": 15,
       "done": 2,
       "auto_accepted": {
         "count": 2,
-        "tasks": ["t-20261220-140000-5a9054", "t-20261220-140000-ef5424"]
+        "tasks": ["t-20261220-140000-b5a956", "t-20261220-140000-57b55a"]
       },
-      "failed": ["t-20261220-140000-0a62e4"]
+      "failed": ["t-20261220-140000-1e2ac9"]
     },
     "waiting": {
       "verifying": 1,

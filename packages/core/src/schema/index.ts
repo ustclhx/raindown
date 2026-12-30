@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { botFile } from '../bot-archive/schema.ts'
 import { channelsConfigSchema } from '../channels/config.ts'
 import { chatPage, chatReportData, chatReportRequest } from '../chat/schema.ts'
-import { deliverableSpec } from '../deliverables/schema.ts'
 
 import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
@@ -41,12 +40,6 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     'config/channels.schema.json': toJson(
       channelsConfigSchema,
       'config/channels.schema.json',
-      'input',
-    ),
-    // 交付约定 config/deliverables/<名字>.yaml（add-delivery-tasks D2）：input 形态，缺省值可省略。
-    'config/deliverable.schema.json': toJson(
-      deliverableSpec,
-      'config/deliverable.schema.json',
       'input',
     ),
     // 角色文件 config/principals/<标识>.yaml（add-role-claims D2）：input 形态，领取时长可省略。

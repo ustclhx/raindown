@@ -1,8 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { initRaindownHome, loadDeliverable, NO_REGISTERED_SECRETS } from '@raindown/core'
+import { builtinDeliverable } from '@raindown/core'
 
 /**
  * 审查意见不是验收（add-observations-and-triage D15；tasks 7.5、第 7 节完成标准）的两道守卫：
@@ -33,18 +32,12 @@ function walk(dir: string, exts: readonly string[]): string[] {
   return out
 }
 
-/** `raindown init` 写的审查约定里的字段名与选项（规则缺省用它）。 */
-async function reviewVocabulary(): Promise<{ fields: string[]; options: string[] }> {
-  const root = mkdtempSync(join(tmpdir(), 'raindown-review-guard-'))
-  roots.push(root)
-  const home = join(root, 'home')
-  const init = await initRaindownHome(home)
-  if (!init.ok) throw new Error(init.error.message)
-  const d = loadDeliverable(home, 'review', { registeredSecrets: NO_REGISTERED_SECRETS })
-  if (!d.ok) throw new Error(d.error.message)
+/** 自带的审查约定里的字段名与选项（规则缺省用它）。 */
+function reviewVocabulary(): { fields: string[]; options: string[] } {
+  const { fields } = builtinDeliverable('review').spec
   return {
-    fields: d.data.spec.fields.map((f) => f.name),
-    options: d.data.spec.fields.flatMap((f) =>
+    fields: fields.map((f) => f.name),
+    options: fields.flatMap((f) =>
       'options' in f && Array.isArray(f.options) ? (f.options as string[]) : [],
     ),
   }
@@ -73,7 +66,7 @@ export function reviewReads(
 }
 
 test('中枢里审查约定的字段名与结论选项不能用来做决定', async () => {
-  const vocab = await reviewVocabulary()
+  const vocab = reviewVocabulary()
   // 期望值非空：约定里确有这些字段与选项。
   expect(vocab.fields.length).toBeGreaterThan(0)
   expect(vocab.options.length).toBeGreaterThan(0)
@@ -93,7 +86,7 @@ test('中枢里审查约定的字段名与结论选项不能用来做决定', as
 })
 
 test('守卫本身：一段"按审查结论签收"的源码会被认出来；不相干的文字不会', async () => {
-  const vocab = await reviewVocabulary()
+  const vocab = reviewVocabulary()
   const bad = [
     "if (sub.fields.find((f) => f.name === 'conclusion')?.value === '没发现问题') accept(task)",
     'const ok = opinion.conclusion',

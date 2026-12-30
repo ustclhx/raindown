@@ -1,0 +1,45 @@
+# 角色：能领任务的身份。改这个文件立即生效。
+name: 角色 helper
+kind: automated
+owner: user
+workspaces:
+  - ws/demo
+  - ws/global
+can: []
+claim_minutes: 10080
+max_active: 20
+automation:
+  - id: morning
+    when:
+      on: schedule
+      workspace: ws/demo
+      daily_at: 15:00
+    if:
+      check: always
+    then:
+      open: task
+      goal: 看一遍昨天的情况
+    per_day: 3
+  - id: site-down
+    when:
+      on: data
+      source: site
+    if:
+      check: consecutive_failures
+      n: 3
+    then:
+      open: triage
+      goal: 看看 {source} 怎么了
+    per_day: 3
+  - id: site-long
+    when:
+      on: data
+      source: site
+    if:
+      check: consecutive_failures
+      n: 4
+    then:
+      open: triage
+      goal: 看看 {source} 怎么了
+      deliverable: long-text
+    per_day: 3

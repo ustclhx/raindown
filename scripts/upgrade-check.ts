@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 /**
- * 升级与退回的检查（add-playbook-pages 5.2）：`bun scripts/upgrade-check.ts [--old <提交>] [--freeze <目录>]`。
+ * 升级与退回的检查（add-playbook-pages 5.2）：`bun scripts/upgrade-check.ts [--old <提交>] [--freeze <目录> | --freeze-plain <目录>]`。
  *
  * 旧程序是真的检出旧提交，新程序是当前的 HEAD（没提交的改动不算）。升级和退回跑的是 `docs/install.md` 里那两段原文，
  * 主目录、数据目录、代码都在临时沙盒里，只把装系统服务的 `raindown daemon` 换成空操作。不进常规测试：要检出旧提交、装依赖。
- * `--freeze` 把旧程序造的那份数据（去掉令牌和凭据）存成 `packages/hub/test/playbook-upgrade.test.ts` 用的样本；
+ * `--freeze`、`--freeze-plain`（只有自带设置的那份）把旧程序造的那份数据（去掉令牌和凭据）存成 `packages/hub/test/` 里 `playbook-upgrade.test.ts`、`upgrade-builtin-only.test.ts` 用的样本，存完就停；
  * 目录要还不存在，已有的不删也不覆盖。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -25,12 +25,25 @@ import { parseArgs } from 'node:util'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
 import { treeDigest } from './bot-access-e2e-fixtures.ts'
 import type { Json, World } from './observations-e2e-fixtures.ts'
-import { NOTE, type OldFixtures, type Seeded, seedEvidence, seedOld } from './upgrade-check-seed.ts'
+import {
+  NOTE,
+  type OldFixtures,
+  type Seeded,
+  seedEvidence,
+  seedOld,
+  seedPlain,
+} from './upgrade-check-seed.ts'
 
 const { values: flags } = parseArgs({
-  options: { old: { type: 'string', default: 'd31ae79c' }, freeze: { type: 'string' } },
+  options: {
+    old: { type: 'string', default: 'd31ae79c' },
+    freeze: { type: 'string' },
+    'freeze-plain': { type: 'string' },
+  },
 })
-const freezeTo = flags.freeze === undefined ? null : resolve(flags.freeze)
+const plain = flags['freeze-plain'] !== undefined
+const target = flags['freeze-plain'] ?? flags.freeze
+const freezeTo = target === undefined ? null : resolve(target)
 if (freezeTo !== null && existsSync(freezeTo)) {
   console.error(`${freezeTo} 已经有了，没有动它。请先自己移走，再运行一次`)
   process.exit(2)
@@ -71,6 +84,8 @@ run(app0, 'git', ['reset', '-q', '--hard', flags.old])
 run(app0, 'bun', ['install'])
 
 const old = (await import(join(app0, 'scripts/observations-e2e-fixtures.ts'))) as OldFixtures
+/** 旧程序有没有做法页：有的，规范要写明怎么核。 */
+const books = existsSync(join(app0, 'packages/core/src/kb/playbook.ts'))
 const EVENING = Date.UTC(2026, 11, 20, 14)
 const w: World = await old.createWorld(EVENING)
 const paths = raindownPaths(w.home)
@@ -158,6 +173,21 @@ const hand = (s: Seeded, name: string, extra: Json = {}) => {
   )
 }
 
+const DAILY = `---
+name: daily-check
+description: 每日检查
+---
+看一眼昨天的数据。
+
+\`\`\`yaml raindown-run
+kind: daily-check
+post: checker
+every: { every_minutes: 60 }
+gives:
+  - { name: state, label: 情况, type: choice, options: [正常, 有异常, 没读到数据], required: true }
+expect: { state: 正常 }
+\`\`\`
+`
 const BOOK = `---
 name: weekly-report
 description: 写一份周报
@@ -176,21 +206,28 @@ reads: [${NOTE}]
 try {
   phase('1. 旧程序造数据')
   await w.start({ backup: false })
-  const s = await seedOld(w, old, site.url())
-  await w.stop()
-  await w.start({ backup: false, holdEvidence: true })
-  await seedEvidence(w, s)
+  const s = plain ? await seedPlain(w) : await seedOld(w, old, site.url(), books)
+  if (!plain) {
+    await w.stop()
+    await w.start({ backup: false, holdEvidence: true })
+    await seedEvidence(w, s)
+  }
   const before = Object.fromEntries(
     await Promise.all(
       Object.entries(s.tasks).map(async ([k, id]) => [k, (await get(`/v1/tasks/${id}`)).data]),
     ),
   )
-  const oldReport = (await w.rd(['report', 'show', '--date', s.reportDate])).json?.data
+  const oldReport = plain
+    ? null
+    : (await w.rd(['report', 'show', '--date', s.reportDate])).json?.data
   await w.stop()
   const wasEvents = await w.events()
   const wasDigest = treeDigest(w.home)
   note('旧数据', { 任务: Object.keys(s.tasks), 日报: s.reportDate, 事件: wasEvents.length })
-  if (freezeTo !== null) await freeze(freezeTo, s, before, oldReport, wasEvents.length)
+  if (freezeTo !== null) {
+    await freeze(freezeTo, s, before, oldReport, wasEvents.length)
+    process.exit(0)
+  }
 
   phase('2. 照文档升级')
   runDoc('升级', 'git pull --ff-only')
@@ -246,10 +283,13 @@ try {
   const DONE = ['ok', 'done', null]
   check('进行中的交齐就完成', await handed('running'), DONE)
   check('退回重做的交上去等签收', await handed('returned'), ['ok', ...OWNER])
-  check('读不到知识库时建的，交上去等使用者', await handed('no_kb'), ['ok', ...OWNER])
-  check('读不到全局技能的角色交不了', (await handed('global_skill'))[0], '403 pages_unreadable')
-  await post('/v1/roles/near', { workspaces: ['ws/demo', 'ws/global'] })
-  check('给角色加上全局以后交得成', await handed('global_skill'), DONE)
+  if (!books) check('读不到知识库时建的，交上去等使用者', await handed('no_kb'), ['ok', ...OWNER])
+  // 有做法页的那版已经不让读不到的人领，造不出这一张。
+  if (!books) {
+    check('读不到全局技能的角色交不了', (await handed('global_skill'))[0], '403 pages_unreadable')
+    await post('/v1/roles/near', { workspaces: ['ws/demo', 'ws/global'] })
+    check('给角色加上全局以后交得成', await handed('global_skill'), DONE)
+  }
   for (const [k, word] of [
     ['asking', '用表格'],
     ['blocked', '材料在示例文档里'],
@@ -280,7 +320,37 @@ try {
     said(await hand(s, 'flow_check', { fields: { verdict: 'ok' }, model: 'model-b' })),
     'ok',
   )
-  check('工作流往下走了', (await web.get(`/ui/runs/${s.run}`)).html.includes('data-decide='), true)
+  const run = await web.get(`/ui/runs/${s.run}`)
+  check('旧运行写明是升级前开始的', run.html.includes('升级前开始的'), true)
+  check(
+    '按自定义约定建的，照那份交，交了等使用者',
+    [
+      said(await hand(s, 'custom', { fields: { words: '写好了' } })),
+      ...(await shown(s.tasks.custom as string)),
+    ],
+    ['ok', ...OWNER],
+  )
+  if (books)
+    check(
+      '升级前按做法建的、读过的，照旧交得成',
+      [
+        said(await hand(s, 'playbook', { fields: { words: '写好了' } })),
+        ...(await shown(s.tasks.playbook as string)),
+      ],
+      DONE,
+    )
+  const doctor = await w.rd(['doctor'])
+  const seen = doctor.json?.data ?? doctor.json?.error?.details
+  const retired = ((seen?.checks ?? []) as Json[])
+    .filter((c) => c.id.startsWith('retired.'))
+    .map((c) => c.id)
+  check('体检列出每一处旧设置', retired.toSorted(), [
+    'retired.deliverables',
+    'retired.entry.ws/demo',
+    'retired.flows.ws/demo',
+    'retired.rule.helper.always',
+    'retired.rule.helper.deliverable',
+  ])
 
   // ---------- 待批的 ----------
   for (const [k, id] of Object.entries(s.suggestions)) {
@@ -288,7 +358,7 @@ try {
     const body = { fingerprint: d.kb_review?.fingerprint ?? d.candidate?.fingerprint }
     const r = await post(`/v1/suggestions/${id}/approve`, body)
     // 旧版提的规范没写怎么核，新版不收。
-    check(`批准升级前提的 ${k}`, said(r), k === 'norm' ? '400 validation_failed' : 'ok')
+    check(`批准升级前提的 ${k}`, said(r), k === 'norm' && !books ? '400 validation_failed' : 'ok')
   }
 
   phase('3. 新程序写新东西')
@@ -317,6 +387,37 @@ try {
   const full = keepHome('full')
   const read = (await w.events()).find((e) => e.type === 'task.page_read')
 
+  // 开着自己开始的一页，开过一次，还停着没走完。
+  const daily = old.tempFile(w, 'daily.md', DAILY)
+  // 到点时按提交时间看这一页是不是后来改过，所以提交时间也用沙盒里的时钟。
+  const saved_at = new Date(w.now).toISOString()
+  const day = await w.rd(['kb', 'write', 'skills/daily-check', '--file', daily], {
+    env: { GIT_COMMITTER_DATE: saved_at, GIT_AUTHOR_DATE: saved_at },
+  })
+  check('写一页到点自己开始的做法', day.code === 0 ? 0 : day.out, 0)
+  const project = join(paths.config, 'workspaces', 'demo.yaml')
+  const opened_at = new Date(w.now + 60_000).toISOString()
+  writeFileSync(
+    project,
+    `${readFileSync(project, 'utf8')}posts:\n  checker: [aa]\nplaybooks:\n  daily-check: { auto: '${opened_at}' }\n`,
+  )
+  await w.start({ backup: false })
+  const ran = await post('/v1/delivery-tasks', {
+    goal: '看一遍',
+    workspace: 'ws/demo',
+    playbook: 'daily-check',
+  })
+  check('开一次运行', [said(ran), typeof ran.body?.data?.run_id], ['ok', 'string'])
+  await w.stop()
+  const withRun = keepHome('with-run')
+  await w.start({ backup: false })
+  // 到点时上一次还没走完：记一次没开成。
+  await w.advance(61 * 60_000)
+  await w.stop()
+  const kinds = new Set((await w.events()).map((e) => e.type))
+  check('有没开成的记录', kinds.has('flow.missed'), true)
+  const withMissed = keepHome('with-missed')
+
   phase('4. 照文档退回')
   runDoc('退回', 'read -r backup', `${backup}\n`)
   check('退回后代码是旧的提交', version().startsWith(flags.old), true)
@@ -338,15 +439,21 @@ try {
     const bad = '500 internal_error'
     const list = said(await w.api('GET', '/v1/tasks'))
     const one = said(await w.api('GET', `/v1/tasks/${probe}`))
-    check(`${what}：起得来；任务清单、这张任务`, [list, one], broken ? [bad, bad] : ['ok', 'ok'])
+    // 已经有做法页的旧程序读得了清单和任务页，只有重建会失败。
+    const unreadable = broken && !books
+    check(
+      `${what}：起得来；任务清单、这张任务`,
+      [list, one],
+      unreadable ? [bad, bad] : ['ok', 'ok'],
+    )
     const pages = await old.webSession(w)
     const seen = [
       (await pages.get('/ui/board')).status,
       (await pages.get(`/ui/tasks/${probe}`)).status,
     ]
-    check(`${what}：看板、任务页`, seen, [200, broken ? 500 : 200])
+    check(`${what}：看板、任务页`, seen, [200, unreadable ? 500 : 200])
     const again = said(await post('/v1/hub/rebuild'))
-    check(`${what}：重建`, again, broken ? '500 ledger_inconsistent' : 'ok')
+    check(`${what}：重建`, again, broken ? bad : 'ok')
   }
   putHome(join(backup, 'data'))
   if (read === undefined) throw new Error('没有读取记录')
@@ -373,6 +480,26 @@ try {
   putHome(full)
   await oldOpens('两样都有', task, true)
   await w.stop()
+  for (const [what, dir] of [
+    ['开过新的运行', withRun],
+    ['记过没开成', withMissed],
+  ] as const) {
+    putHome(dir)
+    await w.start({ backup: false })
+    const pages = await old.webSession(w)
+    note(`${what}：清单、看板、项目页、运行页、重建`, [
+      said(await w.api('GET', '/v1/tasks')),
+      (await pages.get('/ui/board')).status,
+      (await pages.get('/ui/projects/demo')).status,
+      (await pages.get(`/ui/runs/${ran.body?.data?.run_id}`)).status,
+      said(await post('/v1/hub/rebuild')),
+    ])
+    const alive = (
+      await w.ledgerRows("SELECT count(*) AS n FROM events WHERE type LIKE 'flow.%'")
+    )[0]
+    note(`${what}：工作流的事件`, alive)
+    await w.stop()
+  }
   // 最坏的一种：做法要求必读，只读了一页，旧程序照收，也照样自动完成。
   putHome(onlyFields)
   await w.start({ backup: false })
@@ -391,7 +518,11 @@ try {
     s.tokens.aa,
   )
   const row0 = (await w.ledgerRows('SELECT status FROM tasks WHERE id = ?', task))[0]
-  check('旧程序不核读没读，一页没读也自动完成', [said(sent), row0?.status], ['ok', 'done'])
+  check(
+    books ? '有做法页的旧程序照样核读没读' : '旧程序不核读没读，一页没读也自动完成',
+    [said(sent), row0?.status],
+    books ? ['422 submission_rejected', 'running'] : ['ok', 'done'],
+  )
   check(
     '旧程序还能建新任务',
     said(await post('/v1/delivery-tasks', { goal: '新的', workspace: 'ws/demo' })),
@@ -408,7 +539,7 @@ try {
   check('重建成功', said(await post('/v1/hub/rebuild')), 'ok')
   check('重建前后一致', await projections(), reopened)
   check('旧程序写的事件都在', (await w.events()).slice(0, misused.length), misused)
-  check('旧程序收下的那张还是已完成', await status(task), 'done')
+  check('旧程序上的那张还是原来的状态', await status(task), books ? 'running' : 'done')
   check('任务清单读得出', said(await w.api('GET', '/v1/tasks')), 'ok')
   await w.stop()
 } finally {
@@ -430,14 +561,19 @@ async function freeze(to: string, s: Seeded, before: Json, report: Json, count: 
   db.exec(`VACUUM INTO '${join(made, 'ledger.db')}'`)
   db.close()
   run(paths.brain, 'git', ['bundle', 'create', '-q', join(made, 'brain.bundle'), 'HEAD', 'main'])
-  for (const d of ['deliverables', 'flows', 'principals', 'sources'])
-    cpSync(join(paths.config, d), join(made, 'config', d), { recursive: true })
+  for (const d of ['deliverables', 'flows', 'principals', 'sources', 'workspaces'])
+    if (existsSync(join(paths.config, d)))
+      cpSync(join(paths.config, d), join(made, 'config', d), { recursive: true })
   const { tokens, ...ids } = s
   const statuses = Object.fromEntries(
     Object.entries<Json>(before).map(([k, v]) => [k, v.task.status]),
   )
-  if (report?.report === undefined) throw new Error('没有取到旧日报，样本没有做成')
-  const text = JSON.stringify({ ...ids, statuses, report: report.report }, null, 2)
+  if (!plain && report?.report === undefined) throw new Error('没有取到旧日报，样本没有做成')
+  const text = JSON.stringify(
+    { ...ids, statuses, ...(plain ? {} : { report: report.report }) },
+    null,
+    2,
+  )
   writeFileSync(join(made, 'before.json'), `${text}\n`)
 
   // 打开会改写文件，所以核的是副本。

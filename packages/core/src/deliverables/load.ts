@@ -4,7 +4,6 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readdirSync,
   readSync,
   realpathSync,
 } from 'node:fs'
@@ -12,19 +11,12 @@ import { join } from 'node:path'
 import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
-import { fail, ok, type Result } from '../result.ts'
 import { typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
-import { BUILTIN_DELIVERABLES, builtinDeliverable, isBuiltinDeliverable } from './builtin.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_FIELD_TYPES, deliverableSpec } from './schema.ts'
-import {
-  hideSecrets,
-  NO_REGISTERED_SECRETS,
-  type RegisteredSecrets,
-  scanSpecSecrets,
-} from './secrets.ts'
-import type { DeliverableSpec, PinnedDeliverable, SpecProblem } from './types.ts'
-import { deliverableVersion, withDeliverableDefaults } from './version.ts'
+import { hideSecrets, type RegisteredSecrets, scanSpecSecrets } from './secrets.ts'
+import type { DeliverableSpec, SpecProblem } from './types.ts'
+import { withDeliverableDefaults } from './version.ts'
 
 /**
  * 交付约定（add-delivery-tasks D2、add-playbook-flows F10）：自带三份，别的由做法页编成同一种格式。
@@ -327,69 +319,4 @@ export function readRegularFile(path: string, max = DELIVERABLE_FILE_MAX_BYTES):
   } finally {
     closeSync(fd)
   }
-}
-
-/** 约定名里可能恰好有登记值，返回前一律遮蔽。 */
-export const unknownDeliverable = (name: string, options: DeliverableLoadOptions): Result<never> =>
-  fail(
-    'failure',
-    'unknown_deliverable',
-    `没有交付约定 ${hideSecrets(name, options.registeredSecrets)}：只有自带的 ${BUILTIN_DELIVERABLES.join('、')}，别的要求写成一页做法`,
-  )
-
-/** 自带的一份；`home` 不再用到，留着参数是因为页面和对话那几处还照旧调用。 */
-export const loadDeliverable = (
-  _home: string,
-  name: string,
-  options: DeliverableLoadOptions,
-): Result<PinnedDeliverable> =>
-  isBuiltinDeliverable(name) ? ok(builtinDeliverable(name)) : unknownDeliverable(name, options)
-
-export type DeliverableListEntry = {
-  name: string
-  ok: true
-  version: string
-  title: string
-  spec: DeliverableSpec
-}
-
-/** 自带的三份。 */
-export const listDeliverables = (
-  _home: string,
-  _options: DeliverableLoadOptions,
-): { entries: DeliverableListEntry[] } => ({
-  entries: BUILTIN_DELIVERABLES.map((name) => {
-    const { version, spec } = builtinDeliverable(name)
-    return { name, ok: true, version, title: spec.title, spec }
-  }),
-})
-
-/**
- * 体检用：`config/deliverables/` 里升级前改过的、自定义的，都不再生效；内容和随程序发的一样的不算。链接不读，也算一份。
- */
-export function leftoverDeliverables(home: string): { dir: DeliverablesDirState; files: string[] } {
-  const dir = inspectConfigSubdir(home, 'deliverables')
-  if (dir.state !== 'ok') return { dir, files: [] }
-  const files = readdirSync(dir.path)
-    .filter((file) => file.endsWith('.yaml') && !file.startsWith('.'))
-    .sort()
-  return { dir, files: files.filter((file) => !sameAsBuiltin(join(dir.path, file), file)) }
-}
-
-/** 2026-12-23 随程序写进数据目录的 `review`：后来只改了两处措辞，没动过它的人不该被说"改过"。 */
-const SHIPPED_REVIEW = '36a8e436c4dfd9c0'
-
-function sameAsBuiltin(path: string, file: string): boolean {
-  const name = file.slice(0, -'.yaml'.length)
-  if (!isBuiltinDeliverable(name)) return false
-  const read = readRegularFile(path)
-  const yaml = read.kind === 'text' ? parseYaml(read.text) : null
-  if (!yaml?.ok) return false
-  const checked = checkDeliverableSpec(yaml.value, { registeredSecrets: NO_REGISTERED_SECRETS })
-  if (!checked.ok) return false
-  const version = deliverableVersion(checked.spec)
-  return (
-    version === builtinDeliverable(name).version ||
-    (name === 'review' && version === SHIPPED_REVIEW)
-  )
 }

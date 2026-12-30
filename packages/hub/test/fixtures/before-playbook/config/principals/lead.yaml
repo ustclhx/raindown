@@ -1,0 +1,10 @@
+# 角色：能领任务的身份。改这个文件立即生效。
+name: 角色 lead
+kind: automated
+owner: user
+workspaces:
+  - ws/demo
+can:
+  - task_create
+claim_minutes: 10080
+max_active: 20

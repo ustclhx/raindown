@@ -61,7 +61,7 @@ export interface ProjectPlaybooksModel {
   /** 能进这个项目的 bot。 */
   people: { id: string; name: string }[]
   runs: RunSummary[]
-  /** 数据目录里还留着、已经不用的工作流文件：体检说的那几句。 */
+  /** 这个项目还留着、已经不用的工作流文件：体检说的那几句。 */
   retired: { message: string; hint: string }[]
   drafts: PostDraft[]
   /** 岗位没有保存的原因。 */
@@ -147,7 +147,7 @@ export async function projectPlaybooks(
     people,
     runs: deps.flows?.runs(ref, RUNS_SHOWN) ?? [],
     retired: retiredChecks(deps.home, deps.registeredSecrets).flatMap((r) =>
-      r.id === 'retired.flows' ? [{ message: r.message, hint: r.hint ?? '' }] : [],
+      r.workspace === ref ? [{ message: r.message, hint: r.hint ?? '' }] : [],
     ),
     drafts: more.drafts ?? [],
     unsaved: more.unsaved ?? null,

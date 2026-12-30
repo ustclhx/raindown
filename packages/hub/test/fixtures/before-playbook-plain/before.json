@@ -1,0 +1,31 @@
+{
+  "credentials": {
+    "aa": "tok_5f0c20727453",
+    "lead": "tok_f3ea5095b585"
+  },
+  "tasks": {
+    "queued": "t-20261220-140000-791771",
+    "running": "t-20261220-140000-e9979f",
+    "verifying": "t-20261220-140000-667493"
+  },
+  "held": {
+    "running": {
+      "role": "aa",
+      "task": "t-20261220-140000-e9979f",
+      "claim": "c-0ef9830e611e8282"
+    },
+    "verifying": {
+      "role": "aa",
+      "task": "t-20261220-140000-667493",
+      "claim": "c-4630b8ddfa7b98fc"
+    }
+  },
+  "suggestions": {},
+  "run": "",
+  "reportDate": "",
+  "statuses": {
+    "queued": "queued",
+    "running": "running",
+    "verifying": "verifying"
+  }
+}

@@ -2,11 +2,10 @@ import { z } from 'zod'
 import { sourceId } from '../sources/schema.ts'
 
 /**
- * 交付约定（`config/deliverables/<名字>.yaml`，add-delivery-tasks D2）的文件格式。
+ * 交付约定的格式（add-delivery-tasks D2）：自带三份，其余由做法页编成，每张任务里存着建它时那份的全文。
  *
- * 这里统一给出全部长度约束与缺省值，加载（3A）、版本、固定副本与网页表单都复用这一份，
- * 写入时不再截断。检查条目只约束"检查器名 + 参数是数据"：检查器名是否登记、参数是否合法
- * 由加载按登记表逐条核对（D2 的加载顺序：schema → 检查器名 → 参数 → 交叉校验）。
+ * 这里统一给出全部长度约束与缺省值，写入时不再截断。检查条目只约束"检查器名 + 参数是数据"：
+ * 检查器名是否登记、参数是否合法由 `checkDeliverableSpec` 按登记表逐条核对。
  */
 
 /** 约定名：小写字母开头，由小写字母、数字和 `-` 组成，不超过 48 个字符。 */
@@ -63,7 +62,7 @@ export const deliverableName = z
     DELIVERABLE_NAME_RE,
     '约定名只能由小写字母开头，包含小写字母、数字和 `-`，不超过 48 个字符',
   )
-  .meta({ description: '交付约定名，对应 config/deliverables/<名字>.yaml' })
+  .meta({ description: '交付约定名：自带的 general、triage、review，或做法页写的 kind' })
 
 export const deliverableFieldName = z
   .string()
