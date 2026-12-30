@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { NO_REGISTERED_SECRETS, writeKnowledge } from '@raindown/core'
 import { getEntry } from '../../core/src/search/index-db.ts'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
-import { DATASET_BODY, PLAYBOOK_BODY } from '../src/ui/knowledge-form.ts'
+import { DATASET_BODY } from '../src/ui/knowledge-form.ts'
 import { normLinks } from '../src/ui/norm-links.ts'
+import { PLAYBOOK_SAMPLES } from '../src/ui/playbook-samples.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
   commitBrain,
@@ -333,8 +334,8 @@ describe('做法页', () => {
     const e = await setup()
     const form = await open(e, '/ui/knowledge/new?tier=skills&kind=playbook')
     const fields = formFields(form.html)
-    expect(String(fields.body).replaceAll('\r\n', '\n')).toBe(PLAYBOOK_BODY)
-    const mine = PLAYBOOK_BODY.replace('周报正文', '总结正文')
+    expect(String(fields.body).replaceAll('\r\n', '\n')).toBe(PLAYBOOK_SAMPLES.one.body)
+    const mine = PLAYBOOK_SAMPLES.one.body.replace('周报正文', '总结正文')
     const bad = await e.post('/ui/knowledge/new', {
       ...fields,
       name: 'my-week',
@@ -913,7 +914,7 @@ describe('新建任务时选按什么做', () => {
     ]).toEqual(['weekly-report', 'weekly-report'])
   })
 
-  test('做法和交付约定叫得一样时带上名字', async () => {
+  test('做法叫得和自带的一样也分得开', async () => {
     const e = await setup()
     await withBook(e, { description: '通用交付' })
     const { html } = await open(e, '/ui/tasks/new')

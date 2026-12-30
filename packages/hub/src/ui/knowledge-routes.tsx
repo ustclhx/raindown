@@ -25,6 +25,7 @@ import {
   normHeader,
   PATROL_KINDS,
   type PatrolKind,
+  type PlaybookImpact,
   pageVersionsAt,
   parseFrontmatter,
   patrolHeadCommit,
@@ -37,6 +38,7 @@ import {
   rankFieldsOf,
   rankKnowledge,
   readKbFacts,
+  readPlaybookImpact,
   sanitizeExternal,
   skillMetadata,
   supersededById,
@@ -46,6 +48,8 @@ import {
   writeKnowledge,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
+import type { FlowSchedule } from '../flows/schedule.ts'
+import type { FlowService } from '../flows/types.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { nextBatchAt } from '../outcomes/preview.ts'
@@ -54,7 +58,7 @@ import type { SuggestionService } from '../suggestions/service.ts'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
-import { kbErrorText } from './kb-error-text.ts'
+import { impactReason, kbErrorText } from './kb-error-text.ts'
 import { FIELD_LABEL, fieldWords, normWords } from './kb-words.ts'
 import {
   brokenNormItems,
@@ -69,7 +73,6 @@ import {
   kbFormFrom,
   kbFormOf,
   NORM_CHECK_CHOICES,
-  PLAYBOOK_BODY,
   RESOURCE_KIND_TEXT,
   WORKSPACE_BROKEN,
   WORKSPACE_BROKEN_TEXT,
@@ -80,12 +83,16 @@ import {
   headerLines,
   isPlaybook,
   normCheckText,
+  type PlaybookView,
+  type PlaybookViewContext,
+  playbookDraft,
   playbookIssueText,
   playbookOk,
   playbookView,
   requiredFields,
   tasksUsing,
   type UsedByLedger,
+  wordCount,
 } from './knowledge-pages.ts'
 import {
   entryWorkspace,
@@ -128,6 +135,8 @@ import {
 } from './measure-form.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, KB_AUTO, kbEntryHref } from './page.tsx'
+import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from './playbook-samples.ts'
+import { playbookUse, usableIn } from './playbook-use.ts'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import type { UiGate } from './task-routes.tsx'
@@ -139,6 +148,8 @@ import { webWording } from './wording.tsx'
  * 最后读表单。读的是 `brain` 当前提交；写只调本人写入 `writeKnowledge`（与 `raindown kb write` 同一套校验与
  * 写锁），Raindown 在停时不写。
  */
+
+const NAME_TAKEN = '这个名字已经被占用了'
 
 /** 保存成功后条目页上方的一句。规范和技能说明只影响之后新建的任务。 */
 const savedText = (kind: string | undefined) =>
@@ -160,6 +171,11 @@ export interface KnowledgePagesDeps {
   reportTime?: () => string
   /** 决策写了成效目标时，保存后说清目标什么时候开始检查；没接上成效时照平常的说法。 */
   outcomes?: Pick<OutcomePages, 'savedMeasure'>
+  /** 做法页写明各项目能不能开始；工作流没接上时不写。 */
+  flows?: Pick<FlowService, 'preview'>
+  everyState?: FlowSchedule['everyState']
+  /** 保存了岗位、开关或做法页以后等它一次。 */
+  everySync?: FlowSchedule['sync']
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -735,10 +751,20 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
 
   type FormBase = Omit<
     KbFormModel,
-    'projects' | 'deliverables' | 'check_fields' | 'check_roles' | 'measure' | 'replacements'
-  > & {
-    projects?: ProjectNames
-  }
+    | 'projects'
+    | 'deliverables'
+    | 'check_fields'
+    | 'check_roles'
+    | 'measure'
+    | 'replacements'
+    | 'sample'
+    | 'seen'
+    | 'preview'
+    | 'impact'
+  > &
+    Partial<Pick<KbFormModel, 'sample' | 'preview' | 'impact' | 'seen'>> & {
+      projects?: ProjectNames
+    }
   /** 能选来取代这一条的：还在用的、不是它自己。 */
   const replacementsFor = async (self: string | null): Promise<KbReplacement[] | null> => {
     const snap = await readKbSnapshot(deps.home, today())
@@ -770,6 +796,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     const decision = base.tier === 'internal' && base.values.type === 'decision'
     return hideAll({
+      sample: null,
+      preview: null,
+      impact: null,
+      seen: '',
       ...base,
       projects: base.projects ?? (await projectNames()),
       deliverables: valid,
@@ -799,6 +829,68 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         problems: [],
       })
     return gate.page(c, <KbFormPage model={model} />, status)
+  }
+
+  const viewContext = (
+    snap: Extract<KbSnapshot, { ok: true }>,
+    ctx: RowContext,
+  ): PlaybookViewContext => {
+    const find = (id: string) => snap.entries.find((x) => x.id === id)
+    return {
+      today: today(),
+      roleOf: (role) => roleName(ctx.names, role),
+      projectOf: ctx.projects.of.bind(ctx.projects),
+      titleOf: (id) => {
+        const found = find(id)
+        return found ? entryTitle(found, ctx.know) : null
+      },
+      wordsOf: (id) => {
+        const found = find(id)
+        return found ? wordCount(found.body) : null
+      },
+    }
+  }
+  /** 改成 `text` 会影响哪里；读不出来的照没有显示，保存时会再核。 */
+  const impactOf = async (id: string, text: string | null): Promise<PlaybookImpact | null> => {
+    const r = await readPlaybookImpact(deps.home, id, text)
+    return r.ok ? r.data : null
+  }
+  /** 没存成时表单下面写的影响。因为别的没存成的不算：写坏了的一页算出来是“没有了”；看过的那一份照旧带着，改好再存不用重看。 */
+  const impactAfter = (error: Failure): Partial<Pick<KbFormModel, 'impact' | 'seen'>> =>
+    error.code === 'impact_changed'
+      ? { impact: (error.details as { impact: PlaybookImpact | null }).impact, seen: '' }
+      : {}
+  /** 还没保存的一页会怎么走；写坏了的写在正文下面。 */
+  const draftOf = async (id: string, text: string) => {
+    const snap = await readKbSnapshot(deps.home, today())
+    if (!snap.ok) return 'unavailable' as const
+    const ctx = await rowContext(snap, await projectNames())
+    if (ctx.know.state !== 'ok') return 'unavailable' as const
+    return playbookDraft(ctx.know, id, text, viewContext(snap, ctx))
+  }
+  /** 点了“先看一眼”：什么都不写，把流程、每一步和会影响哪里摆在同一张表单下面。 */
+  const lookAhead = async (id: string, text: string) => {
+    const ahead = await draftOf(id, text)
+    const view = ahead === 'unavailable' ? null : ahead
+    const bad = view === null || view.problems.length > 0
+    return {
+      preview: bad ? null : view,
+      impact: bad ? null : await impactOf(id, text),
+      ...(bad ? {} : { seen: '' }),
+      problems: new Map(view !== null && bad ? [['body', view.problems.map(hide)]] : []),
+      error: bad
+        ? {
+            code: 'validation_failed',
+            message:
+              ahead === 'unavailable'
+                ? '现在读不到知识库，暂时看不了会怎么走。写好的内容都在，稍后再试。'
+                : view === null
+                  ? '正文里两行 ``` 之间的内容写坏了或没写全，暂时看不了会怎么走。写好的内容都在。'
+                  : '正文里有写得不对的地方，改好才看得到会怎么走。写好的内容都在。',
+            problems: [],
+          }
+        : null,
+    }
   }
 
   const formTierOf = (id: string): KbFormTier | null => {
@@ -841,7 +933,17 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       values.resource_kind = kind
       values.body = DATASET_BODY
     }
-    if (tier === 'skill' && kind === 'playbook') values.body = PLAYBOOK_BODY
+    const asked = q.sample ?? ''
+    const sample: PlaybookSampleKey | null =
+      tier !== 'skill' || kind !== 'playbook'
+        ? null
+        : Object.hasOwn(PLAYBOOK_SAMPLES, asked)
+          ? (asked as PlaybookSampleKey)
+          : 'one'
+    if (sample !== null) {
+      const { name, description, body } = PLAYBOOK_SAMPLES[sample]
+      Object.assign(values, { name, description, body })
+    }
     const prefilled =
       values.type === 'decision' ? withMeasureDefaults(values, nextReport()) : values
     const carry = [
@@ -859,6 +961,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       error: null,
       choose_type: tier === 'internal' && values.type === '',
       kind_fixed: values.resource_kind === 'dataset',
+      sample,
       carry,
     })
   })
@@ -870,6 +973,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     /** 没存成的那份文件，头部占几行。 */
     header: number,
     values: KbFormValues,
+    /** 交上来的影响编号，没有是空的。 */
+    seen: string,
   ): { error: PageError; problems: Map<string, string[]> } => {
     const problems = new Map<string, string[]>()
     const add = (field: string, message: string) =>
@@ -912,7 +1017,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         problems,
       }
     }
-    const message = kbErrorText('save', error.code, details?.reason)
+    const message = kbErrorText(
+      'save',
+      error.code,
+      error.code === 'impact_changed' ? impactReason(seen, details) : details?.reason,
+    )
     if (error.code === 'invalid_path') add('name', message)
     return { error: { code: error.code, message, problems: [] }, problems }
   }
@@ -982,13 +1091,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   }
 
   /** 持写锁保存一份全文。`check` 在锁内、写之前按当前提交核对（新建：名字没被占；编辑：打开后没被改过）。 */
-  const save = (
+  const save = async (
     id: string,
     content: (current: string | null) => string,
     check: (current: string | null, base: string | null) => Result<null> | null,
+    /** 本人看到的是哪一版影响；那时没有哪里在用是空的。 */
+    seen: string,
   ) => {
-    if (stopped()) return Promise.resolve(busy())
-    return withWriteLock(deps.home, async (lock) => {
+    if (stopped()) return busy()
+    const saved = await withWriteLock(deps.home, async (lock) => {
       if (stopped()) return busy()
       const facts = await readKbFacts(deps.home, id, null)
       if (!facts.ok) return facts
@@ -996,17 +1107,25 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (problem) return problem
       return writeKnowledge(
         deps.home,
-        { id, content: content(facts.data.current) },
+        { id, content: content(facts.data.current), ...(seen === '' ? {} : { impact: seen }) },
         {
-          ...{ actor: 'user', lock, now: new Date(deps.now()) },
+          actor: 'user',
+          lock,
+          now: new Date(deps.now()),
           registeredSecrets: deps.registeredSecrets,
         },
       )
     })
+    if (saved.ok && id.startsWith('skills/')) await deps.everySync?.()
+    return saved
   }
 
   const idOfNew = (tier: KbFormTier, name: string) =>
     tier === 'norm' ? `norms/${name}` : tier === 'internal' ? `internal/${name}` : `skills/${name}`
+
+  /** 没保存、回到表单时带上的。 */
+  type Again = Pick<KbFormModel, 'error' | 'problems'> &
+    Partial<Pick<KbFormModel, 'preview' | 'impact' | 'seen'>>
 
   app.post('/knowledge/new', async (c) => {
     const form = await readForm(c)
@@ -1023,7 +1142,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const values = kbFormFrom(form)
     const name = values.name.trim()
     const id = idOfNew(tier, name)
-    const again = (status: number, f: { error: PageError; problems: Map<string, string[]> }) =>
+    const again = (status: number, f: Again) =>
       renderForm(
         c,
         {
@@ -1034,6 +1153,9 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           values,
           problems: f.problems,
           error: f.error,
+          preview: f.preview ?? null,
+          impact: f.impact ?? null,
+          seen: f.seen ?? formValue(form, 'impact') ?? '',
           choose_type: tier === 'internal' && values.type === '',
           kind_fixed: c.req.query('kind') === 'dataset',
           carry: '',
@@ -1047,6 +1169,26 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })
     }
     const kind = classifyEntryId(id)?.kind
+    if (tier === 'skill' && form.has('_preview')) {
+      // 名字和描述还没写好也能先看。
+      const draft = kind === 'skill' ? name : 'new-page'
+      const description = values.description.trim() || '新做法'
+      const text = kbFileOf(tier, { ...values, name: draft, description }, null, null, false)
+      const ahead = await lookAhead(`skills/${draft}`, text)
+      const taken = await readKbFacts(deps.home, `skills/${draft}`, null)
+      if (!taken.ok || taken.data.current === null) return again(200, ahead)
+      // 和保存时说的一样；那一页的影响和这份新的无关。
+      return again(200, {
+        ...ahead,
+        impact: null,
+        error: ahead.error ?? {
+          code: 'entry_exists',
+          message: '已经有一条用这个名字的知识了，保存之前请换一个名字。',
+          problems: [],
+        },
+        problems: new Map([...ahead.problems, ['name', [NAME_TAKEN]]]),
+      })
+    }
     if (name === '' || kind !== tier) {
       return again(400, {
         error: { code: 'invalid_path', message: '名字的写法不对，这次没有保存。', problems: [] },
@@ -1070,6 +1212,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (values.resource_kind === 'dataset' && values.body.trim() === '') values.body = DATASET_BODY
     if (values.resource_kind !== 'dataset' && values.body === DATASET_BODY) values.body = ''
     const file = kbFileOf(tier, values, null, null, sourceKind === 'probe')
+    const seen = formValue(form, 'impact') ?? ''
     const r = await save(
       id,
       () => file,
@@ -1085,15 +1228,19 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
                   '已经有一条用这个名字的知识了，这次没有保存。请换一个名字，或去修改已有的那一条。',
               },
             },
+      seen,
     )
     if (r.ok) return c.redirect(`${kbEntryHref(id)}?saved=1`, 303)
     if (r.error.code === 'entry_exists') {
       return again(409, {
         error: { code: 'entry_exists', message: r.error.message, problems: [] },
-        problems: new Map([['name', ['这个名字已经被占用了']]]),
+        problems: new Map([['name', [NAME_TAKEN]]]),
       })
     }
-    return again(kbStatus(r.error), failureOf(r.error, sourceKind, headerLines(file), values))
+    return again(kbStatus(r.error), {
+      ...failureOf(r.error, sourceKind, headerLines(file), values, seen),
+      ...impactAfter(r.error),
+    })
   })
 
   // ---------- 条目页与编辑页（标识里有斜杠，用通配） ----------
@@ -1124,6 +1271,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         tier: KbFormTier
         values: KbFormValues
         base: string
+        /** 当前的全文。 */
+        text: string
         /** 规范里写坏了、要重填的几项。 */
         problems: Map<string, string[]>
         /** 项目写坏了：修改时也要能重选。 */
@@ -1146,6 +1295,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         tier,
         values,
         base: facts.data.base,
+        text: current,
         problems: new Map(),
         workspace_open: false,
       }
@@ -1183,6 +1333,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       tier,
       values,
       base: facts.data.base,
+      text: current,
       problems,
       workspace_open,
     }
@@ -1462,6 +1613,20 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     ])
   }
 
+  /** 要靠岗位开始的做法，在哪些项目能用；只能由本人建成普通任务的不写。 */
+  const usesOf = async (ctx: RowContext, view: PlaybookView | null, id: string) => {
+    if (view === null || view.problems.length > 0) return []
+    const page = id.slice('skills/'.length)
+    const refs = ctx.projects.refs.filter((ref) => ref !== GLOBAL_REF)
+    const uses = await Promise.all(
+      usableIn(ctx.know, page, refs).map((ref) => playbookUse(deps, ctx.know, ref, page)),
+    )
+    return uses
+      .filter((u) => u !== null)
+      .filter((u) => u.opens === 'run' || u.entry !== null)
+      .map((u) => ({ ...u, missing: u.missing.map((m) => ({ ...m, text: webWording(m.text) })) }))
+  }
+
   /** 表单与字段表没管到的头部键：原样列出（例如资源的自定义字段、决策的度量）。 */
   const SHOWN: Record<string, readonly string[]> = {
     norm: [
@@ -1592,6 +1757,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           distill: `/ui/knowledge/new?tier=internal&workspace=${encodeURIComponent(r.workspace)}&source=${encodeURIComponent(id)}`,
         },
         playbook: null,
+        uses: [],
         dataset: false,
         used: [],
         pending: [],
@@ -1629,6 +1795,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         files: [],
         research: null,
         playbook: null,
+        uses: [],
         dataset: false,
         used: [],
         pending,
@@ -1642,15 +1809,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           : notFound(c)
       const projects = await projectNames()
       const ctx = await rowContext(snap, projects)
+      const view = viewContext(snap, ctx)
       const playbook = playbookView(ctx.know, id, {
+        ...view,
         header: headerLines(sourceOf(snap, `${id}/SKILL.md`)),
-        today: today(),
-        roleOf: (role) => roleName(ctx.names, role),
-        projectOf: projects.of,
-        titleOf: (page) => {
-          const found = snap.entries.find((x) => x.id === page)
-          return found ? entryTitle(found, ctx.know) : null
-        },
       })
       // 决策写了成效目标：保存了不等于目标已经开始检查，写清什么时候开始。
       if (justSaved && deps.outcomes && e.tier === 'internal') {
@@ -1681,17 +1843,23 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         files:
           e.tier === 'skill' ? snap.attachments.filter((a) => a.skill === id).map((a) => a.id) : [],
         research: null,
-        playbook: playbook && {
-          ...playbook,
-          norms: playbook.norms.map((n) => ({ ...n, only: n.only && projects.of(n.only) })),
-        },
+        playbook,
+        uses: await usesOf(ctx, playbook, id),
         dataset: isDataset(e),
         used: tasksUsing(deps.ledger, id, deps.registeredSecrets),
         pending,
         auto: await autoLast(),
       })
     }
-    return gate.page(c, <KbEntryPage model={model} saved={saved} />)
+    return gate.page(
+      c,
+      <KbEntryPage
+        model={model}
+        projects={await projectNames()}
+        saved={saved}
+        showPages={c.req.query('pages') !== 'off'}
+      />,
+    )
   })
 
   app.post('/knowledge/entry/*', async (c) => {
@@ -1718,7 +1886,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const base = formValue(form, '_base') ?? ''
     const same = pre.base === base
     // 打开之后又被改过的，照下面的冲突走。
-    const refused = (status: number, f: { error: PageError; problems: Map<string, string[]> }) =>
+    const refused = (status: number, f: Again) =>
       renderForm(
         c,
         {
@@ -1730,6 +1898,9 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           problems: f.problems,
           workspace_open: open,
           error: f.error,
+          preview: f.preview ?? null,
+          impact: f.impact ?? null,
+          seen: f.seen ?? formValue(form, 'impact') ?? '',
           choose_type: false,
           carry: '',
         },
@@ -1744,19 +1915,25 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         },
         problems: new Map([['workspace', [`${WORKSPACE_BROKEN_TEXT}。`]]]),
       })
+    const fileOf = (current: string | null, probe: boolean) => {
+      if (tier === 'file') return values.content
+      const parsed = current === null ? null : parseFrontmatter(current)
+      const header = parsed?.ok ? parsed.data.data : null
+      if (header && parsed?.ok) fixed(kbFormOf(tier, header, parsed.data.body, today()), open)
+      return kbFileOf(tier, values, header, current, probe)
+    }
+    if (tier === 'skill' && form.has('_preview'))
+      return refused(200, await lookAhead(id, fileOf(pre.text, false)))
     const denied = tier === 'norm' && same ? await roleProblem(values, pre.values) : null
     if (denied !== null) return refused(400, roleFailure(denied))
     const sourceKind = measureSourceKind(await internalSources(deps.home), values.m_source)
     let fresh: string | null = null
     let written = ''
+    const seen = formValue(form, 'impact') ?? ''
     const r = await save(
       id,
       (current) => {
-        if (tier === 'file') return values.content
-        const parsed = current === null ? null : parseFrontmatter(current)
-        const header = parsed?.ok ? parsed.data.data : null
-        if (header && parsed?.ok) fixed(kbFormOf(tier, header, parsed.data.body, today()), open)
-        written = kbFileOf(tier, values, header, current, sourceKind === 'probe')
+        written = fileOf(current, sourceKind === 'probe')
         return written
       },
       (current, digest) => {
@@ -1771,6 +1948,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         }
         return null
       },
+      seen,
     )
     if (r.ok) return c.redirect(`${kbEntryHref(id)}?saved=1`, 303)
     if (r.error.code === 'not_found') return notFound(c)
@@ -1801,7 +1979,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         409,
       )
     }
-    return refused(kbStatus(r.error), failureOf(r.error, sourceKind, headerLines(written), values))
+    return refused(kbStatus(r.error), {
+      ...failureOf(r.error, sourceKind, headerLines(written), values, seen),
+      ...impactAfter(r.error),
+    })
   })
 
   // ---------- 某一级的列表 ----------

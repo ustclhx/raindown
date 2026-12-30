@@ -56,7 +56,12 @@ function read(html: string): Found {
           if (to !== null) pointed.add(to)
           else if (own && open.some((n) => n.tag === 'form')) own.long = true
         }
-        const node = { tag: el.tagName, status: el.hasAttribute('data-status'), text: '' }
+        const node = {
+          tag: el.tagName,
+          // 流程图上资料读到哪了，和状态有一个说法相同，说的是另一回事。
+          status: el.hasAttribute('data-status') || el.hasAttribute('data-read-state'),
+          text: '',
+        }
         if (!el.canHaveContent || el.selfClosing) return
         open.push(node)
         el.onEndTag(() => {
@@ -107,5 +112,7 @@ export function problems(page: { name: string; section: Section | null }, html: 
     out.push(
       `直接写了状态“${[...new Set(f.looseStatus)].join('、')}”：改用 StatusBadge 或 StatusIcon`,
     )
+  if (/:\d{2}<\/time>(?:<!-- -->)?[\u4e00-\u9fff]/.test(html))
+    out.push('几点几分后面紧跟着字：改用 `<Time then="…" />`，中间会空一格')
   return out
 }

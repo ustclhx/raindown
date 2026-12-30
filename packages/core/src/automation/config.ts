@@ -56,7 +56,7 @@ export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
 }
 
 export const ALWAYS_RETIRED_TEXT =
-  '到点就开的不再写在规则里，这条没有在执行：照“每日检查”那页样例写成做法，用 every 写几点开始，再到项目里打开'
+  '到点就开的不再写在规则里，这条没有在执行：照“每天检查”那份样例写成做法，用 every 写几点开始，再到项目里打开'
 
 /** 规则会在哪几个项目建任务：审查跟着交的那张任务走，是主人能进的每一个；数据源读不出为空。 */
 export const ruleOpensIn = (

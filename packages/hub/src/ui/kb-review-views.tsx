@@ -1,6 +1,7 @@
 import {
   type KbRevertView,
   NO_NEWLINE_MARK,
+  type PlaybookImpact,
   REJECT_VERDICT_TEXT,
   REJECT_VERDICTS,
 } from '@raindown/core'
@@ -27,6 +28,8 @@ import {
 import type { FC, ReactNode } from 'react'
 import { KbShell, kbEditHref, proposedBy, Unverified } from './knowledge-views.tsx'
 import { kbEntryHref, Time } from './page.tsx'
+import { Impact } from './playbook-views.tsx'
+import type { ProjectNames } from './project-names.ts'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
 import { type PageError, taskHref } from './task-shared.tsx'
 
@@ -113,6 +116,10 @@ export interface KbReviewModel {
     fingerprint: string | null
     created: boolean
   } | null
+  /** 待批的是做法页时：批准后影响哪里（add-playbook-flows F3）；没有哪里在用为 null。 */
+  impact: { shown: PlaybookImpact; projects: ProjectNames } | null
+  /** 退回或接着恢复会影响哪里；退不了、没有哪里在用为 null。 */
+  revert_impact: { shown: PlaybookImpact; projects: ProjectNames } | null
   /** 待批时：为什么要你来批（可以自动生效却还没写的，也在这里说）；旧记录没有判过为 null。 */
   held: string | null
   /** 由 Raindown 自动写进知识库的，没有经过本人确认。 */
@@ -154,7 +161,7 @@ export interface KbReviewModel {
 
 /** 各种审阅状态的一句话（与命令行 `raindown suggestion show` 同一件事）。`ready` 是规范与技能的说法，内部知识另见下。 */
 export const KB_REVIEW_TEXT: Record<KbReviewState, string> = {
-  ready: '批准后立刻生效，之后新建的任务按这份内容做；已经建好的任务仍按原来的版本。',
+  ready: '批准后立刻生效，之后新开的按新版做，正在跑的仍按原来的版本。',
   base_changed: '请先驳回。如果还需要改，让角色按现在的内容重新提一份。',
   approval_pending: '点“补记批准”只补上记录，不会再改内容。现在不能驳回。',
   auto_pending: 'Raindown 下次处理知识修改或重启时会补上记录，你不用做什么。现在不能批准或驳回。',
@@ -236,7 +243,13 @@ function footerOf(model: KbReviewModel): ReactNode {
       <VerdictChoice legend="驳回的话，选一个原因" value={model.verdict} />
     ) : null,
   }
-  const fields = r.fingerprint && !r.masked ? { fingerprint: r.fingerprint } : null
+  const fields =
+    r.fingerprint && !r.masked
+      ? {
+          fingerprint: r.fingerprint,
+          ...(model.impact === null ? {} : { impact: model.impact.shown.seen }),
+        }
+      : null
   if (r.state === 'ready')
     return fields ? (
       <SignOffBar
@@ -267,6 +280,15 @@ const RecordApproval: FC<{ model: KbReviewModel }> = ({ model }) =>
     </form>
   ) : null
 
+/** 退回、接着恢复之前先写明会影响哪里，看过的编号跟着这张表单交。 */
+const RevertImpact: FC<{ model: KbReviewModel }> = ({ model: { revert_impact: r } }) =>
+  r === null ? null : (
+    <>
+      <input type="hidden" name="impact" value={r.shown.seen} />
+      <Impact impact={r.shown} projects={r.projects} title="退回会影响这些地方" />
+    </>
+  )
+
 /** 已生效的：不对就选原因退回，每份只能退一次。写法和任务页"退回这个结果"一样。 */
 const Revert: FC<{ model: KbReviewModel }> = ({ model }) => (
   <Section title="不对就退回" data-section="revert">
@@ -285,6 +307,7 @@ const Revert: FC<{ model: KbReviewModel }> = ({ model }) => (
         <Field id="f-revert-note" label="理由（可不填）" limit={REASON_MAX}>
           <Textarea name="_note" defaultValue={model.note ?? ''} />
         </Field>
+        <RevertImpact model={model} />
         <Button variant="danger" className="self-start">
           退回
         </Button>
@@ -335,10 +358,14 @@ const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['re
           method="post"
           action={`${suggestionHref(model.id)}/revert`}
           encType="multipart/form-data"
+          className="flex flex-col gap-4"
           data-form="kb-resume"
         >
           <input type="hidden" name="resume" value="true" />
-          <Button variant="primary">接着恢复</Button>
+          <RevertImpact model={model} />
+          <Button variant="primary" className="self-start">
+            接着恢复
+          </Button>
         </form>
       ) : null}
     </div>
@@ -597,6 +624,9 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
         </Section>
         {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
         <Change model={model} />
+        {pending && model.impact ? (
+          <Impact impact={model.impact.shown} projects={model.impact.projects} />
+        ) : null}
         {ready && model.held ? <p data-held="">{model.held}</p> : null}
         {ready ? (
           <p className="text-muted-foreground" data-review-text="">

@@ -655,6 +655,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 新开的在前。 */
   flowRuns(filter?: {
     workspace?: string
+    /** 哪一页做法开的。 */
+    page?: string | undefined
     state?: FlowRunRow['state']
     limit?: number
   }): FlowRunRow[]

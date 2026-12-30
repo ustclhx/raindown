@@ -37,6 +37,19 @@ import {
 } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
+import {
+  demoEvery,
+  demoTeam,
+  lateFlows,
+  TEAM_KB_PAGES,
+  TEAM_PROJECT_PAGES,
+  TEAM_ROLE_PAGES,
+  TEAM_ROLES,
+  TEAM_TASK_PAGES,
+  teamState,
+  withTeam,
+  writeTeam,
+} from './playbook-pages.ts'
 import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { demoChats, REAL_CHAT_PAGES, REAL_ENTRY_PAGES } from './ui-pages-chat.ts'
 import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES, SCOUT } from './ui-pages-inbox.ts'
@@ -58,6 +71,8 @@ export interface UiPage {
   route: string | null
   /** 导航标出哪一项；登录页没有导航，为 null。 */
   section: Section | null
+  /** 交表单才有的页面截图时停在哪一块，例如 `#preview`。 */
+  anchor?: string
   /** 打开它，返回页面的 HTML；`url` 是能在浏览器里直接打开的地址，交表单才有的为 null。 */
   open: (w: PageWorld) => Promise<{ status: number; html: string; url: string | null }>
 }
@@ -340,17 +355,20 @@ async function autoApplied(o: Awaited<ReturnType<typeof outcomeEnv>>, u: UiEnv) 
 /** `states`：先走好的工作流各种状态；不给就现走。 */
 export async function pageWorld(port?: number, states?: FlowStates) {
   const clock = stepClock(at(20, 9))
+  const late = lateFlows()
   const o = await outcomeEnv({
     reactor: true,
+    service: { runs: late.runs },
     roles: true,
     clock,
     suggestionDeps: { now: () => new Date(clock.peek()) },
-    extraRoles: { ...KB_ROLES, ...INBOX_ROLES, ...CONNECT_ROLES },
+    extraRoles: { ...KB_ROLES, ...INBOX_ROLES, ...CONNECT_ROLES, ...TEAM_ROLES },
   })
   const bots = demoBots()
   // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
   const connect = demoConnect(at(22, 10))
-  const { flows, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10), states)
+  const { flows, facts, runs, reviewStep, drop } = await demoFlows(o.home, at(22, 10), states)
+  writeTeam(o.home)
   const u: UiEnv = await uiEnv({
     base: o,
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
@@ -359,7 +377,11 @@ export async function pageWorld(port?: number, states?: FlowStates) {
       now: () => o.now(),
       bots: bots.service,
       connect: connect.service,
-      flows: { flows },
+      flows: {
+        flows: withTeam(flows, late.open({ home: e.home, store: e.store, now: () => o.now() })),
+        facts,
+        everyState: teamState,
+      },
       progress: {
         view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
       },
@@ -759,6 +781,8 @@ export async function pageWorld(port?: number, states?: FlowStates) {
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
   await connect.ready(u)
   const chats = await demoChats(u, o.roleCall)
+  const team = await demoTeam({ ...o, u })
+  await demoEvery(o.store, late.runtime())
   await o.reactor?.idle()
 
   return {
@@ -791,6 +815,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       kbExternal,
+      ...team,
       researchId,
       outcome: outcome ?? '',
       trial: trial.location,
@@ -831,8 +856,15 @@ const rejected =
 
 const pages = (
   section: Section | null,
-  list: [name: string, route: string | null, open: UiPage['open']][],
-): UiPage[] => list.map(([name, route, open]) => ({ name, route, section, open }))
+  list: [name: string, route: string | null, open: UiPage['open'], anchor?: string][],
+): UiPage[] =>
+  list.map(([name, route, open, anchor]) => ({
+    name,
+    route,
+    section,
+    open,
+    ...(anchor === undefined ? {} : { anchor }),
+  }))
 
 export const PAGES: UiPage[] = [
   ...pages('看板', [
@@ -932,6 +964,7 @@ export const PAGES: UiPage[] = [
       'POST /ui/tasks/:id/handoff',
       rejected((i) => `/ui/tasks/${i.review}/handoff`),
     ],
+    ...TEAM_TASK_PAGES,
     ['task-asked', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.asked}`)],
     ['task-auto', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.auto}`)],
     ['task-flow-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.flowTodo}`)],
@@ -953,6 +986,7 @@ export const PAGES: UiPage[] = [
     ['projects', 'GET /ui/projects', page('/ui/projects')],
     ['project-new', 'GET /ui/projects/new', page('/ui/projects/new')],
     ['project', 'GET /ui/projects/:id', page('/ui/projects/product-app')],
+    ...TEAM_PROJECT_PAGES,
     ['project-empty', 'GET /ui/projects/:id', page('/ui/projects/global')],
     ['project-missing', 'GET /ui/projects/:id', page('/ui/projects/nope')],
     [
@@ -1008,6 +1042,7 @@ export const PAGES: UiPage[] = [
     ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
     ['role-connected', 'GET /ui/roles/:id', page('/ui/roles/demo-bot')],
     ['role-notify', 'GET /ui/roles/:id', page('/ui/roles/ee#wake')],
+    ...TEAM_ROLE_PAGES,
     ['role-ended', 'GET /ui/roles/:id', page('/ui/roles/cc')],
     ...[1, 2, 3, 4, 5].map((n): [string, string, UiPage['open']] => [
       `role-step-${n}`,
@@ -1136,6 +1171,7 @@ export const PAGES: UiPage[] = [
       'GET /ui/knowledge/entry/*',
       page(`/ui/knowledge/entry/${KB_NORM_BROKEN}/edit#kb-workspace`),
     ],
+    ...TEAM_KB_PAGES,
     ['knowledge-dataset', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_DATASET}`)],
     [
       'knowledge-new-skill',

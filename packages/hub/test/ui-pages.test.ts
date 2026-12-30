@@ -183,5 +183,6 @@ describe('检查 5：每一页', () => {
     expect(at('</main>', '<a href="/x">失败</a></main>')).toBe('')
     expect(at('</main>', '<h2>进行中</h2><b data-status="doing">进行中</b></main>')).toBe('')
     expect(problems({ ...none, section: '项目' }, html).join()).toContain('应当是“项目”')
+    expect(at('</h1>', '</h1><time>12 月 21 日 09:00</time>开始')).toContain('会空一格')
   })
 })

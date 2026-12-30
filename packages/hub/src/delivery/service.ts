@@ -319,6 +319,8 @@ export interface DeliveryServiceOptions {
 
 export interface CreateDeliveryOptions {
   recheck?: () => Promise<Result<unknown>>
+  /** 他看到的是一张普通任务：这一页此刻会开成运行就不开。 */
+  only_task?: boolean
   caller: Caller
   /**
    * 本人批准建议时建任务（add-observations-and-triage D13，第 6 节）：任务带 `suggestion` 标记，
@@ -2082,6 +2084,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!book.ok) return book
       const page = book.data
       if (page?.opens === 'run') {
+        if (opts.only_task === true)
+          return fail('failure', 'flow_changed', '这一页刚才变了，请看过现在的样子再开始')
         if (opts.suggestion !== undefined || o.runs === undefined)
           return fail('failure', 'user_only', '按几步的做法开工，不能从建议里开')
         const cannot = runCannot(contract, askedReadonly)

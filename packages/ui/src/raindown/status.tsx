@@ -76,6 +76,15 @@ const STATUS = {
   not_yet: { label: '还没轮到', glyph: 'dashed', tone: 'neutral' },
   skipped: { label: '跳过了', glyph: 'stopped', tone: 'neutral' },
   absent: { label: '没有这一份', glyph: 'stopped', tone: 'neutral' },
+  // 做法在一个项目里：岗位配齐了没有（写坏了的是 `unusable`）；自己开始的上一次怎样；走完的结果怎样
+  ready: { label: '能开始', glyph: 'check', tone: 'done' },
+  not_ready: { label: '还不能开始', glyph: 'alert', tone: 'waiting' },
+  as_expected: { label: '符合预期', glyph: 'check', tone: 'done' },
+  differs: { label: '和预期不同', glyph: 'alert', tone: 'waiting' },
+  finished: { label: '走完', glyph: 'stopped', tone: 'neutral' },
+  no_result: { label: '没有结果', glyph: 'alert', tone: 'waiting' },
+  not_opened: { label: '上次没开成', glyph: 'alert', tone: 'waiting' },
+  unconfirmed: { label: '无法确认', glyph: 'alert', tone: 'waiting' },
   // 建议和知识修改；待批的是 `waiting`
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
   auto_applied: { label: '已自动生效', glyph: 'check', tone: 'done' },
@@ -162,5 +171,28 @@ export function StatusBadge({ status, detail, className }: StatusBadgeProps) {
         {detail ? <> · {detail}</> : null}
       </span>
     </Badge>
+  )
+}
+
+/** 字的颜色，和图标的分开取。 */
+const TEXT_TONES = {
+  waiting: cn('text-waiting-text'),
+  active: cn('text-active-text'),
+  done: cn('text-done-text'),
+  danger: cn('text-destructive'),
+  neutral: cn('text-muted-foreground'),
+} as const
+
+/** 没有边框的状态：图标加名称，放在流程图的卡片里。`detail` 接在名称后面，如"已批准，成了第 5 版"。 */
+export function StatusText({ status, detail }: Pick<StatusBadgeProps, 'status' | 'detail'>) {
+  const { tone, label } = STATUS[status]
+  return (
+    <span className={cn('flex min-w-0 items-center gap-1 text-note', TEXT_TONES[tone])}>
+      <StatusIcon status={status} className="size-3" />
+      <span data-status={status} className="min-w-0 wrap-anywhere">
+        {label}
+        {detail ? <>，{detail}</> : null}
+      </span>
+    </span>
   )
 }

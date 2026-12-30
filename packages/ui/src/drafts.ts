@@ -1,5 +1,6 @@
 /**
  * 交一张表单时，把同一页别的表单里写了、还没交的字一起带上：整页重新出的时候，服务端才填得回去。
+ * 把原来有的清空也是改：表单里的 `data-was` 写着原来是什么，也带上，服务端才看得出来。
  * 只在交给 `data-carry` 写的那个地址下面时带，不发到别处。没有脚本时带不了，由页面写明先复制。
  */
 
@@ -36,7 +37,7 @@ export function keepDrafts() {
     for (const other of document.querySelectorAll('form[data-keep]')) {
       if (other === form) continue
       const fields: Record<string, string> = {}
-      for (const c of other.querySelectorAll('textarea[name], select[name]'))
+      for (const c of other.querySelectorAll('textarea[name], select[name], input[data-was]'))
         fields[c.name] = c.value
       if (Object.values(fields).some((v) => v !== ''))
         drafts.push({ form: other.dataset.keep ?? '', fields })

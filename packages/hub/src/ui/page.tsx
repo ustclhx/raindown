@@ -31,11 +31,18 @@ export const AbsoluteTime: FC<{ iso: string; seconds?: boolean }> = ({ iso, seco
   </time>
 )
 
-export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
-  <time dateTime={iso} title={absoluteTime(iso)}>
-    {relativeTime(iso, now)}
-  </time>
-)
+/** `then` 是紧跟着写的字：跟在几点几分后面空一格，跟在“5 小时前”后面不空。 */
+export const Time: FC<{ iso: string; now: number; then?: string }> = ({ iso, now, then }) => {
+  const text = relativeTime(iso, now)
+  return (
+    <>
+      <time dateTime={iso} title={absoluteTime(iso)}>
+        {text}
+      </time>
+      {then === undefined ? null : `${/\d$/.test(text) ? ' ' : ''}${then}`}
+    </>
+  )
+}
 
 /** 知识页"自动生效"那一块。 */
 export const KB_AUTO = '/ui/knowledge#auto'

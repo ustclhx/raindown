@@ -868,14 +868,14 @@ describe('不替他换人、换项目', () => {
     '总入口：选的走了': {
       open: () => site,
       post: () => `${site}/entry`,
-      fields: { role: 'dd', scope: 'all', deliverable: 'general' },
+      fields: { role: 'dd', scope: 'all', playbook: 'general' },
       gone: leave('dd'),
     },
-    '总入口：约定没有了': {
+    '总入口：做法没有了': {
       open: () => site,
       post: () => `${site}/entry`,
-      fields: { role: '', scope: 'all', deliverable: 'release' },
-      gone: () => void w.deliverables.splice(1, 1),
+      fields: { role: '', scope: 'all', playbook: 'playbook:release' },
+      gone: () => void w.playbooks.splice(0, 1),
     },
   }
   for (const [name, c] of Object.entries(CASES))
@@ -1120,6 +1120,29 @@ describe('总入口', () => {
     expect(r.status).toBe(400)
     expect(textOf(r.html)).toContain('请先选谁当总入口')
     expect(r.html).toMatch(/checked=""[^>]*value="bb"|value="bb"[^>]*checked=""/)
+  })
+  test('选按哪页做法派活：存得下、读得回；那页没了写明派不了任务，它仍是总入口', async () => {
+    await set(['aa'])
+    await w.get(site)
+    const r = await w.post(`${site}/entry`, {
+      role: R.entry,
+      scope: 'all',
+      playbook: 'playbook:release',
+    })
+    expect(r.status).toBe(303)
+    expect(await w.fake.entry.setting(W.plain)).toMatchObject({ playbook: 'release' })
+    expect(await page(site)).toContain('按什么做发布结果')
+    const setting = w.fake.entry.setting
+    w.fake.entry.setting = async (ws) => {
+      const now = await setting(ws)
+      return now === null
+        ? null
+        : { ...now, playbook: 'gone', problem: { code: 'playbook_unusable', message: '没有了' } }
+    }
+    const text = await page(site)
+    expect(text).toContain('现在派不了任务')
+    expect(text).not.toContain('现在不能用')
+    expect(text).toContain('原来选的做法现在用不了，请重新选。')
   })
   test('不设了', async () => {
     await w.get('/ui/projects/demo-app')

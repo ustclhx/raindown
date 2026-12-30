@@ -139,7 +139,7 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
       行首记号不只靠颜色: /data-op="add"[^>]*><span aria-hidden="true"[^>]*>\+<\/span>/.test(
         page.html,
       ),
-      一句话: page.text.includes('批准后立刻生效，之后新建的任务按这份内容做'),
+      一句话: page.text.includes('批准后立刻生效，之后新开的按新版做'),
       提的人只写名字: page.text.includes('整理员提的') && !page.text.includes('curator'),
       适用所有项目: page.text.includes('所有项目') && !page.text.includes('全局'),
       写明设置在哪: page.text.includes('两条横线（---）之间是标题、版本这类信息'),

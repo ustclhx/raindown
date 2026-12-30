@@ -44,7 +44,7 @@ export type SuggestionState = 'pending' | 'approved' | 'rejected' | 'superseded'
 export const READONLY_HELP =
   '只想让对方查看、调研或汇总时勾上；指给能读外部内容的角色时必须勾。只管通过 Raindown 做的事，管不到工具直接改本机文件。'
 
-/** "我要亲自看"的说明；`confirmed` 写清哪些交付约定本来就要你签收（新建任务页点名列出，建议页泛指）。 */
+/** "我要亲自看"的说明；`confirmed` 写清哪些做法本来就要你签收（新建任务页点名列出，建议页泛指）。 */
 export const signOffHelp = (confirmed: string): string =>
   `勾上后，等你签收才算完成；要做的重要的事你都点过头的，不用再签收一次。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过、没测成，或重要的事没点头就做了的，仍会等你签收。${confirmed}`
 
@@ -116,7 +116,7 @@ export interface SuggestionPageModel {
   /** 这一组合能批时的展示内容与指纹；组合不成立时为 null，`problem` 写明原因与怎么办。 */
   candidate: CandidateView | null
   problem: string | null
-  /** 换组合的候选：能进这个项目的角色、合法的交付约定。 */
+  /** 换组合的候选：能进这个项目的角色、合法的做法。 */
   assignees: { value: string; label: string }[]
   deliverables: { value: string; label: string }[]
   /** 批准被拒、内容变了时的说明：发生了什么（逐条）、现在怎么办。 */
@@ -146,7 +146,7 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
           form={form}
         />
       </Field>
-      <Field id="sg-deliverable" label="交付约定">
+      <Field id="sg-deliverable" label="按什么做">
         <Select
           name="deliverable"
           options={[
@@ -176,7 +176,7 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
         help={
           choice.sign_off_fixed
             ? '提议里要求你亲自看，不能去掉。'
-            : signOffHelp('交付约定本来就要你签收的，不勾也一样。')
+            : signOffHelp('做法本来就要你签收的，不勾也一样。')
         }
         defaultChecked={choice.sign_off}
         disabled={choice.sign_off_fixed}
@@ -218,7 +218,7 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
             <KeyValue
               items={[
                 { label: '指给谁', value: c.assignee ?? '不指定：由符合条件的角色领取' },
-                { label: '交付约定', value: c.deliverable },
+                { label: '按什么做', value: c.deliverable },
                 {
                   label: '只读',
                   value: c.readonly ? '是（只能通过 Raindown 查看、记录和交结果单）' : null,
@@ -386,7 +386,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           <div data-error-code="suggestion_changed">
             <Alert
               variant="danger"
-              title="刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务："
+              title="刚才点击批准时，所选角色或做法已经变了，这次没有批准，也没有建任务："
             >
               <ul className="list-disc pl-4">
                 {model.changed.reasons.map((r) => (

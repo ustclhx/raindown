@@ -19,6 +19,13 @@ const VERB: Record<KbAction, string> = {
   off: '关闭',
 }
 
+/** 按钮上的字和动词不一样的。 */
+const buttonOf = (a: KbAction) => (a === 'resume' ? '接着恢复' : VERB[a])
+
+/** `impact_changed` 按他看到过什么说：没看过影响、看过但变了、变得没有地方在用。 */
+export const impactReason = (seen: string | undefined, details: unknown): string | undefined =>
+  (details as { impact: unknown }).impact === null ? 'unused' : seen ? undefined : 'unseen'
+
 /** 批准、驳回失败的页面上有"重新打开本页"链接（回到详情地址，不重发表单）。 */
 const REOPEN = '“重新打开本页”'
 
@@ -61,8 +68,12 @@ export const KB_ERROR_TEXT = {
           : reason === 'auto_pending'
             ? `这次没有${VERB[a]}：这份修改已经自动写进知识库，只差补上记录。Raindown 会自己补上，你不用做什么。`
             : `知识库现在的状态不允许${VERB[a]}，这次没有${VERB[a]}，${unchanged(a)}。请稍后再试。`,
-  impact_changed: (a) =>
-    `会影响的地方和你看到的不一样，这次没有${VERB[a]}，${unchanged(a)}。请看过最新的影响，再${VERB[a]}一次。`,
+  impact_changed: (a, reason) =>
+    reason === 'unseen'
+      ? `这一页有地方在用，还没有${VERB[a]}。请看下面会影响哪里，同意就再点一次“${buttonOf(a)}”。`
+      : reason === 'unused'
+        ? `现在没有地方在用这一页了，这次没有${VERB[a]}，${unchanged(a)}。同意就再点一次“${buttonOf(a)}”。`
+        : `会影响的地方和你看到的不一样，这次没有${VERB[a]}，${unchanged(a)}。请看下面最新的影响，同意就再点一次“${buttonOf(a)}”。`,
   secret_detected: (a) =>
     a === 'save'
       ? '里面疑似有密钥，这次没有保存。请删掉密钥再保存，不要把密钥写进知识库。'
@@ -127,6 +138,7 @@ const OTHER_ACTION_TEXT: Partial<Record<KbErrorCode, Text>> = {
   git_failed: (a) => `现在读不到知识库，这次没有${VERB[a]}，知识库没有变。请稍后再试。`,
 }
 const SHARED_CODES: ReadonlySet<KbErrorCode> = new Set([
+  'impact_changed',
   'not_text',
   'gitleaks_missing',
   'secret_scan_failed',

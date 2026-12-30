@@ -16,6 +16,8 @@ export const ItemRows = ({
 )
 
 export interface ItemRowProps extends DataAttributes {
+  /** 页内链接用。 */
+  id?: string
   /** 点这一行去哪；不写就不能点。 */
   href?: string
   title: ReactNode

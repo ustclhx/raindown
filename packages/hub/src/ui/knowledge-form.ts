@@ -7,7 +7,6 @@ import {
   nextNormVersion,
   normCheckRule,
   normHeader,
-  PLAYBOOK_FENCE,
   rewriteHeader,
   skillAliases,
   splitKbText,
@@ -61,21 +60,6 @@ export const NORM_CHECK_CHOICES = {
 
 /** 新建资料库时预填的正文：五个小标题。 */
 export const DATASET_BODY = DATASET_SECTIONS.map((name) => `## ${name}\n`).join('\n')
-
-/** 新建做法页时预填的正文，能直接保存。 */
-export const PLAYBOOK_BODY = `先写这件活怎么做：第一步做什么，再做什么，写成什么样算好。
-
-\`\`\`${PLAYBOOK_FENCE}
-kind: weekly-report
-gives:
-  - { name: report, label: 周报正文, type: doc, required: true }
-  - { name: mood, label: 这周整体如何, type: choice, options: [顺利, 一般, 有风险], required: true }
-  - { name: links, label: 相关链接, type: evidence }
-# 有必读的页就去掉下一行开头的 #，换成那一页的标识
-# reads: [internal/report-terms]
-checks: [human_confirm]
-\`\`\`
-`
 
 export const DECISION_STATUS_TEXT = {
   proposed: '提议中',
@@ -199,7 +183,12 @@ export const WORKSPACE_BROKEN = 'invalid'
 export const WORKSPACE_BROKEN_TEXT = '原来写的项目不对，请重新选'
 
 /** 表单认得的项（其余一律按不认识的表单拒绝）。 */
-export const KB_FORM_FIELDS = new Set<string>(['_base', ...Object.keys(emptyKbForm())])
+export const KB_FORM_FIELDS = new Set<string>([
+  '_base',
+  '_preview',
+  'impact',
+  ...Object.keys(emptyKbForm()),
+])
 /** 勾选的几项。 */
 const LISTS = ['deliverables', 'check_fields'] as const
 const isList = (k: string): k is (typeof LISTS)[number] => (LISTS as readonly string[]).includes(k)

@@ -1,6 +1,5 @@
 import {
   type BotArchiveService,
-  CHECKERS,
   ENDPOINTS,
   exitInboxItem,
   fail,
@@ -9,11 +8,12 @@ import {
   INBOX_ACTIONS,
   INBOX_LEVELS,
   inboxActData,
-  listDeliverables,
+  knowledgeSnapshots,
   listPrincipals,
   localDate,
   NO_REGISTERED_SECRETS,
   ok,
+  raindownPaths,
   readPrincipal,
   redactSecrets,
   toJsonDocument,
@@ -48,6 +48,7 @@ import { mountFlowPages } from './flow-routes.tsx'
 import { runHref } from './flow-words.ts'
 import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
+import { taskPlaybooks } from './knowledge-pages.ts'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { LoginPage } from './login-view.tsx'
 import { normLinks } from './norm-links.ts'
@@ -57,6 +58,7 @@ import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
 import { rememberPage, takePage } from './return-page.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
+import { type RunFacts, runFacts } from './run-facts.ts'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
@@ -168,10 +170,11 @@ export interface UiAppDeps {
    */
   flows?: {
     flows: FlowService
+    facts?: RunFacts
     /** 自己开始的一页此刻怎样（add-playbook-flows F5）。 */
     everyState?: FlowSchedule['everyState']
     /** 保存了岗位、开关或做法页以后等它一次，页面上就是新的。 */
-    everySync?: () => Promise<void>
+    everySync?: FlowSchedule['sync']
   }
 }
 
@@ -631,6 +634,13 @@ export function createUiApp(deps: UiAppDeps): Hono {
     board?.mount(app, gate, taskDetail)
     const { registeredSecrets } = deps.delivery
     const { home, ledger } = deps.inbox
+    const knowledge = knowledgeSnapshots(raindownPaths(home).brain)
+    const { everyState, everySync } = deps.flows ?? {}
+    const schedule = {
+      ...(deps.flows ? { flows: deps.flows.flows } : {}),
+      ...(everyState ? { everyState } : {}),
+      ...(everySync ? { everySync } : {}),
+    }
     const chatPages = deps.chats
       ? mountChatPages(
           app,
@@ -659,10 +669,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
                   can_create: r.can.includes('task_create'),
                   reads_external: r.reads_external,
                 })),
-            deliverables: () =>
-              listDeliverables(home, { registry: CHECKERS, registeredSecrets }).entries.flatMap(
-                (e) => (e.ok ? [{ name: e.name, title: e.title }] : []),
-              ),
+            playbooks: async (workspace) => taskPlaybooks(await knowledge.take(), workspace),
             registeredSecrets,
             now,
           },
@@ -677,7 +684,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...(outcomes ? { outcomes } : {}),
           ...(board ? { board } : {}),
           entry: chatPages?.entryModel ?? null,
-          ...(deps.flows ? { flows: deps.flows.flows } : {}),
+          ...schedule,
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
@@ -692,6 +699,11 @@ export function createUiApp(deps: UiAppDeps): Hono {
       mountFlowPages(
         app,
         {
+          facts: runFacts({
+            home: deps.inbox.home,
+            ledger: deps.inbox.ledger,
+            registeredSecrets: deps.delivery.registeredSecrets,
+          }),
           ...deps.flows,
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,
@@ -723,6 +735,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         ...deps.knowledge,
         ...(outcomes ? { outcomes } : {}),
         ...(deps.suggestions ? { suggestions: deps.suggestions } : {}),
+        ...schedule,
         home: deps.inbox.home,
         ledger: deps.inbox.ledger,
         registeredSecrets: deps.delivery.registeredSecrets,
