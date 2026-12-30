@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { knowledgeSnapshots, raindownPaths } from '@raindown/core'
+import { knowledgeSnapshots, localDate, raindownPaths } from '@raindown/core'
 import { createAutomation } from '../src/automation/index.ts'
+import { readSignalView } from '../src/kb/signals.ts'
+import { staleNote } from './brain-pages.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
@@ -623,7 +625,7 @@ test('批准按当前选择复核，未重新预览不能建任务，两个标�
   const url = `/ui/suggestions/${id}`
   const fields = approveFields((await page(e, url)).html, id)
   const before = tasksNow(e)
-  for (const change of [{ assignee: 'bb' }, { readonly: 'true' }, { deliverable: 'other' }]) {
+  for (const change of [{ assignee: 'bb' }, { readonly: 'true' }]) {
     const stale = await e.post(`${url}/approve`, { ...fields, ...change })
     expect(stale.status).toBe(409)
     expect(tasksNow(e)).toBe(before)
@@ -740,7 +742,7 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
         {
           id: 'daily',
           when: { on: 'schedule', daily_at: '09:00', workspace: WS },
-          if: { check: 'always' },
+          if: { check: 'knowledge_signals' },
           // biome-ignore lint/suspicious/noThenProperty: 规则字段
           then: { open: 'task', goal: '整理昨天的情况' },
           per_day,
@@ -758,22 +760,25 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
     registeredSecrets: e.registeredSecrets,
     now: clock,
   })
-  const fire = () =>
-    expect(a.fireSchedule('watcher', 'daily', new Date(clock()), { state: 'unavailable' }).ok).toBe(
-      true,
-    )
+  let notes = 0
+  const fire = async () => {
+    staleNote(e.home, `old-${++notes}`, WS)
+    const view = await readSignalView(e.home, localDate(new Date(clock())))
+    const at = new Date(clock())
+    expect(a.fireSchedule('watcher', 'daily', at, { state: 'unavailable' }, view).ok).toBe(true)
+  }
   const view = async () => (await page(e, '/ui/roles/watcher')).text
-  fire()
+  await fire()
   expect((await view()).includes('今天有满足条件却没建成的')).toBe(true)
   ready = true
   clock.advance(1000)
-  fire()
+  await fire()
   expect((await view()).includes('今天已建满 1 张')).toBe(true)
   const task = e.store.listTasks({ limit: -1 })[0]
   if (!task) throw new Error('没有开任务')
   expect((await e.post(`/ui/tasks/${task.id}/cancel`, {})).status).toBe(303)
   clock.advance(1000)
-  fire()
+  await fire()
   set(2)
   const raised = await view()
   expect(raised.includes('今天已建满')).toBe(false)
@@ -783,7 +788,7 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
   expect(next.html.includes('data-rule-today="0"') && !next.text.includes('没建成的')).toBe(true)
 })
 
-test('预览后角色权限和交付约定变更，批准显示两项变化，不建任务', async () => {
+test('预览后角色权限变了：批准时写明，不建任务', async () => {
   const e = await setup()
   const id = await propose(e)
   const url = `/ui/suggestions/${id}`
@@ -794,10 +799,29 @@ test('预览后角色权限和交付约定变更，批准显示两项变化，�
     workspaces: [WS, OTHER_WS],
     can: ['task_propose'],
   })
-  const file = join(e.home, 'config', 'deliverables', 'general.yaml')
-  writeFileSync(file, readFileSync(file, 'utf8').replace(/^title: .*$/m, 'title: 改过的通用约定'))
   const stale = await e.post(`${url}/approve`, fields)
   expect(stale.status).toBe(409)
-  expect(stale.html.includes('权限变了') && stale.html.includes('已更新')).toBe(true)
+  expect(stale.html).toContain('权限变了')
   expect(tasksNow(e)).toBe(before)
+})
+
+test('升级前提的建议写着自定义约定：没有批准按钮，写明原因和怎么办', async () => {
+  const e = await setup()
+  const id = await propose(e)
+  const old = e.store.getSuggestion(id)
+  if (old?.payload.kind !== 'task') throw new Error('不是任务建议')
+  const { payload } = old
+  const other = 'sg-0123456789ab'
+  const r = e.store.append(
+    {
+      type: 'suggestion.created',
+      workspace: old.workspace,
+      payload: { ...payload, id: other, task: { ...payload.task, deliverable: 'long-gone' } },
+    } as never,
+    { actor: 'role:triage' },
+  )
+  expect(r.ok ? '' : r.error.message).toBe('')
+  const shown = await page(e, `/ui/suggestions/${other}`)
+  expect(shown.html).not.toContain('name="approval"')
+  expect(shown.text).toContain('写着已经没有的交付约定')
 })

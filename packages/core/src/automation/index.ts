@@ -5,6 +5,6 @@
 
 export * from './checks.ts'
 export * from './config.ts'
-export * from './contracts.ts'
 export * from './describe.ts'
+export type { RuleFacts } from './page.ts'
 export * from './schema.ts'

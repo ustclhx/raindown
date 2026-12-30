@@ -26,7 +26,7 @@ bun run demo ui
 | `aa`（演示执行者） | 普通的执行者，领任务、交结果单；还能提知识修改，能进 `ws/demo` 和 `ws/global`（全局规范放在 `ws/global`） |
 | `researcher`（调研员） | 能读外部内容，能写外部调研 |
 | `librarian`（知识整理员） | 只能提知识修改；规则：每天 09:00 看一次，有新的知识线索才建一张只读的整理任务 |
-| 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
+| 做法 `demo-fix` | "修好演示官网"：交结果单后中枢会自己再查一次演示官网 |
 | 规范 `norms/report-how-verified` | 全局规范，第 1 版，只提醒，不核对："交结果单要写明怎么验证的" |
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
 | 笔记 `internal/demo-release`、`internal/demo-domain` | 发布步骤、域名续费，都写了常见问法：换个说法也能排在前面 |
@@ -476,11 +476,11 @@ bun run demo bot reviewer --credential-file="$CRED_REVIEWER" --once --task=<审�
 
 ### 7. 取证没通过：交结果单说"已恢复"，中枢自己查了一次发现没有
 
-先把靶子切回故障，建一张指给 `aa`、约定为 `demo-fix` 的任务，让演示 bot 扮演 `aa` 交结果单：
+先把靶子切回故障，建一张指给 `aa`、按做法 `demo-fix` 做的任务，让演示 bot 扮演 `aa` 交结果单：
 
 ```bash
 bun run demo target fail
-rd task new 修好演示官网 --workspace=ws/demo --deliverable=demo-fix --assignee=aa
+rd task new 修好演示官网 --workspace=ws/demo --playbook=demo-fix --assignee=aa
 bun run demo bot aa --credential-file="$CRED_AA" --once --task=<修复任务>
 rd task show <修复任务>
 ```
@@ -503,7 +503,7 @@ rd task accept <修复任务> --submission-id=<结果单编号>
 另一张同样的任务，靶子恢复后再查一次就通过：
 
 ```bash
-rd task new 修好演示官网（另一张） --workspace=ws/demo --deliverable=demo-fix --assignee=aa
+rd task new 修好演示官网（另一张） --workspace=ws/demo --playbook=demo-fix --assignee=aa
 bun run demo bot aa --credential-file="$CRED_AA" --once --task=<另一张>
 rd task show <另一张>
 ```

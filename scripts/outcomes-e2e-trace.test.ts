@@ -1,7 +1,4 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { raindownPaths } from '../packages/core/src/index.ts'
 import { reportOutcomeLine } from '../packages/core/src/reports/daily.ts'
 import { copyHome } from './knowledge-e2e-fixtures.ts'
 import {
@@ -49,21 +46,11 @@ import {
  *
  * 9.1、9.2、9.5 第一组共用一个世界（子进程中枢、假时钟、本机靶子），按时间顺序推进：
  * F 07:00 靶子 503 → 分诊 → 建议 → 批准出修复任务 → 本人写引用修复任务的决策 → 工具 A 交第一版被退回 →
- * 工具 B 接着交第二版、取证通过、签收 → 本人补度量 → F 08:30 定下 → 观察日 O 分散坏 6 次 → J 08:30 判未达标。
- * 分诊、建议、取证各段本身已有第 4 步 `observations-e2e-fault`、`-evidence`、`-external` 覆盖，这里只串起来。
+ * 工具 B 接着交第二版、签收 → 本人补度量 → F 08:30 定下 → 观察日 O 分散坏 6 次 → J 08:30 判未达标。
+ * 分诊、建议各段本身已有第 4 步 `observations-e2e-fault`、`-external` 覆盖，这里只串起来。
  */
 
 const STEP = 5 * MIN
-const DEMO_FIX = [
-  'title: 修好演示官网',
-  'fields:',
-  '  - { name: output, label: 做了什么, type: text }',
-  'checks:',
-  '  - { checker: required_fields, params: { fields: [output] } }',
-  '  - { checker: hub_probe, params: { source: demo-site } }',
-  'observation: { days: 7 }',
-  '',
-].join('\n')
 const TRIAGE_RULE = [
   '- id: site-down',
   '  when: { on: data, source: demo-site }',
@@ -107,14 +94,13 @@ afterAll(async () => {
 }, 60_000)
 
 describe('9.1 交付合格但未达标（一路追到成效）', () => {
-  test('靶子连续 503 → 自动开分诊 → 分诊角色提建议 → 本人批准出修复任务 → 交付、取证通过、签收 → 本人补度量 → 下一批定下 → 观察日 288 次里坏 6 次 → 到期未达标、收件箱 oc. 一条、09:00 那一轮推送一次且渠道实收一致、日报成效一行', async () => {
+  test('靶子连续 503 → 自动开分诊 → 分诊角色提建议 → 本人批准出修复任务 → 交付、签收 → 本人补度量 → 下一批定下 → 观察日 288 次里坏 6 次 → 到期未达标、收件箱 oc. 一条、09:00 那一轮推送一次且渠道实收一致、日报成效一行', async () => {
     const { F, O, J } = s
     const w = await outcomeWorld(at(F, 7, 0))
     s.w = w
     const site = await target(503)
     s.site = site
     await w.start({ notify: true })
-    writeFileSync(join(raindownPaths(w.home).config, 'deliverables', 'demo-fix.yaml'), DEMO_FIX)
     await probeSource(w, 'demo-site', site.url(), 5)
     const triageBot = await addRole(w, 'triage-bot', [
       '--kind',
@@ -138,7 +124,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     )
     expect(triage.length).toBe(1)
     s.triage = String(triage[0]?.task_id)
-    // 2. 分诊角色领分诊任务、提一条建议（出自这张任务）：让 aa 按 demo-fix 修好站点。
+    // 2. 分诊角色领分诊任务、提一条建议（出自这张任务）：让 aa 修好站点。
     const tc = await w.api('POST', `/v1/tasks/${s.triage}/claim`, {}, triageBot.token)
     expect([tc.status, tc.body?.data?.claim?.mine]).toEqual([200, true])
     const proposed = await w.api(
@@ -150,7 +136,6 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
         task: {
           goal: '修好演示官网',
           assignee: 'aa',
-          deliverable: 'demo-fix',
           owner_sign_off: true,
         },
         why: '演示官网连续 503',
@@ -177,7 +162,6 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     const approved = await w.api('POST', `/v1/suggestions/${s.suggestion}/approve`, {
       fingerprint,
       assignee: 'aa',
-      deliverable: 'demo-fix',
     })
     expect(approved.status).toBe(200)
     const created = (await w.events(before)).filter((e) => e.type === 'task.created')
@@ -194,7 +178,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     const token = s.aa as string
     const fix = s.fix as string
     // 5. 修复任务的交付走"换工具接手"（9.2 的断言见下一个 describe）。
-    // 工具 A：直接调接口领取、交第一版（靶子还是 503，取证不通过）。
+    // 工具 A：直接调接口领取、交第一版（靶子还是 503）。
     const a = await w.api('POST', `/v1/tasks/${fix}/claim`, {}, token)
     expect([a.status, a.body?.data?.claim?.mine]).toEqual([200, true])
     s.claimId = String(a.body?.data?.claim?.claim_id)
@@ -219,7 +203,6 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     ])
     expect(first.submission_id).toMatch(/.+/)
     await w.settle()
-    expect((await taskOf(w, fix))?.delivery?.evidence).toMatchObject({ attempt: 1, state: 'fail' })
     // 本人退回第一版：任务仍在进行，领取还是那一条。
     const returned = await w.api('POST', `/v1/tasks/${fix}/return`, {
       submission_id: v1.body?.data?.submission?.submission_id,
@@ -247,7 +230,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       TITLE,
       undefined,
     ])
-    // 站点恢复后工具 B 交第二版：取证通过，本人签收。
+    // 站点恢复后工具 B 交第二版，本人签收。
     site.status(200)
     s.v2 = {
       id: fix,
@@ -268,7 +251,6 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     s.v2Receipt = v2.doc.submission.submission_id
     expect(s.v2Receipt).not.toBe(first.submission_id)
     await w.settle()
-    expect((await taskOf(w, fix))?.delivery?.evidence).toMatchObject({ attempt: 1, state: 'pass' })
     const accepted = await w.api('POST', `/v1/tasks/${fix}/accept`, { submission_id: s.v2Receipt })
     expect([
       accepted.status,
@@ -444,8 +426,6 @@ describe('9.1 网页：从故障一路点到成效', () => {
     // 第二跳：建议批准后出的修复任务。
     const fix = await click(sug, `/ui/tasks/${encodeURIComponent(s.fix)}`)
     expect(attr(fix, 'data-task-id')).toEqual([s.fix])
-    // 约定里的观察期只作记录，页面写明到期检查要靠决策里的成效目标。
-    expect(fix.includes('完成后不会自动检查')).toBe(true)
     // 第三跳：修复任务页的成效一节。
     const page = await click(fix, `/ui/outcomes/${o.record}`)
     expect([attr(page, 'data-outcome'), attr(page, 'data-state')]).toEqual([[o.record], ['judged']])

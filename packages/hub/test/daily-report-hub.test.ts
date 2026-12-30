@@ -18,6 +18,7 @@ import type { ProbeService } from '../src/probe/service.ts'
 import { probeCron } from '../src/probe/service.ts'
 import { createDailyReports, plannedRuns } from '../src/reports/daily.ts'
 import { createScheduler } from '../src/scheduler/index.ts'
+import { staleNote } from './brain-pages.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
 import { WS as DWS, deliveryEnv } from './delivery-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
@@ -387,12 +388,13 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
         {
           id: 'morning',
           when: { on: 'schedule', daily_at: '09:00', workspace: WS },
-          if: { check: 'always' },
+          if: { check: 'knowledge_signals' },
           // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
           then: { open: 'task', goal: '整理昨天的情况' },
         },
       ],
     })
+    staleNote(h.home, 'old', WS)
     // 一条两天前收到、08:05 过期的采样（另开一个连接写入）：启动时的清除留着它，09:07 的定时清除删掉它。
     const feed = await loadSource(h.home, 'feed')
     if (!feed.ok) throw new Error(feed.error.code)
@@ -427,6 +429,7 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
       await eventsWithReport(h, '2026-12-20', (all) => all.some((e) => e.type === 'task.created'))
     ).find((e) => e.type === 'task.created')
     const cancel = await h.call('POST', `/v1/tasks/${opened?.task_id}/cancel`, h.userToken, {})
+    staleNote(h.home, 'older', WS)
     expect(cancel.status).toBe(200)
     await runTo(clock, probes, end)
     const fired = (all: Ev[]) => all.filter((e) => e.type === 'automation.fired')

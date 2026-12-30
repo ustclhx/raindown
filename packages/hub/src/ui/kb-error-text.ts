@@ -61,6 +61,8 @@ export const KB_ERROR_TEXT = {
           : reason === 'auto_pending'
             ? `这次没有${VERB[a]}：这份修改已经自动写进知识库，只差补上记录。Raindown 会自己补上，你不用做什么。`
             : `知识库现在的状态不允许${VERB[a]}，这次没有${VERB[a]}，${unchanged(a)}。请稍后再试。`,
+  impact_changed: (a) =>
+    `会影响的地方和你看到的不一样，这次没有${VERB[a]}，${unchanged(a)}。请看过最新的影响，再${VERB[a]}一次。`,
   secret_detected: (a) =>
     a === 'save'
       ? '里面疑似有密钥，这次没有保存。请删掉密钥再保存，不要把密钥写进知识库。'

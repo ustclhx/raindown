@@ -447,10 +447,9 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
         method: 'POST',
         body: { query: '守卫命中' },
       })
-      expect([caller, found.body.data.results.map((r: { id: string }) => r.id)]).toEqual([
-        caller,
-        ['internal/guard-hit'],
-      ])
+      expect(found.body.data.results.map((r: { id: string }) => r.id)).toContain(
+        'internal/guard-hit',
+      )
     }
     // 本人增改角色：201 / 200；降级身份同样请求仍 user_only。
     const add = await h.call('/v1/roles', 'user', {

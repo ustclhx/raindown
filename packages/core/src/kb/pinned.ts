@@ -50,10 +50,16 @@ export interface PageNeeds {
 function currentWorkspace(home: string, id: string): { ws: string } | 'gone' | null {
   const path = entryIdToPath(id)
   if (path === null) return null
-  const abs = join(raindownPaths(home).brain, path)
+  const names = path.split('/')
+  let abs = raindownPaths(home).brain
   try {
-    const st = lstatSync(abs)
-    if (!st.isFile() || st.size > TRUSTED_FILE_MAX_BYTES) return null
+    // 逐级看：上面哪一级是链接，都可能指到知识库外面。
+    for (const [i, name] of names.entries()) {
+      abs = join(abs, name)
+      const st = lstatSync(abs)
+      const file = i === names.length - 1
+      if (file ? !st.isFile() || st.size > TRUSTED_FILE_MAX_BYTES : !st.isDirectory()) return null
+    }
     const ws = workspaceOfText(id, readFileSync(abs, 'utf8'))
     return ws === null ? null : { ws }
   } catch (e) {

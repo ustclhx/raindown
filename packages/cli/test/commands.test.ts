@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { findExecutable, kbValidateOutput } from '@raindown/core'
 import { doctorOptions } from '../../core/test/doctor-helpers.ts'
+import { pageGives, playbookText } from '../../core/test/flow-def.ts'
 import { createDoctorCommand } from '../src/commands/doctor.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -166,4 +167,35 @@ describe('raindown doctor', () => {
     expect(out.stdout).toContain('全部检查通过')
     expect(out.stdout).toContain(home)
   })
+})
+
+test('kb write、kb remove：开着的做法页先写明影响，照着提示带上 --impact 才写', async () => {
+  await run('init')
+  write(
+    'config/workspaces/demo.yaml',
+    JSON.stringify({
+      ...{ id: 'demo', kind: 'product', name: 'demo', description: '测试', repos: [] },
+      playbooks: { 'daily-check': { entry: new Date(Date.now() + 86_400_000).toISOString() } },
+    }),
+  )
+  const file = join(home, 'page.md')
+  const page = (name: string) =>
+    writeFileSync(
+      file,
+      playbookText('daily-check', {
+        ...{ kind: 'check', post: 'checker' },
+        gives: pageGives({ [name]: 'line' }),
+      }),
+    )
+  page('a')
+  const id = 'skills/daily-check'
+  const save = ['kb', 'write', id, '--file', file]
+  expect((await run(...save)).stderr).toBe('')
+  page('b')
+  for (const command of [save, ['kb', 'remove', id]]) {
+    const asked = await run(...command)
+    const [, seen] = /--impact ([0-9a-f]{16})/.exec(asked.stderr) ?? []
+    expect([asked.exitCode, asked.stderr.includes('ws/demo'), seen?.length]).toEqual([1, true, 16])
+    expect((await run(...command, '--impact', seen as string)).exitCode).toBe(0)
+  }
 })

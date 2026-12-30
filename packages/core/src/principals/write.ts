@@ -8,6 +8,7 @@ import { rulesConfigProblems } from '../automation/config.ts'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { EMPTY_KNOWLEDGE, knowledgeSnapshots } from '../kb/knowledge.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { replaceFile } from '../replace-file.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -58,6 +59,9 @@ import {
  * 不动使用者在 config 仓库里自己的改动：写入前这个角色文件有已暂存的改动就停下（`role_file_staged`），
  * 提交只带这一个路径，其他文件的暂存内容保留；仓库检查不了时报 `config_check_failed`，不当成"没提交过"。
  */
+
+const RULE_DELIVERABLE_TEXT =
+  '规则不再收 deliverable，去掉它：别的要求写成一页做法，用 playbook 写那一页的名字'
 
 /** 新建或修改角色时可填的内容（标识另给）。 */
 export interface PrincipalInput {
@@ -255,11 +259,29 @@ async function prepare(
       workspaces: missing,
     })
   }
-  // 自动化规则（D9）：逐条核对引用的数据源、项目与交付约定（审查规则的约定不能带中枢取证）。
+  // 自动化规则（D9）：逐条核对引用的数据源、项目与做法页。
   const rules = parsed.data.automation ?? []
-  const ruleProblems = rulesConfigProblems(home, { id, ...parsed.data }, rules, refs).map(
-    ({ path, message }) => ({ path, message }),
+  // 升级前留下的旧写法不执行，但不挡着改这个角色别的设置；这次重新写规则才拒绝（add-playbook-flows F10）。
+  const kept = input.automation === undefined
+  const old = rules.flatMap((r, i) =>
+    kept || r.then.deliverable === undefined
+      ? []
+      : [{ path: `automation.${i}.then.deliverable`, message: RULE_DELIVERABLE_TEXT }],
   )
+  const facts = {
+    home,
+    workspaces: refs,
+    knowledge: rules.some((r) => r.then.playbook !== undefined)
+      ? await knowledgeSnapshots(raindownPaths(home).brain).take()
+      : EMPTY_KNOWLEDGE,
+  }
+  const ruleProblems = [
+    ...old,
+    ...rulesConfigProblems({ id, ...parsed.data }, rules, facts)
+      .filter((p) => !(kept && (p.code === 'always_retired' || p.code === 'deliverable_missing')))
+      .filter((p) => !old.some((o) => o.path === p.path))
+      .map(({ path, message }) => ({ path, message })),
+  ]
   if (ruleProblems.length > 0) return invalid(id, ruleProblems)
   const fixed = evidence(id)
   if (fixed !== null && fixed.kind !== parsed.data.kind) return kindImmutable(id, fixed.kind)

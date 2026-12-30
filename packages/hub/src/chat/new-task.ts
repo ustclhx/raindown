@@ -31,6 +31,7 @@ import {
 } from '@raindown/core'
 import { goalRoom } from '../delivery/goal-room.ts'
 import type { DeliveryHooks, RoleCaller } from '../delivery/hooks.ts'
+import { hubProbeSnapshot } from '../delivery/hub-probe.ts'
 import { createDeliveryQueue } from '../delivery/queue.ts'
 import { generateClaimId, permitRoleOf, pinnedSpec } from '../delivery/service.ts'
 import { playbookRoom } from '../ledger/brief-room.ts'
@@ -109,6 +110,8 @@ export function createTaskMaker(d: NewTaskDeps) {
         ? ok(builtinDeliverable(DEFAULT_DELIVERABLE_NAME))
         : pinnedSpec(book.data.deliverable, load)
     if (!pinned.ok) return pinned
+    const probe = await hubProbeSnapshot(d.home, pinned.data, workspace)
+    if (!probe.ok) return probe
     return ok((i) => {
       // 备料以后换了做法（总入口暂停、换人、改了设置）：重新来一次，使用者先看到变化再建。
       const current = pageNow(workspace)
@@ -198,6 +201,7 @@ export function createTaskMaker(d: NewTaskDeps) {
           basis: i.basis,
           ...(readonly ? { readonly: true } : {}),
           ...(i.provenance === undefined ? {} : { provenance: i.provenance }),
+          ...(probe.data ? { probe_snapshot: probe.data } : {}),
           ...(wake_plan ? { wake_plan } : {}),
         },
       }

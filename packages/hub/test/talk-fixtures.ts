@@ -11,6 +11,7 @@ import { createNoteService, talkHooks, talkOf } from '../src/delivery/notes.ts'
 import { createPrincipalService } from '../src/index.ts'
 import { approvalsOf, unreadNotes } from '../src/ledger/approvals.ts'
 import { talkRoom, talkTask } from '../src/ledger/brief-room.ts'
+import { readPages, specPage } from './brain-pages.ts'
 import {
   deliveryEnv,
   type Env,
@@ -53,16 +54,18 @@ export function probed(home: string, url: string) {
     join(config, 'sources', 'site.yaml'),
     `name: 测试站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${url}\n  every_minutes: 5\n`,
   )
-  writeFileSync(
-    join(config, 'deliverables', 'probed.yaml'),
+  specPage(
+    { home, workspace: WS },
+    'probed',
     'title: 修好官网\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n  - { checker: hub_probe, params: { source: site } }\n',
   )
 }
 
 /** 一份会发布、不带人工确认的约定，叫 `release`。 */
 export function releasing(home: string) {
-  writeFileSync(
-    join(home, 'config', 'deliverables', 'release.yaml'),
+  specPage(
+    { home, workspace: WS },
+    'release',
     'title: 发布新版\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\nacts: [publish]\n',
   )
 }
@@ -187,8 +190,9 @@ export async function talkEnv(
     claim_id: string,
     extra: { did?: Did[]; [k: string]: unknown } = {},
     cred = AA,
-  ) =>
-    report(
+  ) => {
+    readPages(e.store, id)
+    return report(
       id,
       {
         claim_id,
@@ -200,6 +204,7 @@ export async function talkEnv(
       },
       cred,
     )
+  }
   /** 使用者在网页上点。 */
   const decide = (id: string, approval: string, decision = 'agreed', note?: string) =>
     w.post(

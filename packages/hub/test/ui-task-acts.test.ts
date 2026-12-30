@@ -20,7 +20,7 @@ describe('会发布的活', () => {
   test('勾了我要亲自看，动手前点过头、交的时候都写了：页面先说好不用再签，实际直接完成', async () => {
     t = await talkEnv()
     releasing(t.e.home)
-    const r = await t.running({ deliverable: 'release', owner_sign_off: true })
+    const r = await t.running({ playbook: 'release', owner_sign_off: true })
     expect((await about(r.id)).after).toContain('都点过头')
     const { approval_id, claim } = await t.agree(r.id, r.claim, PUBLISH)
     expect((await t.submit(r.id, claim, { did: [{ approval_id }] })).status).toBe(200)
@@ -30,7 +30,7 @@ describe('会发布的活', () => {
   test('没勾，交的时候一件也没写：等你签收，原因照实写，不说检查没通过', async () => {
     t = await talkEnv()
     releasing(t.e.home)
-    const r = await t.running({ deliverable: 'release' })
+    const r = await t.running({ playbook: 'release' })
     expect((await about(r.id)).after).toContain('等你签收')
     expect((await t.submit(r.id, r.claim, { did: [] })).status).toBe(200)
     expect(t.status(r.id)).toBe('verifying')

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { invokeOperation, raindownReportOp, toJsonDocument, writeKnowledge } from '@raindown/core'
+import { readPages, specPage } from './brain-pages.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import { normText } from './norm-review-fixtures.ts'
 import { type ProbeTarget, startTarget } from './probe-target.ts'
@@ -104,7 +105,7 @@ test.each([
   ],
   [
     '只等中枢查',
-    { owner_sign_off: false, deliverable: 'probed' },
+    { owner_sign_off: false, playbook: 'probed' },
     '结果单已入账：<sub>\n任务状态：verifying\n正在等中枢查，通过就自动完成；没通过会交给使用者处理。',
     '{"ok":true,"data":{"seq":0,"submission":{"task_id":"<task>","claim_id":"<claim>","submission_id":"<sub>","state":"pending","duplicate":false,"status":"verifying","checks":[{"index":0,"checker":"required_fields","phase":"intake","outcome":"pass"},{"index":1,"checker":"hub_probe","phase":"review","outcome":"pending"}],"waiting":"evidence"},"remaining":0}}',
   ],
@@ -126,8 +127,9 @@ test.each([
     join(config, 'sources', 'site.yaml'),
     `name: 站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${t.url()}\n  every_minutes: 5\n`,
   )
-  writeFileSync(
-    join(config, 'deliverables', 'probed.yaml'),
+  specPage(
+    { home: e.home, workspace: WS },
+    'probed',
     `title: 测试约定
 fields:
   - { name: output, label: 产出, type: text }
@@ -141,6 +143,7 @@ checks:
     const task = (await e.create(over)).id
     const claimed = await e.roleCall(BOT, 'POST', `/v1/tasks/${task}/claim`, {})
     const claim = claimed.body.data.claim.claim_id
+    readPages(e.store, task)
     const r = await invokeOperation(
       raindownReportOp,
       {

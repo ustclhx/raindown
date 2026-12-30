@@ -2,9 +2,8 @@ import { readFileSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { BUILTIN_DELIVERABLES } from './deliverables/builtin.ts'
 import { CHECKERS } from './deliverables/checkers.ts'
-import { listDeliverables } from './deliverables/load.ts'
-import { NO_REGISTERED_SECRETS } from './deliverables/secrets.ts'
 import {
   type BrainScan,
   listResearchFiles,
@@ -149,14 +148,9 @@ async function rawPaths(home: string): Promise<Set<string>> {
 }
 
 /** 巡检要用的登记表：交付约定名、检查器。 */
-async function patrolRegistry(home: string, today: string, staleDays: number) {
-  const deliverables = new Set<string>()
-  for (const e of listDeliverables(home, { registeredSecrets: NO_REGISTERED_SECRETS }).entries) {
-    // 文件在、只是写坏了的不算断链：体检会报那个文件，知识条目不用改。
-    if (e.name !== null && (e.ok || e.code === 'invalid_deliverable')) deliverables.add(e.name)
-  }
+function patrolRegistry(today: string, staleDays: number) {
   return {
-    deliverables,
+    deliverables: new Set<string>(BUILTIN_DELIVERABLES),
     checkers: new Set(Object.keys(CHECKERS)),
     today,
     staleDays,
@@ -270,10 +264,7 @@ async function patrolWith(
   staleDays: number,
 ): Promise<PatrolIssue[]> {
   return mergeInvalid(
-    patrolBrain(
-      { files, rawPaths: await rawPaths(home) },
-      await patrolRegistry(home, today, staleDays),
-    ),
+    patrolBrain({ files, rawPaths: await rawPaths(home) }, patrolRegistry(today, staleDays)),
     workspaceRefIssues(entries, new Map(workspaces.map((w) => [w.ref, w]))),
   )
 }

@@ -8,6 +8,7 @@ import {
   ok,
   raindownPaths,
   registerKnownSecrets,
+  SecretRedactor,
 } from '@raindown/core'
 import {
   ChannelError,
@@ -18,7 +19,6 @@ import {
   openLedger,
   type RunningHub,
   runHub,
-  SecretRedactor,
 } from '../src/index.ts'
 import {
   closeItem,

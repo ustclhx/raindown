@@ -6,17 +6,16 @@
  * 和使用者在命令行上敲的是同一批操作，不另开签发凭据的路径。临时中枢的时钟不走：不探测、不定时，
  * 所以初始化过程不会留下任何采样或自动化记录。
  */
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  gitCommit,
   invokeOperation,
   listPrincipals,
   type OpContext,
   operations,
-  raindownAuthor,
   raindownPaths,
+  writeKnowledge,
 } from '../packages/core/src/index.ts'
 import {
   credentialFilePath,
@@ -54,31 +53,35 @@ export const targetHealthUrl = (hubPort: number) =>
   `http://127.0.0.1:${targetPort(hubPort)}/healthz`
 
 export const roleEnvPath = (home: string) => join(raindownPaths(home).state, ROLE_ENV_FILE)
-const deliverablePath = (home: string, name: string) =>
-  join(raindownPaths(home).config, 'deliverables', `${name}.yaml`)
+export const fixPagePath = (home: string) =>
+  join(raindownPaths(home).brain, FIX_PAGE_ID, 'SKILL.md')
 const sourcePath = (home: string, id: string) =>
   join(raindownPaths(home).config, 'sources', `${id}.yaml`)
 const rolePath = (home: string, id: string) =>
   join(raindownPaths(home).config, 'principals', `${id}.yaml`)
 
 /** 修好演示官网：必填产出，再加中枢自己去查 `demo-site` 现在通不通。 */
-const DEMO_FIX_YAML = `# 演示用的交付约定：交结果单后，中枢会自己再查一次演示官网通不通，不只听交付方怎么说。
-title: 修好演示官网
+const FIX_PAGE_ID = 'skills/demo-fix'
+const DEMO_FIX_PAGE = `---
+name: demo-fix
 description: 把演示官网修好，交结果单时写明做了什么；Raindown 会自己再查一次。
-fields:
+metadata:
+  workspace: ${DEMO_WS}
+---
+先看演示官网现在是什么状态，修好以后再交结果单。
+
+\`\`\`yaml raindown-run
+kind: demo-fix
+gives:
   - name: output
     label: 做了什么
     help: 一两句话说清楚怎么修的、现在是什么状态
     type: text
     max_length: 2000
+    required: true
 checks:
-  - checker: required_fields
-    params:
-      fields: [output]
-  - checker: hub_probe
-    params:
-      source: ${SITE_SOURCE}
-observation: null
+  - hub_probe: ${SITE_SOURCE}
+\`\`\`
 `
 
 /** 分诊助手的规则：演示官网连续 3 次没探通，就自动建一张只读的分诊任务。 */
@@ -158,7 +161,7 @@ export async function observationsReady(home: string, files?: Map<string, string
     known.size === DEMO_ROLES.length + 1 &&
     [
       roleEnvPath(home),
-      deliverablePath(home, 'demo-fix'),
+      fixPagePath(home),
       sourcePath(home, SITE_SOURCE),
       sourcePath(home, FEED_SOURCE),
       ...DEMO_ROLES.map((r) => rolePath(home, r.id)),
@@ -168,7 +171,7 @@ export async function observationsReady(home: string, files?: Map<string, string
 }
 
 /**
- * 建演示用的数据源、角色、约定和凭据；已有的一律不动。返回本次新建的内容。
+ * 建演示用的数据源、角色、做法和凭据；已有的一律不动。返回本次新建的内容。
  * `port` 是演示中枢的端口，靶子在它加一。
  */
 export async function provisionObservations(home: string, port: number): Promise<Provisioned> {
@@ -176,21 +179,6 @@ export async function provisionObservations(home: string, port: number): Promise
   if (await observationsReady(home, files)) return { ok: true, created: [] }
   const paths = raindownPaths(home)
   const created: string[] = []
-
-  // 约定文件先写（数据源和角色的检查会读它）。配置只有模板内容，不含密钥，提交时跳过钩子。
-  const deliverable = deliverablePath(home, 'demo-fix')
-  if (!existsSync(deliverable)) {
-    mkdirSync(join(paths.config, 'deliverables'), { recursive: true })
-    await writeFile(deliverable, DEMO_FIX_YAML, { flag: 'wx' })
-    const c = await gitCommit(paths.config, {
-      message: 'init: 演示约定 demo-fix',
-      author: raindownAuthor('demo'),
-      paths: ['deliverables/demo-fix.yaml'],
-      noVerify: true,
-    })
-    if (!c.ok) return { ok: false, message: c.error.message }
-    created.push('config/deliverables/demo-fix.yaml')
-  }
 
   const started = await runHub({
     home,
@@ -244,6 +232,16 @@ export async function provisionObservations(home: string, port: number): Promise
         probe_url: targetHealthUrl(port),
         every: 1,
       })
+    }
+    // 做法要指向上面的数据源，排在它之后。
+    if (!existsSync(fixPagePath(home))) {
+      const page = await writeKnowledge(
+        home,
+        { id: FIX_PAGE_ID, content: DEMO_FIX_PAGE },
+        { actor: 'user' },
+      )
+      if (!page.ok) throw new Error(`演示做法：${page.error.message}`)
+      created.push(`brain/${FIX_PAGE_ID}/SKILL.md`)
     }
     const roleInputs: Record<string, () => Promise<Record<string, unknown>>> = {
       aa: async () => ({ can: ['kb_propose'], workspace: KNOWLEDGE_WORKSPACES }),

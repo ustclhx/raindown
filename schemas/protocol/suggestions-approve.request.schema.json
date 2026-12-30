@@ -51,6 +51,11 @@
         "fingerprint": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "impact": {
+          "description": "详情里 kb_review.impact.seen，没有就不带；影响变了返回 impact_changed",
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
         }
       },
       "required": [
@@ -60,5 +65,5 @@
     }
   ],
   "title": "POST /v1/suggestions/:id/approve 请求体",
-  "description": "任务建议带指纹与组合；知识差异只带指纹"
+  "description": "任务建议带指纹与组合；知识差异带指纹，改在用的做法另带看到的影响"
 }

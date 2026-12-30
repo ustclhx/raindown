@@ -74,24 +74,16 @@ test('指给写坏了的角色：说改角色文件，不说没有这个角色',
   writeFileSync(file, before)
 })
 
-test('总入口用的约定写坏了和缺了：它建任务时回答一致，不写是哪个文件', async () => {
+test('总入口写着已经没有的约定：它建任务时写明去项目页换，不写是哪个文件', async () => {
   entryInFile(h.home, 'ws/demo', 'aa', { deliverable: 'broken' })
-  const file = join(h.home, 'config/deliverables/broken.yaml')
-  const body = { ...task, deliverable: 'broken' }
-  const ask = () =>
-    h.call('POST', '/v1/delivery-tasks', roleSecret(1), {
-      ...task,
-      assignee: 'dd',
-      idempotency_key: 'k1',
-    })
-  const absent = await ask()
-  expect(absent.body.error.code).toBe('invalid_arguments')
-  expect(absent.body.error.message).toContain('请到项目页选一页做法')
-  expect(JSON.stringify(absent.body)).not.toContain('config/')
-  writeFileSync(file, 'bad: [')
-  expect(await ask()).toEqual(absent)
-  expect((await create(body)).body.error.code).toBe('invalid_deliverable')
-  rmSync(file)
+  const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(1), {
+    ...task,
+    assignee: 'dd',
+    idempotency_key: 'k1',
+  })
+  expect(r.body.error.code).toBe('invalid_arguments')
+  expect(r.body.error.message).toContain('请到项目页选一页做法')
+  expect(JSON.stringify(r.body)).not.toContain('config/')
   writeFileSync(demo, good)
 })
 

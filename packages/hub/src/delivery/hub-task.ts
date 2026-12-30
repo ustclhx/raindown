@@ -29,6 +29,8 @@ export interface HubTaskInput {
   goal: string
   context?: string[]
   deliverable: PinnedDeliverable
+  /** 按哪一页做法做的（规则选的、工作流的）。 */
+  playbook?: string
   /** 规则主人：任务指给它。 */
   role: string
   rule: string
@@ -76,11 +78,12 @@ type CommonInput = Pick<
   | 'policyVersion'
   | 'knowledge'
   | 'wakePlan'
+  | 'playbook'
 >
 
 function created(
   id: string,
-  i: CommonInput & Pick<BasisTaskInput, 'playbook'>,
+  i: CommonInput,
   own: Pick<
     EventPayload<'task.created'>,
     'automation' | 'basis' | 'review_of' | 'provenance' | 'probe_snapshot'
@@ -137,8 +140,6 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
  * 不带自动化来源。上游或被核的带外部标记的，调用方把推出来的标记一起给。
  */
 export interface BasisTaskInput extends CommonInput {
-  /** 按哪一页做法做的（工作流的步骤）。 */
-  playbook?: string
   basis: Extract<TaskBasis, { kind: 'flow' | 'norm_review' }>
   provenance?: Provenance
 }

@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import type { BuiltinDeliverable } from '../deliverables/builtin.ts'
 import { deliverableName } from '../deliverables/schema.ts'
+import { SKILL_NAME_RE } from '../kb/paths.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { SOURCE_ID_MAX, sourceId } from '../sources/schema.ts'
 
@@ -35,8 +37,8 @@ export type ThresholdOp = (typeof THRESHOLD_OPS)[number]
 export const RULE_OPENS = ['triage', 'review', 'task'] as const
 export type RuleOpen = (typeof RULE_OPENS)[number]
 
-/** 每种任务缺省用的交付约定（D9）。 */
-export const RULE_DEFAULT_DELIVERABLE: Readonly<Record<RuleOpen, string>> = {
+/** 每种任务不选做法时用的自带约定（D9）。 */
+export const RULE_DEFAULT_DELIVERABLE: Readonly<Record<RuleOpen, BuiltinDeliverable>> = {
   triage: 'triage',
   review: 'review',
   task: 'general',
@@ -141,6 +143,7 @@ const deliverableIs = z.strictObject({
     .max(DELIVERABLE_IS_NAMES_MAX)
     .refine((n) => new Set(n).size === n.length, { message: '约定名不能重复' }),
 })
+/** 到点就开的写在做法页里（add-playbook-flows F10）：升级前写的认得、不执行，不收新的。 */
 const always = z.strictObject({ check: z.literal('always') })
 const knowledgeSignals = z.strictObject({ check: z.literal('knowledge_signals') })
 
@@ -150,9 +153,8 @@ export const RULE_CHECKS = [
   'threshold',
   'deliverable_is',
   'knowledge_signals',
-  'always',
 ] as const
-export type RuleCheckName = (typeof RULE_CHECKS)[number]
+type RuleCheckName = (typeof RULE_CHECKS)[number] | 'always'
 export const RULE_CHECK_ONLY_MESSAGE = `条件只能从列出的几种里选：${RULE_CHECKS.join('、')}，并按要求填参数；不能写脚本、表达式或正则`
 
 export const ruleIf = z
@@ -231,8 +233,17 @@ export const ruleThen = z
         description: `目标文字，1–${RULE_GOAL_MAX_BYTES} 字节；分诊可用 {source}，审查可用 {task}`,
       }),
     deliverable: deliverableName.optional().meta({
-      description: '交付约定名；缺省分诊 triage、审查 review、定时 general',
+      description:
+        '升级前写的交付约定名；自带的名字等同没写，别的名字这条规则不执行，要改选 playbook',
     }),
+    playbook: z
+      .string()
+      .regex(SKILL_NAME_RE, '要写做法页的名字，例如 triage-check')
+      .optional()
+      .meta({
+        description:
+          '按哪一页做法开，只能是开普通任务的单步页；不写时分诊、审查、定时各用自带的约定',
+      }),
   })
   .meta({ description: '做什么：建一张只读任务' })
 export type RuleThen = z.infer<typeof ruleThen>
@@ -270,7 +281,7 @@ export const automationRule = z
         code: 'custom',
         path: [],
         message:
-          '只允许三种组合：数据进来时 + 连续失败或越过阈值 → 分诊；交了结果单时 + 交付约定是哪几种 → 审查；定时 + 总是或有新的知识线索 → 定时任务',
+          '只允许三种组合：数据进来时 + 连续失败或越过阈值 → 分诊；交了结果单时 + 交付约定是哪几种 → 审查；定时 + 有新的知识线索 → 定时任务',
       })
       return
     }
@@ -314,10 +325,6 @@ export const automationRules = z
     })
   })
   .meta({ description: `自动化规则，最多 ${AUTOMATION_RULES_MAX} 条；只有 kind: automated 能写` })
-
-/** 规则实际用的交付约定名。 */
-export const ruleDeliverable = (r: Pick<AutomationRule, 'then'>): string =>
-  r.then.deliverable ?? RULE_DEFAULT_DELIVERABLE[r.then.open]
 
 // ---------- 不可能凑齐的条件（D9） ----------
 

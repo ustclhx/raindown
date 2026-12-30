@@ -4,6 +4,7 @@ import {
   git,
   type LaneTask,
   loadPrincipal,
+  NO_REGISTERED_SECRETS,
   readLaneKnowledge,
   type SuggestionCreated,
   suggestionDigest,
@@ -164,7 +165,11 @@ describe('用 edits 提修改', () => {
     const e = await withNote(noteDoc('甲\n'))
     const me = await loadPrincipal(e.home, 'curator')
     if (!me.ok) throw new Error(me.error.code)
-    const deps = { home: e.home, now: () => new Date() }
+    const deps = {
+      home: e.home,
+      now: () => new Date(),
+      registeredSecrets: NO_REGISTERED_SECRETS,
+    }
     const edited = await editedTextFor(deps, me.data, ID, {
       edits: [{ find: '甲', replace: '乙' }],
     })

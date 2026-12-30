@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CHAT_CLAIM_MINUTES,
@@ -15,6 +15,7 @@ import { expireTurns, remindUnclaimed } from '../src/chat/expiry.ts'
 import type { EntryService } from '../src/chat/types.ts'
 import type { EventInput } from '../src/index.ts'
 import { hubAuth, innerEnv } from '../src/server/auth.ts'
+import { specPage } from './brain-pages.ts'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { leaked } from './chat-ids.ts'
 import { CHAT_ROLES, createChatReal, credsOf, entryStub, FILES } from './chat-real.ts'
@@ -694,6 +695,41 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
     expect(s.env.store.seq()).toBe(seq)
     reads = -1
     must(await s.chat.toTask({ ...input, key: 'a' }))
+  })
+
+  test('总入口选的做法要由中枢取证：转成的任务带着数据源；数据源不能查时不建', async () => {
+    const base = entryStub()
+    const s = await start({
+      entry: {
+        ...base,
+        usable(ws) {
+          const now = base.usable(ws)
+          return now === null ? now : { ...now, page: ok('probed') }
+        },
+      },
+    })
+    must(await s.save('demo-bot'))
+    const { chat_id } = await s.say('aa', '核对退款')
+    const { home } = s.env
+    specPage(
+      { home, workspace: WS },
+      'probed',
+      'fields:\n  - { name: note, label: 说明, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [note] } }\n  - { checker: hub_probe, params: { source: site } }\n',
+    )
+    const make = () =>
+      s.chat.toTask({ chat_id, msgs: [1], to: 'cc', seen: s.view(chat_id).seen, key: 'p' })
+    const none = await make()
+    expect(none.ok).toBe(false)
+    const dir = join(home, 'config', 'sources')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'site.yaml'),
+      `name: 官网\nworkspace: ${WS}\norigin: internal\nprobe: { url: "http://127.0.0.1:9/healthz", every_minutes: 5 }\n`,
+    )
+    must(await make())
+    const task = s.env.store.listTasks({ limit: -1 })[0]
+    const [created] = s.env.store.taskEvents(task?.id as string)
+    expect(created?.payload).toMatchObject({ probe_snapshot: { id: 'site' } })
   })
 })
 

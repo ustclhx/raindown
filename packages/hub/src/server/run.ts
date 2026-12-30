@@ -30,6 +30,7 @@ import {
   readRecords,
   redactSecrets,
   registerKnownSecrets,
+  SecretRedactor,
   type SecretsOptions,
   saveTelegramBinding,
   type TelegramChannelConfig,
@@ -124,7 +125,6 @@ import { createScheduler, type Scheduler } from '../scheduler/index.ts'
 import { startSleepWatch } from '../scheduler/sleep.ts'
 import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
-import { SecretRedactor } from '../secrets/redactor.ts'
 import { collectSecretRefs, createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'

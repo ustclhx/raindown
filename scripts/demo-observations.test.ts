@@ -28,6 +28,7 @@ import {
   DEMO_ROLES,
   FEED_KEY_ENV,
   FEED_SOURCE,
+  fixPagePath,
   provisionObservations,
   roleEnvPath,
   SITE_SOURCE,
@@ -130,12 +131,7 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     const reviewRule = roles.reviewer?.automation?.[0]
     expect(reviewRule?.then).toMatchObject({ open: 'review' })
     expect(reviewRule?.if).toMatchObject({ check: 'deliverable_is', names: ['general'] })
-    const fix = readFileSync(
-      join(raindownPaths(demo).config, 'deliverables', 'demo-fix.yaml'),
-      'utf8',
-    )
-    expect(fix.includes(`checker: hub_probe`) && fix.includes(`source: ${SITE_SOURCE}`)).toBe(true)
-    expect(fix.includes('required_fields')).toBe(true)
+    expect(readFileSync(fixPagePath(demo), 'utf8')).toContain(`hub_probe: ${SITE_SOURCE}`)
 
     // 再执行一次：什么都不改，也不用起中枢。
     const before = snapshot(demo)
@@ -687,7 +683,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
         title,
         '--workspace',
         'ws/demo',
-        '--deliverable',
+        '--playbook',
         'demo-fix',
         '--assignee',
         'aa',
@@ -757,7 +753,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
       '修好演示官网',
       '--workspace',
       'ws/demo',
-      '--deliverable',
+      '--playbook',
       'demo-fix',
       '--assignee',
       'aa',

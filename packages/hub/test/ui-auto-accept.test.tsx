@@ -10,6 +10,7 @@ import { AutoAccepted } from '../src/ui/task-actions-view.tsx'
 import type { NormOutcome, TaskNormView } from '../src/ui/task-knowledge.ts'
 import type { TaskPageModel } from '../src/ui/task-views.tsx'
 import { inShell } from './bare-page.ts'
+import { readPages, specPage } from './brain-pages.ts'
 import { WS } from './delivery-fixtures.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
@@ -56,14 +57,16 @@ async function text(e: UiEnv, path: string) {
   return visibleText(unescapeHtml(r.html))
 }
 const writeSpec = (e: UiEnv, name: string, title: string, check: string) =>
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', `${name}.yaml`),
+  specPage(
+    { home: e.home, workspace: WS },
+    name,
     `title: ${title}\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n  - ${check}\n`,
   )
-const HUMAN = '{ checker: human_confirm, params: { prompt: 核对结论 } }'
+const HUMAN = '{ checker: human_confirm, }'
 
 async function submit(e: UiEnv, id: string, output = '第一版') {
   const c = await e.roleCall(BOT, 'POST', `/v1/tasks/${id}/claim`, {})
+  readPages(e.store, id)
   const r = await e.roleCall(BOT, 'POST', `/v1/tasks/${id}/report`, {
     claim_id: c.body.data.claim.claim_id,
     status: 'ready',
@@ -115,7 +118,7 @@ describe('新建任务页的"我要亲自看"', () => {
   test('没勾但约定里有人工确认：任务页写明因为约定，仍等你签收', async () => {
     const e = await setup()
     writeSpec(e, 'checked', '要人看的约定', HUMAN)
-    const task = await plain(e, { deliverable: 'checked' })
+    const task = await plain(e, { playbook: 'checked' })
     await submit(e, task.id)
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-why="human_confirm"')
@@ -268,7 +271,7 @@ test('只在等自动检查：写"自动检查中"、不算等你；没通过后
     `name: 站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${t.url()}\n  every_minutes: 5\n`,
   )
   writeSpec(e, 'probed', '要查网址', '{ checker: hub_probe, params: { source: site } }')
-  const task = await plain(e, { deliverable: 'probed' })
+  const task = await plain(e, { playbook: 'probed' })
   await submit(e, task.id)
   const board = await e.get('/ui/board')
   expect(boardCards(board.html).map((c) => c.column)).toEqual(['doing'])

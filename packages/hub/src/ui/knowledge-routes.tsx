@@ -997,7 +997,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       return writeKnowledge(
         deps.home,
         { id, content: content(facts.data.current) },
-        { actor: 'user', lock, now: new Date(deps.now()) },
+        {
+          ...{ actor: 'user', lock, now: new Date(deps.now()) },
+          registeredSecrets: deps.registeredSecrets,
+        },
       )
     })
   }

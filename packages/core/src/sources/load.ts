@@ -76,6 +76,18 @@ export type SourceRead =
   | ({ state: 'invalid' } & InvalidFile)
   | { state: 'ok'; source: DataSource }
 
+/** 能由中枢取证的数据源：和任务同一个项目、是内部的、带探测；不能为 null。 */
+export function probeableSource(
+  read: SourceRead,
+  workspace: string,
+): (DataSource & { probe: NonNullable<DataSource['probe']> }) | null {
+  if (read.state !== 'ok') return null
+  const { probe, ...source } = read.source
+  return probe !== undefined && source.origin === 'internal' && source.workspace === workspace
+    ? { ...source, probe }
+    : null
+}
+
 /** 读一份数据源文件。`workspaces` 缺省时现读当前登记的项目。 */
 export async function readSource(
   home: string,

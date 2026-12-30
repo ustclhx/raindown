@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   type DeliverableSpec,
   normalizeSheet,
@@ -13,7 +11,8 @@ import {
   createDeliveryService,
   type DeliveryLedger,
 } from '../src/delivery/service.ts'
-import { deliveryEnv, type Env, REGISTERED } from './delivery-fixtures.ts'
+import { specPage } from './brain-pages.ts'
+import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must, testApprovalUrl } from './ledger-helpers.ts'
 
 /**
@@ -32,7 +31,7 @@ async function setup(opts?: Parameters<typeof deliveryEnv>[0]) {
 }
 
 const writeDeliverable = (e: Env, name: string, yaml: string) =>
-  writeFileSync(join(e.home, 'config', 'deliverables', `${name}.yaml`), yaml)
+  specPage({ home: e.home, workspace: WS }, name, yaml)
 
 /** `output` 与 `link` 都必填的约定。 */
 const TWO_REQUIRED = [
@@ -374,7 +373,7 @@ describe('交结果单', () => {
   test('缺两项：一次列出 output 与 link 两条问题，任务仍 running，最大序号不变', async () => {
     const e = await setup()
     writeDeliverable(e, 'two', TWO_REQUIRED)
-    const task = await e.create({ deliverable: 'two' })
+    const task = await e.create({ playbook: 'two' })
     const claimId = await e.claim(task.id)
     const r = await unchanged(e, task.id, () =>
       e.report(task.id, { claim_id: claimId, status: 'ready', summary: '好了', fields: {} }),
@@ -396,7 +395,7 @@ describe('交结果单', () => {
   test('补齐后用原键重交：被拒收的那次没有占用键', async () => {
     const e = await setup()
     writeDeliverable(e, 'two', TWO_REQUIRED)
-    const task = await e.create({ deliverable: 'two' })
+    const task = await e.create({ playbook: 'two' })
     const claimId = await e.claim(task.id)
     const base = { claim_id: claimId, status: 'ready', summary: '好了', idempotency_key: 'k1' }
     expect((await e.report(task.id, { ...base, fields: {} })).body.error.code).toBe(
@@ -707,7 +706,7 @@ describe('大小', () => {
       'long-text',
       ['title: 长文本', 'fields:', ...texts, 'checks:', '  - checker: human_confirm'].join('\n'),
     )
-    const task = await e.create({ deliverable: 'long-text' })
+    const task = await e.create({ playbook: 'long-text' })
     const claimId = await e.claim(task.id)
     const fields = Object.fromEntries(
       Array.from({ length: 5 }, (_, i) => [`t${i}`, '交付内容说明'.repeat(667).slice(0, 4000)]),
@@ -730,7 +729,7 @@ describe('大小', () => {
       'long-evidence',
       ['title: 长证据', 'fields:', ...evidence, 'checks:', '  - checker: human_confirm'].join('\n'),
     )
-    const t2 = await e.create({ deliverable: 'long-evidence' })
+    const t2 = await e.create({ playbook: 'long-evidence' })
     const c2 = await e.claim(t2.id)
     const url = (i: number, j: number) => {
       const head = `https://example.com/${i}/${j}/`
@@ -789,7 +788,7 @@ describe('大小', () => {
       [SUBMISSION_MAX_BYTES, true],
       [SUBMISSION_MAX_BYTES + 1, false],
     ] as const) {
-      const task = await e.create({ deliverable: 'edge' })
+      const task = await e.create({ playbook: 'edge' })
       const claimId = await e.claim(task.id)
       const spec = e.store.getTask(task.id)?.deliverable?.spec
       if (!spec) throw new Error('没有固定副本')

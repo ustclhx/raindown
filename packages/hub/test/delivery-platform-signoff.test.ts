@@ -7,6 +7,7 @@ import {
   type SignOffDecision,
   type SignOffQuestion,
 } from '@raindown/core'
+import { readPages, specPage } from './brain-pages.ts'
 import { deliveryEnv, type Env, type ResponseJson, WS } from './delivery-fixtures.ts'
 import { must, platformAnswerOf } from './ledger-helpers.ts'
 import { callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
@@ -59,6 +60,7 @@ async function claim(e: Env, n: number, id: string): Promise<string> {
   return r.body.data.claim.claim_id
 }
 async function send(e: Env, n: number, id: string, body: object): Promise<ResponseJson> {
+  readPages(e.store, id)
   const r = await e.roleCall(n, 'POST', `/v1/tasks/${id}/report`, body)
   if (r.status !== 200) throw new Error(r.text)
   return r.body.data.submission
@@ -244,8 +246,9 @@ describe('中枢取证', () => {
       join(e.home, 'config', 'sources', 'site.yaml'),
       `name: 站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${t.url()}\n  every_minutes: 5\n`,
     )
-    writeFileSync(
-      join(e.home, 'config', 'deliverables', 'probed.yaml'),
+    specPage(
+      { home: e.home, workspace: WS },
+      'probed',
       [
         'title: 测试约定',
         'fields:',
@@ -257,7 +260,7 @@ describe('中枢取证', () => {
       ].join('\n'),
     )
     t.hold()
-    const w = await waiting(e, { deliverable: 'probed', ...over })
+    const w = await waiting(e, { playbook: 'probed', ...over })
     const settle = async (n: number) => {
       code = n
       await t.waitRequests(1)

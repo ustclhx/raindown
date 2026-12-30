@@ -6,13 +6,19 @@ import { rulesConfigProblems } from './automation/config.ts'
 import { loadChannelsConfig } from './channels/config.ts'
 import { loadHubConfig } from './daemon/config.ts'
 import { checkDaemonPlists, LEGACY_DAEMON_LABELS, launchAgentsDirectory } from './daemon/plist.ts'
-import { listDeliverables } from './deliverables/load.ts'
 import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from './deliverables/secrets.ts'
+import {
+  autoStartChecks,
+  isRetiredRule,
+  retiredChecks,
+  retiredRuleCheck,
+} from './doctor-playbooks.ts'
 import { countLegacyProposals, scanBrain } from './entries.ts'
 import type { execCommand } from './git.ts'
 import { isRepoRoot } from './git.ts'
 import { type Env, GIT_REPOS, type RaindownHomeSource, raindownPaths } from './home.ts'
 import { loadInboxConfig } from './inbox/config.ts'
+import { EMPTY_KNOWLEDGE, knowledgeSnapshots } from './kb/knowledge.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
 import type { HubStatusData, WakeSecretsStatusData } from './ledger/protocol.ts'
 import { redactSecrets } from './ledger/redact.ts'
@@ -75,7 +81,7 @@ export interface DoctorOptions {
   meaningProblem?: () => Promise<MeaningProblem | null>
   /** 旧账本文件名检查，缺省为 core 的 `findLegacyLedgerFiles`（只读 `state/` 的文件名，不打开数据库）；测试可注入。 */
   legacyLedgerFiles?: (stateDir: string) => Promise<string[]>
-  /** 已登记密钥值的名单，用于检查交付约定里有没有写密钥；缺省没有登记值，只按高置信规则。 */
+  /** 已登记密钥值的名单，用于遮住旧设置文件名里的密钥。 */
   registeredSecrets?: RegisteredSecrets
   /**
    * 读中枢状态里只给本人的叫醒密钥诊断（add-bot-access D17）。缺省不读；CLI 的 doctor 经中枢读取，测试注入。
@@ -209,54 +215,6 @@ class BrokenRefs {
   }
 }
 
-/** 交付约定：逐个加载，坏文件报文件名与原因，好文件列为合法。 */
-function deliverableChecks(
-  home: string,
-  registeredSecrets: RegisteredSecrets,
-  broken: BrokenRefs,
-): DoctorCheck[] {
-  const { dir, entries } = listDeliverables(home, { registeredSecrets })
-  if (dir.state === 'unsafe') {
-    return [
-      {
-        id: 'deliverables.dir',
-        ok: false,
-        severity: 'error',
-        message: `交付约定目录不能用：${dir.reason}`,
-        hint: '约定目录必须是数据目录 config/ 下的普通文件夹；把它改回普通文件夹后再运行 raindown init',
-      },
-    ]
-  }
-  if (dir.state === 'missing') {
-    return [
-      {
-        id: 'deliverables.dir',
-        ok: false,
-        severity: 'warning',
-        message: '还没有交付约定（config/deliverables/ 不存在）',
-        hint: INIT_HINT,
-      },
-    ]
-  }
-  return entries.map((e, i) =>
-    e.ok
-      ? {
-          id: `deliverable.${e.name}`,
-          ok: true,
-          message: `交付约定 ${e.file}：合法（${e.title}）`,
-        }
-      : broken.root(`config/deliverables/${e.file}`, {
-          id: `deliverable.${e.name ?? `file-${i}`}`,
-          ok: false,
-          severity: 'error',
-          message: `交付约定 ${e.file} 有问题：${problemsText(e.problems)}`,
-          hint: e.problems.some((p) => p.message.includes('不是普通文件'))
-            ? '不要通过链接去编辑它指向的文件；请在约定目录里放一个普通文件'
-            : `修改 config/deliverables/${e.file} 后再检查；写错的约定不能用来新建任务`,
-        }),
-  )
-}
-
 /**
  * 角色（能领任务的身份，add-role-claims D2）：逐个加载 `config/principals/` 下的文件，坏文件报文件名与字段。
  */
@@ -308,9 +266,16 @@ async function principalChecks(
       hint: '把密钥从文件里拿掉，整条网址存进密钥库、改写成 secret://<路径>，或改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
     })
   }
-  // 自动化规则（add-observations-and-triage 第 4 节）：数据源、交付约定、项目现在还对不对。
-  // 规则写入时查过一次，之后数据源或约定可能被改；这里与执行时同一套检查。
+  // 自动化规则（add-observations-and-triage 第 4 节）：数据源、做法页、项目现在还对不对。
+  // 规则写入时查过一次，之后数据源或做法页可能被改；这里与执行时同一套检查。
   const workspaces = workspaceRefsSync(home)
+  const knowledge =
+    entries.length > 0
+      ? await knowledgeSnapshots(
+          raindownPaths(home).brain,
+          opts.env ? { env: opts.env } : {},
+        ).take()
+      : EMPTY_KNOWLEDGE
   for (const e of entries) {
     // 只在体检里补回写坏的项目引用，继续检查角色自身的规则，不能把它当成可用角色。
     let principal = e.ok ? e.principal : undefined
@@ -322,10 +287,19 @@ async function principalChecks(
       if (read.state === 'ok') principal = read.principal
     }
     if (!principal?.automation?.length) continue
-    const all = rulesConfigProblems(home, principal, principal.automation, workspaces)
     const file = `config/principals/${e.file}`
+    const found = rulesConfigProblems(principal, principal.automation, {
+      home,
+      knowledge,
+      workspaces,
+    })
+    const old = found.filter(isRetiredRule)
+    checks.push(...retiredRuleCheck(principal.id, file, principal.automation, old))
+    const all = found.filter((p) => !isRetiredRule(p))
+    const running = principal.automation.length - new Set(old.map((p) => p.path.split('.')[1])).size
+    if (running === 0 && all.length === 0) continue
     const hint =
-      '有问题的规则到点或数据变坏时不会建任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
+      '有问题的规则到点或数据变坏时不会建任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、做法页'
     const failure = (list: typeof all): DoctorCheck => ({
       id: `principal.${e.id}.automation`,
       ok: false,
@@ -356,7 +330,7 @@ async function principalChecks(
         ? {
             id: `principal.${e.id}.automation`,
             ok: true,
-            message: `角色 ${e.file} 的 ${principal.automation.length} 条自动化规则可以执行`,
+            message: `角色 ${e.file} 的 ${running} 条自动化规则可以执行`,
           }
         : failure(problems),
     )
@@ -634,7 +608,7 @@ export async function runDoctor(
     )
   }
 
-  checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS, broken))
+  checks.push(...retiredChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS))
   checks.push(...(await principalChecks(home, opts, broken)))
   if (legacyLedger.length === 0) checks.push(ledger.check)
 
@@ -733,6 +707,7 @@ export async function runDoctor(
   }
 
   checks.push(...(await checkWorkspaces(home, broken)))
+  if (gitTool.bin) checks.push(...(await autoStartChecks(home, { env })))
   checks.push(...(await configFileChecks(home, broken)))
   checks.push(...broken.settle())
 
@@ -773,7 +748,6 @@ export async function runDoctor(
     (c.hint === INIT_HINT ||
       c.id.startsWith('gitleaks-config.') ||
       c.id === 'state.untracked' ||
-      c.id === 'deliverables.dir' ||
       c.id === 'brain.reserved-names')
   const adjusted =
     legacyLedger.length > 0
@@ -799,7 +773,7 @@ export async function runDoctor(
 
 /**
  * 其余配置文件（`hub.yaml`、`inbox.yaml`、`channels.yaml`、`sources/`）写错时报出文件、字段和怎么改；写对了不占行。
- * 角色、项目、交付约定各有自己的检查。
+ * 角色、项目各有自己的检查。
  */
 async function configFileChecks(home: string, broken: BrokenRefs): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = []

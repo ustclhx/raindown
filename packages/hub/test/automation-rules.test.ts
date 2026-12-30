@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { loadPrincipal, localDate, snapshotOf, subjectKey } from '@raindown/core'
 import { JUDGE_FAILED_NOTE } from '../src/automation/index.ts'
 import { createDeliveryService } from '../src/delivery/service.ts'
@@ -16,6 +14,7 @@ import {
   triageRule,
   WS,
 } from './automation-fixtures.ts'
+import { readPages, specPage, staleNote } from './brain-pages.ts'
 import { must, platformAnswerOf, testApprovalUrl } from './ledger-helpers.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 
@@ -344,12 +343,17 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
         triageRule({
           if: { check: 'consecutive_failures', n: 1 },
           per_day: 5,
-          // 分诊约定自带人工确认，不会自动完成；换成只查必填项的通用约定。
+          // 分诊约定自带人工确认，不会自动完成；换成一页只查必填项的做法。
           // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
-          then: { open: 'triage', goal: '看一下 {source}', deliverable: 'general' },
+          then: { open: 'triage', goal: '看一下 {source}', playbook: 'plain' },
         }),
       ],
     })
+    specPage(
+      { home: e.home, workspace: WS },
+      'plain',
+      'fields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n',
+    )
     const delivery = createDeliveryService({
       approvalUrl: testApprovalUrl,
       entry: null,
@@ -400,12 +404,13 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
           if: { check: 'consecutive_failures', n: 1 },
           per_day: 5,
           // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
-          then: { open: 'triage', goal: '看一下 {source}', deliverable: 'signed' },
+          then: { open: 'triage', goal: '看一下 {source}', playbook: 'signed' },
         }),
       ],
     })
-    writeFileSync(
-      join(e.home, 'config', 'deliverables', 'signed.yaml'),
+    specPage(
+      { home: e.home, workspace: WS },
+      'signed',
       'title: 要签收\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: human_confirm }\n',
     )
     const delivery = createDeliveryService({
@@ -427,6 +432,7 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
     await e.put([fail()])
     const [t1] = e.tasks() as [string]
     const { claim } = must(delivery.claimTask(t1, {}, role))
+    readPages(e.ledger, t1, e.clock.t)
     must(
       await delivery.report(
         t1,
@@ -686,7 +692,7 @@ describe('定时规则', () => {
   const morning = {
     id: 'morning',
     when: { on: 'schedule', daily_at: '09:00', workspace: WS },
-    if: { check: 'always' },
+    if: { check: 'knowledge_signals' },
     // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
     then: { open: 'task', goal: '整理昨天的情况' },
   }
@@ -695,6 +701,7 @@ describe('定时规则', () => {
     const e = await setup({ rules: [morning] })
     const fire = e.auto.rules.read().find((r) => r.id === `auto:${ROLE}:morning`)
     if (!fire) throw new Error('没有登记')
+    staleNote(e.home, 'old', WS)
     e.setRules([{ ...morning, when: { ...morning.when, daily_at: '11:00' } }])
     await fire.onFire(new Date(T0), false)
     expect(e.tasks()).toHaveLength(0)
@@ -709,6 +716,7 @@ describe('定时规则', () => {
     ])
     const fire = rules.find((r) => r.id === `auto:${ROLE}:morning`)
     if (!fire) throw new Error('没有登记')
+    staleNote(e.home, 'old', WS)
     const planned = new Date(T0)
     await fire.onFire(planned, false)
     expect(e.tasks().length).toBe(1)
@@ -723,6 +731,7 @@ describe('定时规则', () => {
       '整理昨天的情况',
     ])
     // 第二天到点：前一张还没结束，不写账本。
+    staleNote(e.home, 'older', WS)
     const seq = e.ledger.seq()
     nextDay(e)
     await fire.onFire(new Date(e.clock.t), false)
@@ -741,6 +750,7 @@ describe('定时规则', () => {
   test('定时规则到点现读规则：只改了目标，开出的任务用新目标；规则删了就不开', async () => {
     const e = await setup({ rules: [morning] })
     const fire = e.auto.rules.read().find((r) => r.id === `auto:${ROLE}:morning`)
+    staleNote(e.home, 'old', WS)
     // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
     e.setRules([{ ...morning, then: { open: 'task', goal: '整理新的情况' } }])
     await fire?.onFire(new Date(T0), false)
@@ -748,6 +758,7 @@ describe('定时规则', () => {
       '整理新的情况',
     )
     e.close(e.tasks()[0] as string)
+    staleNote(e.home, 'older', WS)
     e.setRules([])
     const seq = e.ledger.seq()
     await fire?.onFire(new Date(T0 + MIN), false)

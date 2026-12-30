@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { openDatabase, raindownPaths } from '@raindown/core'
+import { builtinDeliverable, openDatabase, raindownPaths } from '@raindown/core'
+import { stringify } from 'yaml'
 import type { ReviewTrigger } from '../src/automation/review.ts'
 import { askedSeq } from './asked-seq.ts'
+import { specPage } from './brain-pages.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
@@ -296,6 +298,14 @@ async function reviewed(env: Env, o: Record<string, unknown> = {}) {
   return { t, s, r: r.id }
 }
 
+/** 和自带的审查约定要求一样的一页做法。 */
+const reviewPage = (env: Env) =>
+  specPage(
+    { home: env.h.home, workspace: WS },
+    'review',
+    stringify(builtinDeliverable('review').spec),
+  )
+
 describe('审查任务交了就结束', () => {
   test('交了就结束：同一批写结果单、检查、自动结束；done、没有签收；收件箱不变；网络重交返回原回执、账本不变', async () => {
     const env = await start()
@@ -381,11 +391,13 @@ describe('审查任务交了就结束', () => {
     expect(closed.length).toBe(1)
   })
 
-  test('分诊任务、约定名叫 review 的普通任务都不自动结束：停在等你签收', async () => {
+  test('分诊任务、产出也叫 review 的普通任务都不自动结束：停在等你签收', async () => {
     const env = await start()
-    // 只是约定名叫 review 的普通任务（不是自动化开的）。
-    const plain = await env.create({ deliverable: 'review', assignee: 'aa' })
+    // 只是产出也叫 review 的普通任务（不是自动化开的）。
+    reviewPage(env)
+    const plain = await env.create({ playbook: 'review', assignee: 'aa' })
     const c = await env.claim(plain, AA)
+    await env.h.call('POST', '/v1/kb/get', roleSecret(AA), { id: 'skills/review', task: plain })
     const sent = await env.report(plain, AA, reviewSheet(c.body.data.claim.claim_id))
     expect(sent.status).toBe(200)
     expect((await taskOf(env, plain)).status).toBe('verifying')
@@ -393,7 +405,6 @@ describe('审查任务交了就结束', () => {
     const { mkdirSync, writeFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { raindownPaths } = await import('@raindown/core')
-    const { stringify } = await import('yaml')
     mkdirSync(join(raindownPaths(env.h.home).config, 'sources'), { recursive: true })
     writeFileSync(
       join(raindownPaths(env.h.home).config, 'sources', 'site.yaml'),
@@ -845,8 +856,9 @@ describe('原任务页与审查任务页', () => {
     expect(sent.body.data.submission).toMatchObject({ state: 'auto_closed', waiting: null })
     expect(JSON.stringify(sent.body)).not.toContain('needs_human')
     await noSignOff()
-    // 手动用同一份约定建的普通任务：仍要使用者看。
-    const manual = await env.create({ deliverable: 'review', owner_sign_off: false })
+    // 手动建一张要求相同的普通任务：仍要使用者看。
+    reviewPage(env)
+    const manual = await env.create({ playbook: 'review', owner_sign_off: false })
     const manualShown = cliShow((await env.user('GET', `/v1/tasks/${manual}`)).body.data)
     expect(manualShown).toContain('要你签收（交付约定里有人工确认）')
     expect((await get(`/ui/tasks/${manual}`)).text).toContain('要你签收（这类活都要你签收）')

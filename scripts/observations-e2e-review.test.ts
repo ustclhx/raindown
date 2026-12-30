@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
 import { askedSeq } from '../packages/hub/test/asked-seq.ts'
+import { specPage } from '../packages/hub/test/brain-pages.ts'
 import {
   addRole,
   claim,
@@ -34,6 +35,12 @@ const reviewRule = (id: string, names: string[]) =>
   ].join('\n')
 
 const GENERAL = { output: '见共享文档第三节' }
+const CHECK_NOTE = `fields:
+  - { name: conclusion, label: 结论, type: text }
+  - { name: comments, label: 说明, type: text }
+checks:
+  - { checker: required_fields, params: { fields: [conclusion] } }
+`
 const REVIEW_OK = { conclusion: '没发现问题', comments: '看了产出和证据' }
 
 /** 一个审查场景的世界：做事的 aa、审 general 的 reviewer，可选再加一名审查者。 */
@@ -59,7 +66,7 @@ async function reviewWorld(
       '--workspace',
       WS,
       '--automation-file',
-      tempFile(w, 'r2-rules.yaml', reviewRule('second', ['review'])),
+      tempFile(w, 'r2-rules.yaml', reviewRule('second', ['review', 'check-note'])),
     ])
   return { aa: aa.token, reviewer: reviewer.token }
 }
@@ -68,13 +75,14 @@ async function reviewWorld(
 async function delivered(
   w: World,
   aa: string,
-  deliverable = 'general',
+  playbook?: string,
   fields: Record<string, unknown> = GENERAL,
 ) {
-  const t = await newTask(w, { goal: `交一份 ${deliverable}`, deliverable, assignee: 'aa' })
+  const t = await newTask(w, { goal: '交一份', assignee: 'aa', ...(playbook && { playbook }) })
   expect(t.status).toBe(201)
   const c = await claim(w, t.id, aa)
   expect(c.status).toBe(200)
+  if (playbook) await w.api('POST', '/v1/kb/get', { id: `skills/${playbook}`, task: t.id }, aa)
   const before = await w.seq()
   const r = await report(
     w,
@@ -97,7 +105,7 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
     await w?.close()
   }, 60_000)
 
-  test('aa 交 general → reviewer 1 张审查；reviewer 交"没发现问题"：同批自动结束、不签收、"等你"与收件箱不变、原任务逐条不变、r2 没有二跳审查；正向对照：签收原任务出现 task.accepted，r2 对普通 review 任务开审查', async () => {
+  test('aa 交 general → reviewer 1 张审查；reviewer 交"没发现问题"：同批自动结束、不签收、"等你"与收件箱不变、原任务逐条不变、r2 没有二跳审查；正向对照：签收原任务出现 task.accepted，r2 对别的任务开审查', async () => {
     w = await createWorld(local(2031, 6, 2, 10))
     const s = await reviewWorld(w, { r2: true })
     const T = await delivered(w, s.aa)
@@ -184,8 +192,9 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
       0,
       false,
     ])
-    // 正向对照 2：r2 对一份普通 review 约定任务的结果单会开审查。
-    const T2 = await delivered(w, s.aa, 'review', REVIEW_OK)
+    // 正向对照 2：r2 对另一种不是审查任务的结果单会开审查。
+    specPage({ home: w.home, workspace: WS }, 'check-note', CHECK_NOTE)
+    const T2 = await delivered(w, s.aa, 'check-note', REVIEW_OK)
     expect(T2.reviews.map((e) => e.payload.automation?.role)).toEqual(['r2'])
     expect(noModelCalls(w)).toBe(true)
     await w.stop()

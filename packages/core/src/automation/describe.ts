@@ -1,4 +1,5 @@
-import { type AutomationRule, ruleDeliverable } from './schema.ts'
+import type { PlaybookEvery } from '../flows/steps.ts'
+import { type AutomationRule, RULE_DEFAULT_DELIVERABLE } from './schema.ts'
 
 /**
  * 规则的三句话（add-observations-and-triage D9、D18）：什么时候、满足什么、做什么。命令行与网页角色页共用。
@@ -20,6 +21,20 @@ const OP_TEXT = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于'
 export const RULE_FIXED_LIMITS =
   '同一件事没处理完不会重复建；自动建的任务和角色写的数据不会再触发规则，也不会因为自己交的结果而触发。'
 
+/** 几点开始；定时规则和做法页的 `every` 同一种说法。 */
+export function scheduleText(
+  w: PlaybookEvery | Extract<AutomationRule['when'], { on: 'schedule' }>,
+): string {
+  if ('every_minutes' in w && w.every_minutes !== undefined)
+    return w.every_minutes % 60 === 0
+      ? `每 ${w.every_minutes / 60} 小时`
+      : `每 ${w.every_minutes} 分钟`
+  if ('daily_at' in w && w.daily_at !== undefined) return `每天 ${w.daily_at}`
+  if ('weekly' in w && w.weekly !== undefined)
+    return `每${WEEKDAY_TEXT[w.weekly.day]} ${w.weekly.at}`
+  return '定时'
+}
+
 export function ruleWhenText(rule: AutomationRule): string {
   const w = rule.when
   switch (w.on) {
@@ -28,16 +43,7 @@ export function ruleWhenText(rule: AutomationRule): string {
     case 'delivered':
       return '有人交了结果单时'
     case 'schedule':
-      if (w.every_minutes !== undefined) {
-        return w.every_minutes % 60 === 0
-          ? `每 ${w.every_minutes / 60} 小时（在项目 ${w.workspace}）`
-          : `每 ${w.every_minutes} 分钟（在项目 ${w.workspace}）`
-      }
-      if (w.daily_at !== undefined) return `每天 ${w.daily_at}（在项目 ${w.workspace}）`
-      if (w.weekly !== undefined) {
-        return `每${WEEKDAY_TEXT[w.weekly.day]} ${w.weekly.at}（在项目 ${w.workspace}）`
-      }
-      return `定时（在项目 ${w.workspace}）`
+      return `${scheduleText(w)}（在项目 ${w.workspace}）`
   }
 }
 
@@ -62,7 +68,7 @@ export function ruleIfText(
     case 'knowledge_signals':
       return '有新的知识线索（搜不到、被退回、报上来的问题这类）'
     case 'always':
-      return '没有额外条件'
+      return '总是'
   }
 }
 
@@ -72,7 +78,12 @@ export function ruleThenText(
   rule: AutomationRule,
   titleOf: (name: string) => string = (n) => n,
 ): string {
-  return `建一张只读的${OPEN_TEXT[rule.then.open]}（交付约定：${titleOf(ruleDeliverable(rule))}）：${rule.then.goal}`
+  const { open, playbook, goal } = rule.then
+  const by =
+    playbook === undefined
+      ? `交付约定：${titleOf(RULE_DEFAULT_DELIVERABLE[open])}`
+      : `做法：${playbook}`
+  return `建一张只读的${OPEN_TEXT[open]}（${by}）：${goal}`
 }
 
 /** 一条规则的三句话加每天上限，一行（命令行用）。 */

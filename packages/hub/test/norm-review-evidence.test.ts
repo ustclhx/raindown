@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { taskShowOp } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
+import { readPages, specPage } from './brain-pages.ts'
 import { type Env, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { DOER, EDITOR, normBench } from './norm-review-fixtures.ts'
@@ -38,8 +39,9 @@ async function sent() {
     join(config, 'sources', 'site.yaml'),
     `name: 站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${t.url()}\n  every_minutes: 5\n`,
   )
-  writeFileSync(
-    join(config, 'deliverables', 'probed.yaml'),
+  specPage(
+    { home: b.e.home, workspace: WS },
+    'probed',
     `title: 测试约定
 fields:
   - { name: output, label: 产出, type: text }
@@ -49,7 +51,7 @@ checks:
 `,
   )
   t.hold()
-  const { task, receipt } = await b.sent({ deliverable: 'probed' })
+  const { task, receipt } = await b.sent({ playbook: 'probed' })
   await t.waitRequests(1)
   return {
     ...b,
@@ -137,7 +139,9 @@ describe('取证还挂着，结论已经是等使用者：不再算工作中', (
     const b = await sent()
     for (const version of ['第二版', '第三版']) {
       b.must(await b.judge(EDITOR, b.open(b.task).editor as string, [UNMET]))
-      b.must(await b.submit(DOER, b.task, await b.claim(DOER, b.task), version))
+      const claim = await b.claim(DOER, b.task)
+      readPages(b.e.store, b.task)
+      b.must(await b.submit(DOER, b.task, claim, version))
     }
     b.must(await b.judge(EDITOR, b.open(b.task).editor as string, [UNMET]))
     expect([b.status(b.task), await b.stage(b.task)]).toEqual(['verifying', 'waiting-human-review'])
@@ -168,7 +172,9 @@ describe('取证还挂着，结论已经是等使用者：不再算工作中', (
         { actor: 'user' },
       ),
     )
-    const r = b.must(await b.submit(DOER, id, await b.claim(DOER, id)))
+    const claim = await b.claim(DOER, id)
+    readPages(b.e.store, id)
+    const r = b.must(await b.submit(DOER, id, claim))
     expect([r.submission.waiting, await b.stage(id)]).toEqual(['owner', 'waiting-human-review'])
   })
 })

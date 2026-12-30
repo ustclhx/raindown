@@ -348,7 +348,7 @@ export function mountTaskPages(
       registeredSecrets: deps.registeredSecrets,
     })
     const deliverables = listed.entries.flatMap((e) =>
-      e.ok
+      e.name === 'general'
         ? [
             {
               name: e.name,
@@ -401,8 +401,8 @@ export function mountTaskPages(
       skills: hideDeep(skills),
       deliverables: hideDeep(deliverables),
       deliverables_unread: {
-        files: listed.entries.flatMap((e) => (e.ok ? [] : [hide(e.file)])),
-        all: listed.dir.state !== 'ok' && listed.dir.state !== 'missing',
+        files: [],
+        all: false,
       },
       assignees: hideDeep(assignees),
       roles_unread: unread,
@@ -1324,7 +1324,7 @@ export function mountTaskPages(
       {
         workspace: values.workspace,
         goal: values.goal,
-        ...(playbook === null ? { deliverable: values.deliverable } : { playbook }),
+        ...(playbook === null ? {} : { playbook }),
         ...(context.length > 0 ? { context } : {}),
         ...(values.parent ? { parent: values.parent } : {}),
         // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。

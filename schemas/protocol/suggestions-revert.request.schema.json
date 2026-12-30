@@ -17,6 +17,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "impact": {
+          "description": "详情里 revert_impact.seen，没有就不带；影响变了返回 impact_changed",
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
         }
       },
       "required": [
@@ -31,6 +36,11 @@
           "type": "boolean",
           "const": true,
           "description": "接着恢复上次没恢复完的文件，判断不变"
+        },
+        "impact": {
+          "description": "详情里 revert_impact.seen，没有就不带；影响变了返回 impact_changed",
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
         }
       },
       "required": [

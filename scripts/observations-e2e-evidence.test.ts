@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { raindownPaths } from '../packages/core/src/index.ts'
+import { specPage } from '../packages/hub/test/brain-pages.ts'
 import { startTarget } from '../packages/hub/test/probe-target.ts'
 import { BUN } from './bot-access-e2e-fixtures.ts'
 import {
@@ -79,7 +79,6 @@ describe('补充 B：中枢取证', () => {
     w = await createWorld(local(2031, 8, 1, 10))
     ts = await holdingTarget()
     await w.start()
-    const config = raindownPaths(w.home).config
     // 计划探测每天 00:00 一次，测试全程在 10 点之后、不跨零点：没有同一时刻的计划探测。
     for (const [id, extra] of [
       ['site', []],
@@ -102,8 +101,8 @@ describe('补充 B：中枢取证', () => {
       ])
       expect(r.code).toBe(0)
     }
-    writeFileSync(join(config, 'deliverables', 'probe-check.yaml'), deliverable('site'))
-    writeFileSync(join(config, 'deliverables', 'probe-key.yaml'), deliverable('site-key'))
+    specPage({ home: w.home, workspace: WS }, 'probe-check', deliverable('site'))
+    specPage({ home: w.home, workspace: WS }, 'probe-key', deliverable('site-key'))
     const aa = await addRole(w, 'aa', ['--kind', 'automated', '--workspace', WS])
     // 一条盯着 site 的分诊规则：取证不该触发它（最后有正向对照）。
     await addRole(w, 'triage-bot', [
@@ -137,11 +136,12 @@ describe('补充 B：中枢取证', () => {
       let task = id
       let c = claimId
       if (!task) {
-        const t = await newTask(w, { goal: '修好官网', deliverable: name, assignee: 'aa' })
+        const t = await newTask(w, { goal: '修好官网', playbook: name, assignee: 'aa' })
         expect(t.status).toBe(201)
         task = t.id
         const got = await claim(w, task, aa.token)
         c = got.claimId
+        await w.api('POST', '/v1/kb/get', { id: `skills/${name}`, task }, aa.token)
       }
       const r = await report(
         w,
