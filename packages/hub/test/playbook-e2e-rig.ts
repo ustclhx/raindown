@@ -131,6 +131,7 @@ export async function e2eHub(o: {
 
   return {
     home,
+    people,
     clock,
     rx,
     events,

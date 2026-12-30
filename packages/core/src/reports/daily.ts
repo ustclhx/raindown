@@ -706,8 +706,17 @@ export const REPORT_EVERY_HEADING = '到点自己开始的做法：'
 /** 自己开始的做法里不正常的，一页一种情况一句；没有为空。`project` 是项目的叫法。 */
 export function reportEveryLines(
   r: DailyReport,
-  project: (workspace: string) => string = (w) => w,
+  o: {
+    project?: (workspace: string) => string
+    /** 做法页的标题，按文件名；没有的写文件名。 */
+    pages?: ReadonlyMap<string, string>
+  } = {},
 ): string[] {
+  const project = o.project ?? ((w: string) => w)
+  const named = (page: string) => {
+    const title = o.pages?.get(page)
+    return title === undefined ? ` ${page}` : `“${title}”`
+  }
   const at = (planned: string) =>
     planned.startsWith(r.date) ? planned.slice(11) : planned.replace('T', ' ')
   const lines = (r.every?.rows ?? []).map((e) => {
@@ -716,7 +725,7 @@ export function reportEveryLines(
       e.count === 1
         ? `${times} 那次`
         : `${e.count} 次（${e.count > e.planned.length ? '最近是 ' : ''}${times}）`
-    return `${project(e.workspace)} 的 ${e.page}：${when}${EVERY_TEXT[e.state]}，${e.why.replace(/。$/, '')}。`
+    return `${project(e.workspace)} 的${named(e.page)}：${when}${EVERY_TEXT[e.state]}，${e.why.replace(/。$/, '')}。`
   })
   const more = r.every?.more ?? 0
   return more > 0 ? [...lines, `还有 ${more} 次没列出，到项目页看。`] : lines
@@ -1076,6 +1085,7 @@ export function renderDailyReport(
     titles?: ReadonlyMap<string, string>
     questions?: ReadonlyMap<string, ReportTaskQuestion>
     changes?: ReadonlyMap<string, ReportKnowledgeChange>
+    pages?: ReadonlyMap<string, string>
   } = {},
 ): string {
   const head = reportHeadline(r, o)
@@ -1087,7 +1097,7 @@ export function renderDailyReport(
   }
   if (r.insufficient && !r.sources.some((s) => s.insufficient))
     lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
-  const every = reportEveryLines(r)
+  const every = reportEveryLines(r, o)
   if (every.length > 0) lines.push('', REPORT_EVERY_HEADING, ...every.map((x) => `- ${x}`))
   lines.push('', ...reportTailLines(r, o.titles, o.questions))
   const knowledge = reportKnowledgeLine(r)

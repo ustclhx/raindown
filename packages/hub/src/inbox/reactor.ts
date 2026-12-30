@@ -846,18 +846,24 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       const { workspace, item_id, source_seq, source_ref, title } = w
       const same = mine.filter((i) => i.source_ref === source_ref)
       const open = same.find((i) => i.state === 'open')
-      const body = clipText(w.body, INBOX_BODY_MAX)
+      const [shown, body] = [clipText(title, INBOX_TITLE_MAX), clipText(w.body, INBOX_BODY_MAX)]
       if (open !== undefined)
         return open.body === body
           ? []
-          : [{ type: 'inbox.item_updated', workspace, payload: { item_id: open.id, body } }]
+          : [
+              {
+                type: 'inbox.item_updated',
+                workspace,
+                payload: { item_id: open.id, title: shown, body },
+              },
+            ]
       if (same.some((i) => shownUntil(i.id) > source_seq)) return []
       return [
         inboxItemCreated(ledger, {
           workspace,
           payload: {
             ...{ item_id, source_seq, source_ref, body, source: 'flow', actions: [] },
-            title: clipText(title, INBOX_TITLE_MAX),
+            title: shown,
           },
         }),
       ]

@@ -1,4 +1,5 @@
 import { expect, setDefaultTimeout, test } from 'bun:test'
+import { registerKnownSecrets } from '@raindown/core'
 import { type FlowHub, HOUR, wakeQuiet } from './flow-hub-fixtures.ts'
 import { pageText, setPosts } from './flow-page-fixtures.ts'
 import {
@@ -61,7 +62,7 @@ test('上一次还没走完：11 点、12 点都没开新的，收件箱仍只�
   b.clock.time = local('2026-12-28T09:59')
   await b.until('2026-12-28T10:01')
   const [first] = await open(b)
-  expect(first?.title).toBe(`[${APP}] 该自己开始的没开成：${PAGE}`)
+  expect(first?.title).toBe(`[${APP}] 该自己开始的没开成：${daily().description}`)
   expect(first?.body).toContain('2026-12-28 10:00 那次没开成：上一次还没走完。不会自动补开。')
   b.clock.time = local('2026-12-28T10:59')
   await b.until('2026-12-28T11:01')
@@ -302,6 +303,66 @@ test('收起的时候新的一次还没写上去：收起的是旧的，新的�
   const now = await open(b)
   expect(now).toHaveLength(1)
   expect(now[0]?.body).toContain('10:00')
+})
+
+test('提醒的标题写做法叫什么：改了名字的跟着改，写坏了的照样写，还是同一条', async () => {
+  const b = await opened({}, { every_minutes: 60 })
+  await b.down('2026-12-28T09:30')
+  const [one] = await open(b)
+  const titled = (name: string) => `[${APP}] 该自己开始的没开成：${name}`
+  expect(one?.title).toBe(titled('测试用的做法'))
+
+  const renamed = { ...daily({ every_minutes: 60 }), description: '每小时看一遍注册' }
+  await b.down('2026-12-28T10:30', () =>
+    savePageAt(b.home, PAGE, pageText(renamed), local('2026-12-28T09:40')),
+  )
+  const [two] = await open(b)
+  expect(two?.id).toBe(one?.id as string)
+  expect(two?.title).toBe(titled('每小时看一遍注册'))
+  expect(two?.body).toContain('10:00')
+
+  // 写坏了，标题还读得到。
+  await savePageAt(b.home, PAGE, broken(renamed), local('2026-12-28T10:40'))
+  b.clock.time = local('2026-12-28T10:59')
+  await b.until('2026-12-28T11:01')
+  const [three] = await open(b)
+  expect([three?.id, three?.title]).toEqual([one?.id as string, titled('每小时看一遍注册')])
+  expect(three?.body).toContain('11:00')
+})
+
+test('标题一次也没读到过的，写文件名', async () => {
+  const b = await opened()
+  must(
+    b.h.runtime.recordMissed({
+      ...{ workspace: APP, page: 'gone-page', planned: '2026-12-28T07:00' },
+      reason: 'page_or_post',
+    }),
+  )
+  expect((await open(b)).map((i) => i.title)).toEqual([`[${APP}] 该自己开始的没开成：gone-page`])
+})
+
+test('标题里有登记过的密钥值：提醒和日报都遮掉，截短的地方也不露半截', async () => {
+  const value = 'plain-words-kept-as-a-value'
+  const forget = registerKnownSecrets((text) => text.replaceAll(value, '[secret:demo]'))
+  try {
+    const b = await opened()
+    const page = {
+      ...daily(),
+      description: `每天早上打开后台，把昨天的注册和付费都看一遍 ${value}`,
+    }
+    await savePageAt(b.home, PAGE, pageText(page), local('2026-12-28T08:10'))
+    await b.down('2026-12-28T10:00')
+    const [item] = await open(b)
+    b.clock.time = local('2026-12-29T08:30')
+    await b.h.reports.fire(b.clock.time)
+    const shown = await b.h.reports.playbookTitles(b.h.reports.latest())
+    for (const title of [item?.title, shown[PAGE]]) {
+      expect(title).toContain('把昨天的注册和付费都看一遍')
+      expect(title).not.toContain(value.slice(0, 6))
+    }
+  } finally {
+    forget()
+  }
 })
 
 test('停机时在计划的同一秒里改过：说不准先后，写无法确认', async () => {

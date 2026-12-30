@@ -59,7 +59,7 @@ export interface FlowSchedule {
 
 export interface FlowScheduleOptions {
   ledger: Pick<LedgerStore, 'lastPlanned' | 'subscribe'>
-  runtime: Pick<FlowRuntime, 'startRun' | 'recordMissed'>
+  runtime: Pick<FlowRuntime, 'startRun' | 'recordMissed' | 'titles'>
   scheduler: Pick<Scheduler, 'setInternalRules'>
   knowledge: KnowledgeSnapshots
   home: string
@@ -171,6 +171,7 @@ export function createFlowSchedule(o: FlowScheduleOptions): FlowSchedule {
     )
     if (open.length > 0) {
       const snap = await o.knowledge.take()
+      runtime.titles.see(snap)
       for (const { workspace, page, auto } of open) {
         const one = await readPage(snap, workspace, page, auto)
         if (one !== null) all.set(keyOf(workspace, page), one)

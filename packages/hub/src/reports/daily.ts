@@ -98,7 +98,7 @@ export interface DailyReportsOptions {
   /** 工作流：在等本人的，一次运行算一件；不给时没有这一项。 */
   flows?: Pick<FlowService, 'waitingRuns'>
   /** 自己开始的做法里没开成的、没按预期走完的；不给时没有这一项。 */
-  every?: Pick<FlowRuntime, 'everyTrouble'>
+  every?: Pick<FlowRuntime, 'everyTrouble' | 'titles'>
   /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
   registeredSecrets?: RegisteredSecrets
   /** 自动写入还没试完的知识修改：条目与待批条数都先不算（add-knowledge-evolution D6）。 */
@@ -125,6 +125,8 @@ export interface DailyReports {
   taskQuestions(report: DailyReport | null): Record<string, ReportTaskQuestion>
   /** 日报里自动生效的知识修改：标题与谁提的，同样现取（add-knowledge-evolution D9）。 */
   knowledgeChanges(report: DailyReport | null): Promise<Record<string, ReportKnowledgeChange>>
+  /** 日报里自己开始的做法的标题，按页的文件名，同样现取；读不到的不写。 */
+  playbookTitles(report: DailyReport | null): Promise<Record<string, string>>
   /** 关账本前等已触发的日报完成。 */
   drain(): Promise<void>
 }
@@ -514,7 +516,11 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
-  function itemBody(c: ReturnType<typeof compose>, max: number): string {
+  function itemBody(
+    c: ReturnType<typeof compose>,
+    pages: ReadonlyMap<string, string>,
+    max: number,
+  ): string {
     // 成效只在所有原有段落之后追加一次，避免挤掉任务和巡检内容。bot 的存档只写有几个要看一眼（会推送出去），
     // 放在日报前面：正文太长时从后面截。
     const { outcomes: _outcomes, bots: _bots, progress: _progress, ...r } = c.report
@@ -539,7 +545,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)
     const link = `详细内容：raindown report show --date ${r.date}，或网页日报页 /ui/reports/${r.date}`
-    const header = [link, ...notices, renderDailyReport(r)].join('\n\n')
+    const header = [link, ...notices, renderDailyReport(r, { pages })].join('\n\n')
     const limit = max - reserve
     const base =
       header.length <= limit ? header : `${header.slice(0, header.lastIndexOf('\n', limit - 2))}\n…`
@@ -601,6 +607,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     }
     if (ledger.dailyReport(w.date)) return false
     const inputs = await prepare(w, botsSince(w), progressSince(w))
+    const titleOf = await o.every?.titles.fresh()
     const prepared = await prepareOutcomes({
       ledger,
       now: batchNow,
@@ -632,7 +639,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
               INBOX_TITLE_MAX,
             ),
             body: reportItemOutcomes(
-              (max) => itemBody(c, max),
+              (max) => itemBody(c, new Map(titlesIn(report, titleOf)), max),
               REPORT_OUTCOMES_HEADING,
               outcomes.judged,
               w.date,
@@ -662,6 +669,18 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     }
     return true
   }
+
+  /** 日报里写到的几页各叫什么；读不到的不在里面。 */
+  const titlesIn = (
+    report: DailyReport | null,
+    titleOf: ((page: string) => string | undefined) | undefined,
+  ): [string, string][] =>
+    [...new Set((report?.every?.rows ?? []).map((e) => e.page))].flatMap((page) => {
+      const title = titleOf?.(page)
+      return title === undefined
+        ? []
+        : [[page, shownLine(title, Number.POSITIVE_INFINITY, hide)] as [string, string]]
+    })
 
   return {
     fire(planned) {
@@ -713,6 +732,10 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           ]
         }),
       ),
+    async playbookTitles(report) {
+      if (report?.every === undefined) return {}
+      return Object.fromEntries(titlesIn(report, await o.every?.titles.fresh()))
+    },
     async knowledgeChanges(report) {
       const ids = report?.knowledge?.auto?.applied.suggestions ?? []
       if (ids.length === 0) return {}

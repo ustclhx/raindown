@@ -113,7 +113,11 @@ export function scheduleBench(workspaces: readonly string[] = [APP, OTHER]) {
       })
       schedule = createFlowSchedule({
         ledger: h.store,
-        runtime: { recordMissed: h.runtime.recordMissed, startRun: counted(h) },
+        runtime: {
+          recordMissed: h.runtime.recordMissed,
+          startRun: counted(h),
+          titles: h.runtime.titles,
+        },
         scheduler,
         knowledge,
         home: h.home,

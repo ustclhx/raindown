@@ -83,6 +83,7 @@ import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
 import { type FlowMissedItem, missedItem, missedWhy } from './missed.ts'
 import { inOrder } from './order.ts'
+import { type PageTitles, pageTitles } from './page-titles.ts'
 import { stillPlanned } from './planned.ts'
 import type {
   FlowRunRow,
@@ -160,6 +161,8 @@ export interface FlowRuntime {
   everyTrouble(day: { date: string; from: number; to: number; now: number }): ReportEveryEntry[]
   /** 没开成、之后也没开始过的，每个项目的每一页一条。 */
   missed(): FlowMissedItem[]
+  /** 各页的标题，写给本人看的提醒和日报用。 */
+  titles: PageTitles
   /** 正在跑的几次。 */
   running(): string[]
   /** 这次运行里在等人来的几份，叫谁由通知那边定；结束了是空的。 */
@@ -233,6 +236,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const { ledger, home } = o
   const now = o.now ?? Date.now
   const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
+  const titles = pageTitles(knowledge)
 
   // ---------- 此刻的事实 ----------
 
@@ -1174,7 +1178,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     inbox,
     unexpected,
     everyTrouble,
-    missed: () => ledger.openMissed().map(missedItem),
+    missed: () => ledger.openMissed().map((e) => missedItem(e, titles.of(e.payload.page))),
+    titles,
     running: () => running().map((r) => r.run_id),
     waiting,
   }
