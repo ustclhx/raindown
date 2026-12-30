@@ -23,7 +23,7 @@ const MIN = 60_000
 const RETIRED = [
   'retired.deliverables',
   'retired.entry.ws/demo',
-  'retired.flows',
+  'retired.flows.ws/demo',
   'retired.rule.helper.always',
   'retired.rule.helper.deliverable',
 ]
@@ -35,7 +35,7 @@ test('体检列出每一处旧设置，写着是哪个文件、哪条规则；�
   o = await openOldHome('before-playbook', new Date(2026, 11, 21, 14, 59))
   expect(await retired()).toEqual(RETIRED)
   const { text } = await o.doctor()
-  for (const what of ['demo/make-and-check.yaml', 'long-text.yaml', 'morning', 'site-long'])
+  for (const what of ['make-and-check.yaml', 'long-text.yaml', 'morning', 'site-long'])
     expect(text).toContain(what)
   // 照常的那条规则不算在里面。
   expect(text).not.toContain('site-down')

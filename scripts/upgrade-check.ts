@@ -347,7 +347,7 @@ try {
   check('体检列出每一处旧设置', retired.toSorted(), [
     'retired.deliverables',
     'retired.entry.ws/demo',
-    'retired.flows',
+    'retired.flows.ws/demo',
     'retired.rule.helper.always',
     'retired.rule.helper.deliverable',
   ])

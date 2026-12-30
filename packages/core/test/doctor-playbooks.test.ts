@@ -84,7 +84,7 @@ describe('旧设置不再生效，写明怎么改', () => {
     expect(rest).toEqual([])
     expect(only?.id).toBe('retired.deliverables')
     expect(only?.text).toContain('没有生效：general.yaml、long-text.yaml')
-    for (const part of ['不再等你点头', '单步', '新建任务、总入口或角色的规则'])
+    for (const part of ['不再等你点头', '单独做一件', '新建任务、总入口或角色的规则'])
       expect(only?.text).toContain(part)
     expect(readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')).toBe(before)
     const r = await runDoctor(home, 'RAINDOWN_HOME', {
@@ -120,11 +120,20 @@ describe('旧设置不再生效，写明怎么改', () => {
       message: '角色 bb.yaml 的 1 条自动化规则可以执行',
     })
     const got = await said('retired.')
-    expect(got.map((g) => g.id)).toEqual(['retired.flows', 'retired.rule.bb.always'])
-    expect(got[0]?.text).toContain('没有生效：demo/weekly.yaml、shop/launch.yaml')
+    expect(got.map((g) => g.id)).toEqual([
+      'retired.flows.ws/demo',
+      'retired.flows',
+      'retired.rule.bb.always',
+    ])
+    expect(got[0]?.text).toContain('config/flows/demo/ 里的旧工作流没有生效：weekly.yaml')
+    expect(got[0]?.text).not.toContain('launch.yaml')
     expect(got[0]?.text).toContain('分头写再合稿')
-    expect(got[1]?.text).toContain('没有在执行：morning')
-    expect(got[1]?.text).toContain('每天检查')
+    // 文件夹对不上现在的项目：单独一条，不归到哪个项目。
+    expect(got[1]?.text).toContain('对不上现在的任何项目：shop/launch.yaml')
+    const flows = r.checks.filter((c) => c.id.startsWith('retired.flows'))
+    expect(flows.map((c) => c.workspace)).toEqual(['ws/demo', undefined])
+    expect(got[2]?.text).toContain('没有在执行：morning')
+    expect(got[2]?.text).toContain('每天检查')
 
     // 规则写着自定义约定：也是旧设置，不算规则写错。
     const custom = { ...down, then: { ...down.then, deliverable: 'long-text' } }
@@ -161,9 +170,13 @@ describe('旧设置不再生效，写明怎么改', () => {
     mkdirSync(join(home, 'config/flows/demo'), { recursive: true })
     symlinkSync(join(outside, 'hidden.yaml'), join(home, 'config/flows/demo/linked.yaml'))
     symlinkSync(outside, join(home, 'config/flows/shop'))
-    const flows = (await said('retired.flows'))[0]?.text
-    expect(flows).toContain('没有生效：demo/linked.yaml、shop')
-    expect(flows).not.toContain('hidden')
+    const flows = await said('retired.flows')
+    expect(flows[0]?.text).toContain('config/flows/demo/ 里的旧工作流没有生效：linked.yaml')
+    expect(flows[1]?.text).toContain('任何项目：shop')
+    write('workspaces/shop.yaml', { ...WORKSPACE, id: 'shop' })
+    const own = await said('retired.flows.ws/shop')
+    expect(own[0]?.text).toContain('config/flows/shop 是个链接，没有看里面有什么')
+    expect(JSON.stringify([flows, own])).not.toContain('hidden')
   })
 })
 
