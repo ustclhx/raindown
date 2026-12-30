@@ -126,9 +126,7 @@ function seatOf(task: Event, events: readonly Event[], above: ReadonlySet<string
       Object.assign(seat, { state: 'doing', read: [] })
     else if (e.type === 'task.page_read') seat.read?.push(versioned(e.payload as never))
     else if (e.type === 'task.submitted') seat.state = 'handed_in'
-    else if (e.type === 'task.cancelled')
-      // 停掉以后手上没有人领着，读过没有也就不算了。
-      Object.assign(seat, { state: 'cancelled', read: null })
+    else if (e.type === 'task.cancelled') seat.state = 'cancelled'
     else if (AGAIN.includes(e.type)) {
       const { round = seat.round, to_claim } = e.payload
       const assignee = e.payload.assignee ?? to_claim.claimant.replace(/^role:/, '')

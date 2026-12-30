@@ -384,13 +384,33 @@ test('换人、退回用完停下、本人停掉：图上每一处都跟着账�
   ])
 })
 
+test('换了人还没领就停掉：不把上一个人读过的算给他', async () => {
+  h = await planHub(['aa', 'bb', 'ee'])
+  const { live } = h
+  const run_id = await openPlan(h)
+  const { brief, claim } = live.good(await live.tool('bb', 'task_claim'))
+  live.good(await live.tool('bb', 'kb_get', { id: `skills/${PLAN}`, task: brief.id }))
+  const stopped_claim = claim.claim_id as string
+  await live.decide(run_id, 'swap', { step: 'draft', seat: 2 }, { to: 'ee', stopped_claim })
+  await live.decide(run_id, 'stop')
+  const { steps } = await canvasAsLedger(h, run_id)
+  expect(steps[0]?.reads[0]).toBe(`skills/${PLAN} 第 1 版：还没开始`)
+  expect((await drawn(h, run_id))[0]).toBe('draft：aa 已取消；ee 接替 bb 已取消')
+})
+
 test('做到一半停掉：在做的、没轮到的都写已取消，交了的照样写已交', async () => {
   h = await planHub(['aa', 'bb'])
   const { live } = h
   const run_id = await openPlan(h)
   await live.submit(await live.claim('aa'), '甲写好了', { plan: '# 甲的方案' })
-  await live.claim('bb')
+  const { brief } = live.good(await live.tool('bb', 'task_claim'))
+  const [book, scope] = [`skills/${PLAN}`, 'internal/product-scope']
+  live.good(await live.tool('bb', 'kb_get', { id: book, task: brief.id }))
   await live.decide(run_id, 'stop')
+  // 停掉的那份读过什么照样写着；没轮到的才写还没开始。
+  const { steps } = await canvasAsLedger(h, run_id)
+  expect(steps[0]?.reads).toEqual([`${book} 第 1 版：读过`, `${scope} 第 1 版：2 份里 1 份读过`])
+  expect(steps[1]?.reads).toEqual([`${book} 第 1 版：还没开始`, `${scope} 第 1 版：还没开始`])
   expect(await drawn(h, run_id)).toEqual([
     'draft：aa 已交；bb 已取消',
     'merge：cc 已取消',
