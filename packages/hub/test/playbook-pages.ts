@@ -254,10 +254,13 @@ export const TEAM_PROJECT_PAGES: Row[] = [
     'GET /ui/projects/:id',
     async (w) => {
       const dir = join(w.o.home, 'config', 'flows')
-      mkdirSync(dir)
-      writeFileSync(join(dir, 'weekly.yaml'), 'steps: []\n')
+      // 旧文件一个项目一个文件夹。
+      const own = join(dir, URL_OF_TEAM.split('/').at(-1) as string)
+      mkdirSync(own, { recursive: true })
+      writeFileSync(join(own, 'weekly.yaml'), 'steps: []\n')
       const { status, html } = await w.u.get(URL_OF_TEAM)
       rmSync(dir, { recursive: true })
+      if (!html.includes('data-retired-flows')) throw new Error('项目页没有写旧工作流没有生效')
       return { status, html, url: null }
     },
     '#playbooks',
