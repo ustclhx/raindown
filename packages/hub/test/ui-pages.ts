@@ -38,6 +38,7 @@ import {
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import {
+  demoEvery,
   demoTeam,
   lateFlows,
   TEAM_KB_PAGES,
@@ -781,6 +782,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
   await connect.ready(u)
   const chats = await demoChats(u, o.roleCall)
   const team = await demoTeam({ ...o, u })
+  await demoEvery(o.store, late.runtime())
   await o.reactor?.idle()
 
   return {

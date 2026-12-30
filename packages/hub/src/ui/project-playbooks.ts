@@ -9,7 +9,9 @@ import {
   readWorkspaceItemsSync,
   retiredChecks,
 } from '@raindown/core'
+import { missedRef } from '../flows/missed.ts'
 import type { FlowService, RunSummary } from '../flows/types.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import type { CarriedDraft } from './forms.ts'
 import { type PlaybookUse, type PlaybookUseDeps, playbookUse, usableIn } from './playbook-use.ts'
 
@@ -20,6 +22,8 @@ export interface ProjectPlaybook {
   title: string
   /** 最近一次运行；只开普通任务的、还没开过的为 null。 */
   last: RunSummary | null
+  /** 写着这一页没开成的那条提醒；没有，或已经收起的为 null。 */
+  reminder: string | null
 }
 export interface ProjectPost {
   post: string
@@ -68,6 +72,7 @@ export async function projectPlaybooks(
   deps: PlaybookUseDeps & {
     knowledge: KnowledgeSnapshots
     registeredSecrets: RegisteredSecrets
+    ledger: Pick<LedgerStore, 'listInboxItems'>
     flows?: Pick<FlowService, 'preview' | 'runs'> | undefined
   },
   ref: string,
@@ -86,10 +91,14 @@ export async function projectPlaybooks(
     )
   ).filter((u) => u !== null)
   const titleOf = (page: string) => pageTitle(know, page)
+  const reminders = deps.ledger.listInboxItems({
+    ...{ source: 'flow', state: 'open', workspace: ref, limit: -1 },
+  })
   const pages = uses.map((use) => ({
     use,
     title: titleOf(use.page),
     last: runs.find((r) => r.flow_id === use.page) ?? null,
+    reminder: reminders.find((i) => i.source_ref === missedRef(ref, use.page))?.id ?? null,
   }))
   const broken = items.problems.filter((p) => p.section === 'posts')
   const posts = [

@@ -53,7 +53,6 @@ import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes
 import { LoginPage } from './login-view.tsx'
 import { normLinks } from './norm-links.ts'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
-import type { EveryStateOf } from './playbook-use.ts'
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
@@ -175,7 +174,7 @@ export interface UiAppDeps {
     /** 自己开始的一页此刻怎样（add-playbook-flows F5）。 */
     everyState?: FlowSchedule['everyState']
     /** 保存了岗位、开关或做法页以后等它一次，页面上就是新的。 */
-    everySync?: () => Promise<void>
+    everySync?: FlowSchedule['sync']
   }
 }
 
@@ -636,6 +635,12 @@ export function createUiApp(deps: UiAppDeps): Hono {
     const { registeredSecrets } = deps.delivery
     const { home, ledger } = deps.inbox
     const knowledge = knowledgeSnapshots(raindownPaths(home).brain)
+    const { everyState, everySync } = deps.flows ?? {}
+    const schedule = {
+      ...(deps.flows ? { flows: deps.flows.flows } : {}),
+      ...(everyState ? { everyState } : {}),
+      ...(everySync ? { everySync } : {}),
+    }
     const chatPages = deps.chats
       ? mountChatPages(
           app,
@@ -679,8 +684,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...(outcomes ? { outcomes } : {}),
           ...(board ? { board } : {}),
           entry: chatPages?.entryModel ?? null,
-          ...(deps.flows ? { flows: deps.flows.flows } : {}),
-          ...(deps.flows?.everyState ? { everyState: deps.flows.everyState } : {}),
+          ...schedule,
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
@@ -731,12 +735,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         ...deps.knowledge,
         ...(outcomes ? { outcomes } : {}),
         ...(deps.suggestions ? { suggestions: deps.suggestions } : {}),
-        ...(deps.flows
-          ? {
-              flows: deps.flows.flows,
-              ...(deps.flows.everyState ? { everyState: deps.flows.everyState } : {}),
-            }
-          : {}),
+        ...schedule,
         home: deps.inbox.home,
         ledger: deps.inbox.ledger,
         registeredSecrets: deps.delivery.registeredSecrets,

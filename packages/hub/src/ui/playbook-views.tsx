@@ -189,10 +189,16 @@ export const Playbook: FC<{ book: PlaybookView }> = ({ book }) =>
 
 const AGAIN = '这一页删了又重建过，要重新打开'
 /** 打开了什么，一句一条；没打开的也写。 */
-export const switchWords = (use: Pick<PlaybookUse, 'auto' | 'entry'>): string[] => [
+export const switchWords = (use: Pick<PlaybookUse, 'auto' | 'entry' | 'state'>): string[] => [
   ...(use.auto === null
     ? []
-    : [{ on: '会自己开始', off: '没有打开自己开始', again: `不会自己开始：${AGAIN}` }[use.auto]]),
+    : [
+        {
+          on: use.state?.unregistered ? '打开了自己开始，还没登记上' : '会自己开始',
+          off: '没有打开自己开始',
+          again: `不会自己开始：${AGAIN}`,
+        }[use.auto],
+      ]),
   ...(use.entry === null
     ? []
     : [{ on: '总入口能用', off: '总入口不能用', again: `总入口不能用：${AGAIN}` }[use.entry]]),

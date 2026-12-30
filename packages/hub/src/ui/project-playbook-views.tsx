@@ -18,6 +18,7 @@ import {
 } from '@raindown/ui'
 import type { FC } from 'react'
 import { runBadge, runHref } from './flow-words.ts'
+import { reminderHref } from './inbox-views.tsx'
 import { newTaskHref } from './knowledge-pages.ts'
 import { AbsoluteTime, kbEntryHref } from './page.tsx'
 import { sampleHref } from './playbook-samples.ts'
@@ -59,7 +60,7 @@ const SwitchForm: FC<{
 )
 
 /** 上次、下次、没登记上；没打开自己开始的只写上次。 */
-const When: FC<{ page: ProjectPlaybook }> = ({ page: { use, last } }) => {
+const When: FC<{ page: ProjectPlaybook }> = ({ page: { use, last, reminder } }) => {
   const { state } = use
   const planned = state?.last ?? null
   return (
@@ -72,10 +73,23 @@ const When: FC<{ page: ProjectPlaybook }> = ({ page: { use, last } }) => {
       {planned?.state === 'missed' ? (
         <p data-missed="">
           上次 <AbsoluteTime iso={planned.planned} /> 没开成：{planned.why}
+          {reminder === null ? null : (
+            <>
+              {' '}
+              <TextLink href={reminderHref(reminder)}>看提醒</TextLink>
+            </>
+          )}
         </p>
       ) : planned?.state === 'unknown' ? (
         <p data-unconfirmed="">
           上次 <AbsoluteTime iso={planned.planned} /> 开没开，现在无法确认。看看下面最近几次运行。
+        </p>
+      ) : planned?.state === 'started' && planned.run_id !== last?.run_id ? (
+        <p data-started={planned.run_id}>
+          上次自己开始{' '}
+          <TextLink href={runHref(planned.run_id)}>
+            <AbsoluteTime iso={planned.planned} />
+          </TextLink>
         </p>
       ) : null}
       {last === null ? null : (

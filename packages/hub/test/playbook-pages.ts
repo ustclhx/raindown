@@ -1,11 +1,12 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { skillHeaderOf, writeWorkspace } from '../../core/test/helpers.ts'
+import type { FlowSchedule } from '../src/flows/schedule.ts'
 import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
 import type { FlowService } from '../src/flows/types.ts'
+import { createInboxReactor } from '../src/inbox/reactor.ts'
 import type { LedgerStore } from '../src/index.ts'
 import { PLAYBOOK_SAMPLES } from '../src/ui/playbook-samples.ts'
-import type { EveryStateOf } from '../src/ui/playbook-use.ts'
 import { doc, proposedKb, put } from './kb-diff-fixtures.ts'
 import { at } from './outcomes-fixtures.ts'
 import { formFields } from './ui-fixtures.ts'
@@ -72,6 +73,8 @@ export function lateFlows() {
     return real
   }
   return {
+    /** 接着登记定时、接收件箱用。 */
+    runtime: ready,
     runs: {
       startRun: (input) => ready().service.startRun(input),
       startedWith: (ws, key) => ready().startedWith(ws, key),
@@ -93,16 +96,42 @@ export const withTeam = (demo: FlowService, real: FlowService): FlowService => (
   startRun: real.startRun,
   runs: (ws, limit) => (ws === TEAM ? real.runs(ws, limit) : demo.runs(ws, limit)),
 })
-export const teamState: EveryStateOf = (ws, page) =>
-  ws !== TEAM
-    ? null
-    : page === 'daily-check'
-      ? {
-          next: iso(23, 9),
-          unregistered: null,
-          last: { planned: iso(22, 9), state: 'missed', why: '当时 Raindown 没有在运行' },
-        }
-      : { next: iso(22, 20), unregistered: null, last: null }
+const MISSED = {
+  ...{ planned: '2026-12-22T09:00', state: 'missed' as const, id: 'miss-1' },
+  why: '那时 Raindown 没在运行',
+}
+type State = NonNullable<ReturnType<FlowSchedule['everyState']>>
+const usual: Record<string, State> = {
+  'daily-check': { next: iso(23, 9), unregistered: null, last: MISSED },
+  'evening-check': { next: iso(22, 20), unregistered: null, last: null },
+}
+/** 走查里临时换上的另一种样子。 */
+let instead: Record<string, State> = {}
+export const teamState: FlowSchedule['everyState'] = (ws, page) =>
+  ws === TEAM ? ({ ...usual, ...instead }[page] ?? null) : null
+
+/** 晚上那页昨天自己开始过，早上那页今天没开成，收件箱里有一条提醒。 */
+export async function demoEvery(ledger: LedgerStore, flows: FlowRuntime) {
+  // 打开的时刻写在很久以后，真的到点开不了；这里替它开一次。
+  const r = await flows.startRun({
+    ...{ workspace: TEAM, page: 'evening-check', by: { kind: 'user' } },
+    ...{ ask: '晚上再看一遍', key: 'demo-evening' },
+  })
+  if (!r.ok) throw new Error(`演示的一次没开始：${r.error.message}`)
+  usual['evening-check'] = {
+    ...{ next: iso(22, 20), unregistered: null },
+    last: { planned: '2026-12-21T20:00', state: 'started', run_id: r.data.run_id },
+  }
+  const missed = flows.recordMissed({
+    ...{ workspace: TEAM, page: 'daily-check', planned: MISSED.planned, reason: 'not_on_time' },
+    detail: MISSED.why,
+  })
+  if (!missed.ok) throw new Error(`演示的没开成没记下：${missed.error.message}`)
+  const reactor = createInboxReactor({ ledger, flows })
+  reactor.start()
+  await reactor.idle()
+  reactor.stop()
+}
 
 const samplePage = (name: string, description: string, body: string) =>
   doc(skillHeaderOf(name, { description, metadata: { workspace: TEAM } }), body)
@@ -178,6 +207,21 @@ export const TEAM_TASK_PAGES: Row[] = [
   ],
 ]
 export const TEAM_PROJECT_PAGES: Row[] = [
+  [
+    'project-every-problems',
+    'GET /ui/projects/:id',
+    async (w) => {
+      const base = { next: null, unregistered: null }
+      instead = {
+        'daily-check': { ...base, last: null, unregistered: '定时没能排上，重启 Raindown 再看' },
+        'evening-check': { ...base, last: { planned: '2026-12-21T20:00', state: 'unknown' } },
+      }
+      const { status, html } = await w.u.get(URL_OF_TEAM)
+      instead = {}
+      return { status, html, url: null }
+    },
+    '#playbooks',
+  ],
   ['project-playbooks', 'GET /ui/projects/:id', get(URL_OF_TEAM)],
   [
     'project-old-flows',

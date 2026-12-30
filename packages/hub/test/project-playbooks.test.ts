@@ -2,8 +2,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
+import type { EveryState } from '../src/flows/schedule.ts'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-samples.ts'
-import type { EveryState } from '../src/ui/playbook-use.ts'
 import { WS } from './delivery-fixtures.ts'
 import { entryInFile } from './entry-file.ts'
 import { commitBrain, doc, put } from './kb-diff-fixtures.ts'
@@ -84,7 +84,12 @@ test('没开成：写在那一页旁边，有缺哪个岗位、去哪填，不�
   const e = await setup(['daily'], () => ({
     next: '2026-12-31T09:00:00+08:00',
     unregistered: null,
-    last: { planned: '2026-12-30T09:00:00+08:00', state: 'missed', why: '岗位 checker 还没有人' },
+    last: {
+      planned: '2026-12-30T09:00:00+08:00',
+      state: 'missed',
+      why: '岗位 checker 还没有人',
+      id: 'miss-1',
+    },
   }))
   setItems(e, { playbooks: { 'daily-check': { auto: '2099-01-01T00:00:00+08:00' } } })
   const shown = await open(e, PROJECT)
@@ -106,9 +111,9 @@ test('没登记上、无法确认：各写各的，不说成没开成', async ()
     posts: { checker: ['aa'] },
     playbooks: { 'daily-check': { auto: '2099-01-01T00:00:00+08:00' } },
   })
-  expect(row((await open(e, PROJECT)).html, 'daily-check')).toContain(
-    '没登记上，不会自己开始：系统时区读不到',
-  )
+  const off = row((await open(e, PROJECT)).html, 'daily-check')
+  expect(off).toContain('没登记上，不会自己开始：系统时区读不到')
+  expect(off).not.toContain('· 会自己开始')
   state = {
     next: null,
     unregistered: null,

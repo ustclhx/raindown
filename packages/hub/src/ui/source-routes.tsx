@@ -38,6 +38,7 @@ import type { Context, Hono } from 'hono'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
 import type { SourceService } from '../data/sources.ts'
+import type { FlowSchedule } from '../flows/schedule.ts'
 import type { FlowService } from '../flows/types.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -59,7 +60,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
-import { type EveryStateOf, lacksForEntry, playbookUse } from './playbook-use.ts'
+import { lacksForEntry, playbookUse } from './playbook-use.ts'
 import { playbookAnchor } from './playbook-views.tsx'
 import { loadProjectNames } from './project-names.ts'
 import {
@@ -133,7 +134,10 @@ export interface SourcePagesDeps {
   >
   /** 再探一次（与 `POST /v1/sources/:id/probe` 同一个探测服务）；没接上时按钮提交返回说明。 */
   probe?: (id: string) => Promise<Result<ProbeSourceResult>>
-  ledger: Pick<LedgerStore, 'listSuggestions' | 'inboxItemProvenance' | 'getTask'>
+  ledger: Pick<
+    LedgerStore,
+    'listSuggestions' | 'inboxItemProvenance' | 'getTask' | 'listInboxItems'
+  >
   principals?: Pick<PrincipalService, 'list'>
   /** 接入密钥明文文件的位置（登记表的同一个规则）：撤销后据此现查文件还在不在。 */
   keyFile: (keyId: string) => string
@@ -141,7 +145,9 @@ export interface SourcePagesDeps {
   now: () => number
   /** 项目页的“做法”一节（add-playbook-flows F3）；没接上时不显示。 */
   flows?: Pick<FlowService, 'runs' | 'preview'>
-  everyState?: EveryStateOf
+  everyState?: FlowSchedule['everyState']
+  /** 保存了岗位、开关或做法页以后等它一次。 */
+  everySync?: FlowSchedule['sync']
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
   reports?: Pick<
     DailyReports,
@@ -779,6 +785,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               ? '岗位刚才变了，这次没有保存。下面是最新的，请看过再改'
               : hide(webWording(r.error.message)),
           )
+        await deps.everySync?.()
         const stuck = new Set(
           before?.pages?.flatMap(({ use }) => (use.missing.length > 0 ? [use.page] : [])),
         )
@@ -841,6 +848,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                 ? '项目设置刚才变了，这次没有生效。下面已是最新状态，请看过再点'
                 : hide(webWording(r.error.message)),
           })
+        await deps.everySync?.()
         const notice = r.data.recorded ? null : NOT_RECORDED
         if (drafts.length > 0)
           return projectPage(c, at.ref, at.name, { drafts, ...(notice ? { notice } : {}) })

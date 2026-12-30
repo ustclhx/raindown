@@ -48,6 +48,7 @@ import {
   writeKnowledge,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
+import type { FlowSchedule } from '../flows/schedule.ts'
 import type { FlowService } from '../flows/types.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -135,7 +136,7 @@ import {
 import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, KB_AUTO, kbEntryHref } from './page.tsx'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from './playbook-samples.ts'
-import { type EveryStateOf, playbookUse, usableIn } from './playbook-use.ts'
+import { playbookUse, usableIn } from './playbook-use.ts'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import type { UiGate } from './task-routes.tsx'
@@ -170,7 +171,9 @@ export interface KnowledgePagesDeps {
   outcomes?: Pick<OutcomePages, 'savedMeasure'>
   /** 做法页写明各项目能不能开始；工作流没接上时不写。 */
   flows?: Pick<FlowService, 'preview'>
-  everyState?: EveryStateOf
+  everyState?: FlowSchedule['everyState']
+  /** 保存了岗位、开关或做法页以后等它一次。 */
+  everySync?: FlowSchedule['sync']
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -1085,15 +1088,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   }
 
   /** 持写锁保存一份全文。`check` 在锁内、写之前按当前提交核对（新建：名字没被占；编辑：打开后没被改过）。 */
-  const save = (
+  const save = async (
     id: string,
     content: (current: string | null) => string,
     check: (current: string | null, base: string | null) => Result<null> | null,
     /** 本人看到的是哪一版影响；那时没有哪里在用是空的。 */
     seen: string,
   ) => {
-    if (stopped()) return Promise.resolve(busy())
-    return withWriteLock(deps.home, async (lock) => {
+    if (stopped()) return busy()
+    const saved = await withWriteLock(deps.home, async (lock) => {
       if (stopped()) return busy()
       const facts = await readKbFacts(deps.home, id, null)
       if (!facts.ok) return facts
@@ -1110,6 +1113,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         },
       )
     })
+    if (saved.ok && id.startsWith('skills/')) await deps.everySync?.()
+    return saved
   }
 
   const idOfNew = (tier: KbFormTier, name: string) =>

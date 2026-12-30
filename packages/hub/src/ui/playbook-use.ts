@@ -10,25 +10,11 @@ import {
   switchedOn,
   type WorkspaceItemsRead,
 } from '@raindown/core'
+import type { EveryState, FlowSchedule } from '../flows/schedule.ts'
 import type { FlowService, StartPreview } from '../flows/types.ts'
 import { stepOrder } from './playbook-steps.ts'
 
 /** 一页做法在一个项目里能不能用、打开了什么（add-playbook-flows F3、F5）：做法页和项目页写的是同一份。 */
-
-/** 自己开始的一页此刻怎样；项目没打开、这页没写什么时候开始的为 null。由定时那边现算。 */
-export interface EveryState {
-  /** 下次的计划时刻；没登记上为 null。 */
-  next: string | null
-  /** 没登记上的原因，给人看的一句。 */
-  unregistered: string | null
-  /** 最近一次计划时刻怎样了：停机错过几次，这里也只有最近一次。 */
-  last:
-    | { planned: string; state: 'started'; run_id: string }
-    | { planned: string; state: 'missed'; why: string; id?: string }
-    | { planned: string; state: 'unknown' }
-    | null
-}
-export type EveryStateOf = (workspace: string, page: string) => EveryState | null
 
 /** `again`：打开以后这一页删了又重建，要本人重新打开。 */
 export type SwitchState = 'on' | 'off' | 'again'
@@ -62,6 +48,7 @@ export interface PlaybookUse {
   auto: SwitchState | null
   /** 项目没设总入口，或总入口用不了这页（单步的没写由哪个岗位做）为 null。 */
   entry: SwitchState | null
+  /** 自己开始的此刻怎样；项目没打开、这页没写什么时候开始的为 null。 */
   state: EveryState | null
   /** 打开开关时带回去：看的是哪一份内容、哪一次建的。写坏了、历史读不到为 null，不能打开。 */
   plan: string | null
@@ -70,7 +57,7 @@ export interface PlaybookUse {
 export interface PlaybookUseDeps {
   home: string
   flows?: Pick<FlowService, 'preview'> | undefined
-  everyState?: EveryStateOf | undefined
+  everyState?: FlowSchedule['everyState'] | undefined
 }
 
 /** 这页属于哪几个项目能用；不是做法的为空。 */
@@ -139,7 +126,7 @@ export async function playbookUse(
     copies: steps.reduce((n, s) => n + s.copies, 0) || 1,
     auto: every === null ? null : stateOf(set?.auto),
     entry: canEntry ? stateOf(set?.entry) : null,
-    state: every === null ? null : (deps.everyState?.(workspace, page) ?? null),
+    state: deps.everyState?.(workspace, page) ?? null,
     plan:
       !book.ok || tree === undefined || added === Number.POSITIVE_INFINITY
         ? null

@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
-import type { EveryStateOf } from '../src/ui/playbook-use.ts'
+import type { FlowSchedule } from '../src/flows/schedule.ts'
 import { WS } from './delivery-fixtures.ts'
 import { commitBrain, doc, KB_ROLES, put } from './kb-diff-fixtures.ts'
 import { lateFlows } from './playbook-pages.ts'
@@ -30,14 +30,27 @@ export const PEOPLE = (workspaces = [WS, 'ws/global']) =>
       },
     ]),
   )
-export async function playbookEnv(everyState: EveryStateOf = () => null, roles: object = {}) {
-  const late = lateFlows()
+export async function playbookEnv(
+  everyState: FlowSchedule['everyState'] = () => null,
+  roles: object = {},
+  more: {
+    late?: ReturnType<typeof lateFlows>
+    now?: () => number
+    sync?: () => Promise<void>
+  } = {},
+) {
+  const { late = lateFlows(), now, sync } = more
   const e = await uiEnv({
     roles: true,
     extraRoles: { ...KB_ROLES, ...PEOPLE(), ...roles },
     service: { runs: late.runs },
     ui: (x) => ({
-      flows: { flows: late.open(x), everyState },
+      ...(now ? { now } : {}),
+      flows: {
+        flows: late.open({ ...x, ...(now ? { now } : {}) }),
+        everyState,
+        ...(sync ? { everySync: sync } : {}),
+      },
       sources: {
         createProject: () => Promise.reject(new Error('这里不新建项目')),
         sources: { readable: () => false },
