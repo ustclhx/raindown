@@ -7,6 +7,7 @@ import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import {
+  blobObjectId,
   type GitReadOptions,
   OBJECT_ID_RE,
   readHeadCommit,
@@ -32,6 +33,7 @@ import {
   pathToEntryId,
   SKILL_ENTRY,
   SKILL_NAME_RE,
+  skillRootOf,
   TIER_DIRS,
 } from './paths.ts'
 import {
@@ -347,18 +349,44 @@ function skillTreeOk(
   })
 }
 
+/** 这个提交里的文件，换上还没写进去的那一处。 */
+function changedTree(
+  tree: readonly TreeEntry[],
+  blobs: Map<string, Buffer>,
+  commit: string,
+  { path, text }: { path: string; text: string | null },
+): TreeEntry[] {
+  const rest = tree.filter((e) => e.path !== path)
+  if (text === null) return rest
+  const bytes = Buffer.from(text, 'utf8')
+  const oid = blobObjectId(bytes, commit)
+  blobs.set(oid, bytes)
+  const root = skillRootOf(path)
+  return [
+    ...rest,
+    ...(root === null || rest.some((e) => e.path === root)
+      ? []
+      : [{ path: root, mode: '040000', type: 'tree', oid, allowed: true }]),
+    { path, mode: '100644', type: 'blob', oid, allowed: true },
+  ]
+}
+
 /**
  * 按某个提交解析规范与技能（只读：列树、按提交读文件，经 `git-read.ts`）。格式不合法的规范另记在 `norms_broken`；
  * 技能文件夹不合法时记下名字与项目（项目读不出为 null）但没有固定记录。git 读不出时返回失败。
+ * `change` 是还没写进去的一处改动（`text` 为 null 是删掉）：算改完以后的样子，不能拿去固定。
  */
 export async function readKnowledgeAt(
   brainDir: string,
   commit: string,
   opts: GitReadOptions = {},
+  change?: { path: string; text: string | null },
 ): Promise<Result<Extract<KnowledgeSnapshot, { state: 'ok' }>>> {
   const listed = await readPatrolTree(brainDir, commit, opts, 'knowledge')
   if (!listed.ok) return listed
-  const { tree: entries, blobs } = listed.data
+  const { blobs } = listed.data
+  const entries =
+    change === undefined ? listed.data.tree : changedTree(listed.data.tree, blobs, commit, change)
   const normPaths = entries.filter(
     (e) => e.type !== 'tree' && classifyBrainPath(e.path).kind === 'norm',
   )

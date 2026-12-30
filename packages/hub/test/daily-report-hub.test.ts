@@ -18,6 +18,7 @@ import type { ProbeService } from '../src/probe/service.ts'
 import { probeCron } from '../src/probe/service.ts'
 import { createDailyReports, plannedRuns } from '../src/reports/daily.ts'
 import { createScheduler } from '../src/scheduler/index.ts'
+import { staleNote } from './brain-pages.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
 import { WS as DWS, deliveryEnv } from './delivery-fixtures.ts'
 import { pageText, setPosts } from './flow-page-fixtures.ts'
@@ -389,7 +390,7 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
         {
           id: 'morning',
           when: { on: 'schedule', daily_at: '09:00', workspace: WS },
-          if: { check: 'always' },
+          if: { check: 'knowledge_signals' },
           // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
           then: { open: 'task', goal: '整理昨天的情况' },
         },
@@ -399,6 +400,7 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     await savePageAt(h.home, page.id, pageText(page), start - MIN)
     setPosts(h.home, WS, page.posts)
     turn(h.home, page.id, start, WS)
+    staleNote(h.home, 'old', WS)
     // 一条两天前收到、08:05 过期的采样（另开一个连接写入）：启动时的清除留着它，09:07 的定时清除删掉它。
     const feed = await loadSource(h.home, 'feed')
     if (!feed.ok) throw new Error(feed.error.code)
@@ -429,10 +431,11 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     const end = at(22, 9, 10)
     // 21 日 09:00 开的任务结束后，22 日 09:00 才会再开（分组里有没结束的任务时不开）。
     await runTo(clock, probes, at(21, 9, 10))
-    const opened = (
-      await eventsWithReport(h, '2026-12-20', (all) => all.some((e) => e.type === 'task.created'))
-    ).find((e) => e.type === 'task.created')
-    const cancel = await h.call('POST', `/v1/tasks/${opened?.task_id}/cancel`, h.userToken, {})
+    // 做法页自己开始的也建了任务，要的是规则开的那张。
+    const byRule = (e: Ev) => e.type === 'automation.fired' && e.payload.outcome === 'opened'
+    const opened = (await eventsWithReport(h, '2026-12-20', (all) => all.some(byRule))).find(byRule)
+    const cancel = await h.call('POST', `/v1/tasks/${opened?.payload.task}/cancel`, h.userToken, {})
+    staleNote(h.home, 'older', WS)
     expect(cancel.status).toBe(200)
     await runTo(clock, probes, end)
     const fired = (all: Ev[]) => all.filter((e) => e.type === 'automation.fired')

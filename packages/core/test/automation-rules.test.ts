@@ -7,7 +7,6 @@ import {
   conditionDigest,
   type DataCheck,
   dailyLimitKey,
-  deliveryContract,
   goalExpandedMaxBytes,
   groupOf,
   impossibleConditionProblem,
@@ -15,17 +14,14 @@ import {
   judge,
   PLACEHOLDER_ONLY_MESSAGE,
   RULE_CHECK_ONLY_MESSAGE,
-  reviewContract,
   ruleIfText,
   sampleRowsOf,
-  scheduleContract,
   subjectKey,
   subjectLabel,
-  triageContract,
   type WindowSample,
 } from '../src/index.ts'
 
-/** 自动化规则模式与判定登记表（add-observations-and-triage 1A.4、1A.8 构造函数）。 */
+/** 自动化规则模式与判定登记表（add-observations-and-triage 1A.4）。 */
 
 const dataRule = (over: Record<string, unknown> = {}) => ({
   id: 'site-down',
@@ -82,8 +78,6 @@ describe('规则模式（D9）', () => {
     const parsed = automationRule.parse(rule())
     expect(ruleIfText(parsed)).toContain('知识线索')
     expect(ruleIfText(parsed)).not.toContain('knowledge_signals')
-    const contract = scheduleContract('tidy-bot', parsed as never, ['搜不到：「怎么退款」'])
-    expect(contract.context).toEqual(['搜不到：「怎么退款」'])
   })
 
   test('写了一个表达式：条件只能从列出的几种里选（模式层）', () => {
@@ -367,51 +361,6 @@ describe('摘要与键', () => {
       `triage:bot:site-down:${conditionDigest(rule, SRC)}`,
     )
     expect(dailyLimitKey('bot', 'site-down', '2026-12-21')).toBe('bot:site-down:2026-12-21')
-  })
-})
-
-describe('合同形状构造函数（D14）', () => {
-  test('分诊、审查、定时：目标填好占位、负责人本人、指给主人、项目与上下文按 D9', () => {
-    const triage = triageContract('triage-bot', automationRule.parse(dataRule()) as never, {
-      id: 'site',
-      workspace: 'ws/demo',
-    })
-    expect(triage).toEqual({
-      kind: 'delivery',
-      goal: '看看 site 为什么连续失败',
-      workspace: 'ws/demo',
-      owner: 'user',
-      deliverable: 'triage',
-      assignee: 'triage-bot',
-      context: ['source:site'],
-    })
-    const review = reviewContract(
-      'reviewer',
-      automationRule.parse({
-        id: 'audit',
-        when: { on: 'delivered' },
-        if: { check: 'deliverable_is', names: ['general'] },
-        then: { open: 'review', goal: '审 {task}' },
-      }) as never,
-      { task: 't-20261221-080000-abc123', workspace: 'ws/other' },
-    )
-    expect(review.goal).toBe('审 t-20261221-080000-abc123')
-    expect(review.context).toEqual(['task:t-20261221-080000-abc123'])
-    expect(review.deliverable).toBe('review')
-    expect(review.workspace).toBe('ws/other')
-    const sched = scheduleContract(
-      'weekly-bot',
-      automationRule.parse({
-        id: 'weekly',
-        when: { on: 'schedule', workspace: 'ws/demo', daily_at: '09:00' },
-        if: { check: 'always' },
-        then: { open: 'task', goal: '每天整理', deliverable: 'general' },
-      }) as never,
-    )
-    expect(sched.context).toEqual([])
-    expect(sched.deliverable).toBe('general')
-    for (const c of [triage, review, sched])
-      expect(deliveryContract.safeParse(c).success).toBe(true)
   })
 })
 

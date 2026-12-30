@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { deliverableName } from '../deliverables/schema.ts'
+import { impactSeen, playbookImpact } from '../kb/impact.ts'
 import { PRINCIPAL_KINDS, principalId, quotedCapability } from '../principals/types.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import { QUERY_SLICE_MAX_BYTES } from '../provenance/sanitize.ts'
@@ -469,6 +470,9 @@ export const kbDiffReview = z
       description:
         '按规则可以自动生效、现在却在等本人批的原因：trial 还在试判，其余是开启之后没写成的原因',
     }),
+    impact: playbookImpact.optional().meta({
+      description: '改的是一页在用的做法：会影响哪里；没有哪里在用就没有这一项',
+    }),
   })
   .meta({ description: '只给本人：知识差异的审阅内容' })
 
@@ -515,6 +519,9 @@ export const suggestionsShowData = z
       .optional()
       .meta({ description: '已批准时的效果（知识差异的效果只给本人）' }),
     revert: kbRevertView.optional(),
+    revert_impact: playbookImpact.optional().meta({
+      description: '只给本人：已写进知识库、现在退回（或接着恢复）会影响哪里；没有哪里在用就没有',
+    }),
   })
   .meta({ title: 'GET /v1/suggestions/:id' })
 
@@ -529,16 +536,19 @@ export const taskSuggestionApproveRequest = z.strictObject({
   }),
 })
 
-/** 批准知识差异：只带指纹（建议编号在路径里），不接受正文（D5"批的就是显示的那份"）。 */
+/** 批准知识差异：带指纹（建议编号在路径里），改在用的做法另带看到的影响，不接受正文（D5"批的就是显示的那份"）。 */
 export const kbDiffApproveRequest = z.strictObject({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  impact: impactSeen.optional().meta({
+    description: '详情里 kb_review.impact.seen，没有就不带；影响变了返回 impact_changed',
+  }),
 })
 
 export const suggestionsApproveRequest = z
   .union([taskSuggestionApproveRequest, kbDiffApproveRequest])
   .meta({
     title: 'POST /v1/suggestions/:id/approve 请求体',
-    description: '任务建议带指纹与组合；知识差异只带指纹',
+    description: '任务建议带指纹与组合；知识差异带指纹，改在用的做法另带看到的影响',
   })
 export const suggestionsApproveData = z
   .strictObject({ id: suggestionId, effect: suggestionEffect })
@@ -567,14 +577,19 @@ export const suggestionsRejectData = z
 
 // ---------- 退回（add-knowledge-evolution D7） ----------
 
+const revertImpact = impactSeen.optional().meta({
+  description: '详情里 revert_impact.seen，没有就不带；影响变了返回 impact_changed',
+})
 export const suggestionsRevertRequest = z
   .union([
     z.strictObject({
       kind: suggestionRevertedPayload.shape.kind,
       note: suggestionRevertedPayload.shape.note,
+      impact: revertImpact,
     }),
     z.strictObject({
       resume: z.literal(true).meta({ description: '接着恢复上次没恢复完的文件，判断不变' }),
+      impact: revertImpact,
     }),
   ])
   .meta({

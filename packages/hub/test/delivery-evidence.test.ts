@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { EventInput } from '../src/index.ts'
+import { specPage } from './brain-pages.ts'
 import { WS } from './delivery-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { boardItem, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
@@ -57,8 +58,9 @@ function writeSource(e: UiEnv, id: string, url: string, over: Record<string, str
 }
 
 function writeDeliverable(e: UiEnv, name = DELIVERABLE, source = SOURCE) {
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', `${name}.yaml`),
+  specPage(
+    { home: e.home, workspace: WS },
+    name,
     [
       'title: 修好官网',
       'fields:',
@@ -115,7 +117,7 @@ const sampleRows = (e: UiEnv) =>
   e.observations?.read({ id: SOURCE, workspace: WS, origin: 'internal' }).length ?? -1
 
 async function verifyingProbe(e: UiEnv, extra: Record<string, unknown> = {}) {
-  const task = await e.create({ deliverable: DELIVERABLE })
+  const task = await e.create({ playbook: DELIVERABLE })
   const claimId = await e.claim(task.id)
   const r = await e.submit(task.id, claimId, extra)
   expect(r.status).toBe(200)
@@ -131,7 +133,7 @@ describe('建任务时检查取证（deliverable-spec）', () => {
     const r = await e.e.post('/v1/delivery-tasks', {
       goal: '修好官网',
       workspace: WS,
-      deliverable: 'ext-check',
+      playbook: 'ext-check',
     })
     expect(r.status).toBe(422)
     expect(r.body.error.code).toBe('invalid_deliverable')
@@ -139,7 +141,7 @@ describe('建任务时检查取证（deliverable-spec）', () => {
     expect(text.includes('内部') && text.includes('探测')).toBe(true)
     expect(seq(e)).toBe(before)
     // 正向对照：同项目内部、带探测的数据源可以。
-    expect((await e.create({ deliverable: DELIVERABLE })).status).toBe('queued')
+    expect((await e.create({ playbook: DELIVERABLE })).status).toBe('queued')
   })
 
   test('别的项目的数据源同样拒绝', async () => {
@@ -149,7 +151,7 @@ describe('建任务时检查取证（deliverable-spec）', () => {
     const r = await e.e.post('/v1/delivery-tasks', {
       goal: '修好官网',
       workspace: WS,
-      deliverable: 'other-check',
+      playbook: 'other-check',
     })
     expect(r.body.error.code).toBe('invalid_deliverable')
   })
@@ -293,7 +295,7 @@ describe('中枢取证（delivery-tasks）', () => {
     const plain = await e.verifying()
     const none = await e.e.post(`/v1/tasks/${plain.task.id}/evidence`)
     expect(none.body.error.code).toBe('invalid_transition')
-    const queued = await e.create({ deliverable: DELIVERABLE })
+    const queued = await e.create({ playbook: DELIVERABLE })
     const nv = await e.e.post(`/v1/tasks/${queued.id}/evidence`)
     expect(nv.status).toBe(409)
     expect(nv.body.error.code).toBe('not_verifying')

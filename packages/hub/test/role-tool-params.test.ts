@@ -392,7 +392,6 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Call[]> }> = {
       return [
         {
           ...base,
-          deliverable: 'general',
           assignee: 'aa',
           owner_sign_off: true,
           target: '健康检查',

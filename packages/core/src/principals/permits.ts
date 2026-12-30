@@ -233,6 +233,7 @@ export const MISCONFIGURED_CODES = [
   'source_invalid',
   'workspace_not_allowed',
   'deliverable_missing',
+  'playbook_unusable',
   'deliverable_has_hub_probe',
   'impossible_condition',
   'reads_external_mismatch',

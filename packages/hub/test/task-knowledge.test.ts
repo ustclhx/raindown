@@ -11,6 +11,7 @@ import {
 import { stringify } from 'yaml'
 import { normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { triageRule } from './automation-fixtures.ts'
+import { specPage, staleNote } from './brain-pages.ts'
 import { entryInFile } from './entry-file.ts'
 import { cleanRoots, credId, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
@@ -176,6 +177,7 @@ const reviewRule = {
 describe('建任务时固定规范', () => {
   test('六条建单路径（本人、角色、批准建议、数据、定时、审查）带的规范相同', async () => {
     const h = await start()
+    staleNote(h.home, 'old', WS)
     writeNorm(h.home, 1, '结果单里写明你怎么核对的')
     const commit = await commitBrain(h.home)
     writeSource(h.home, 'site')
@@ -184,7 +186,7 @@ describe('建任务时固定规范', () => {
       {
         id: 'tick',
         when: { on: 'schedule', every_minutes: 60, workspace: WS },
-        if: { check: 'always' },
+        if: { check: 'knowledge_signals' },
         // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
         then: { open: 'task', goal: '看看今天的情况' },
       },
@@ -334,14 +336,18 @@ describe('建任务时固定规范', () => {
     expect((await knowledgeOf(h, c)).norms.map((n: Json) => n.version)).toEqual([2])
   }, 30_000)
 
-  test('按交付约定与项目适用：全局规范只管 review 约定，项目规范只管 ws/demo', async () => {
+  test('按交付约定与项目适用：全局规范只管写明的两种产出，项目规范只管 ws/demo', async () => {
     const h = await start()
     writeKbFile(
       h.home,
       'norms/review-only.md',
-      normHeaderOf({ title: '审查约定专用', deliverables: ['review'] }),
-      '审查要写结论\n',
+      normHeaderOf({ title: '核对专用', deliverables: ['check-a', 'check-b'] }),
+      '核对要写结论\n',
     )
+    const spec =
+      'fields:\n  - { name: output, label: 产出, type: text }\nchecks: [{ checker: human_confirm }]\n'
+    specPage({ home: h.home, workspace: WS }, 'check-a', spec)
+    specPage({ home: h.home, workspace: 'ws/demo-other' }, 'check-b', spec)
     writeKbFile(
       h.home,
       'norms/demo-only.md',
@@ -351,9 +357,9 @@ describe('建任务时固定规范', () => {
     await commitBrain(h.home)
     const ids = async (task: string) =>
       (await knowledgeOf(h, task)).norms.map((n: Json) => n.id).sort()
-    const demoReview = await createTask(h, { deliverable: 'review' })
-    const demoGeneral = await createTask(h, { deliverable: 'general' })
-    const otherReview = await createTask(h, { deliverable: 'review', workspace: 'ws/demo-other' })
+    const demoReview = await createTask(h, { playbook: 'check-a' })
+    const demoGeneral = await createTask(h)
+    const otherReview = await createTask(h, { playbook: 'check-b', workspace: 'ws/demo-other' })
     expect(await ids(demoReview)).toEqual(['norms/demo-only', 'norms/review-only'])
     expect(await ids(demoGeneral)).toEqual(['norms/demo-only'])
     expect(await ids(otherReview)).toEqual(['norms/review-only'])

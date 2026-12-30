@@ -101,7 +101,7 @@ const missing = (raw: unknown, key: string): boolean => {
   return value === undefined || (typeof value === 'string' && value.trim() === '')
 }
 
-const taskCreateInput = createDeliveryTaskRequest.extend({
+const taskCreateInput = createDeliveryTaskRequest.omit({ deliverable: true }).extend({
   assignee: principalId.optional().meta({
     description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
   }),
@@ -120,12 +120,10 @@ export const taskCreateDeliveryOp = defineOperation({
   cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
   // 角色里只有总入口能建，替使用者交代的（add-conversation D9、add-playbook-flows F7）：指给名单里的某一个，
   // 或者按指定给它的一页做法开工，两样写一样（中枢核）；约定由中枢填，重发号必填。只读只有本人能选（D11）；要本人亲自看，角色只能要求、不能写成不要。
-  roleInput: taskCreateInput
-    .omit({ readonly: true, owner: true, deliverable: true, seen: true })
-    .extend({
-      owner_sign_off: z.literal(true).optional(),
-      idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
-    }),
+  roleInput: taskCreateInput.omit({ readonly: true, owner: true, seen: true }).extend({
+    owner_sign_off: z.literal(true).optional(),
+    idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX),
+  }),
   roleParams: {
     goal: '',
     workspace: '形如 ws/<id>',

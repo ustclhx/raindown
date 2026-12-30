@@ -98,6 +98,13 @@ type HubProbeParams = z.output<typeof hubProbeParams>
 /** 中枢取证的登记名（与账本里检查结果的 `checker` 相同）。 */
 export const HUB_PROBE_CHECKER_ID = 'hub_probe'
 
+/** 约定副本里中枢取证所指的数据源；没有这一项为 null。 */
+export function hubProbeSourceOf(pinned: { spec: Pick<DeliverableSpec, 'checks'> }): string | null {
+  const check = pinned.spec.checks.find((c) => c.checker === HUB_PROBE_CHECKER_ID)
+  const source = (check?.params as { source?: unknown } | undefined)?.source
+  return typeof source === 'string' ? source : null
+}
+
 /**
  * 中枢取证（review，D22）：结果单入账时记"等中枢查"（pending），随后由中枢对所指数据源登记的地址探一次，
  * 结果另记 `task.evidence_checked`。每份约定最多一项；数据源是否合格在建任务时现查。

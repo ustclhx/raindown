@@ -10,6 +10,7 @@ import {
   withDeliverableDefaults,
 } from '@raindown/core'
 import { createInboxReactor, type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
+import { readPages, specPage } from './brain-pages.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import {
   claimIdOf,
@@ -64,6 +65,7 @@ async function roleClaim(e: Env, n: number, id: string): Promise<string> {
 /** 角色领取并交一份齐全的结果单，返回回执。 */
 async function roleSubmit(e: Env, n: number, id: string, output?: string) {
   const claimId = await roleClaim(e, n, id)
+  readPages(e.store, id)
   const r = await e.roleCall(n, 'POST', `/v1/tasks/${id}/report`, ready(claimId, output))
   if (r.status !== 200) throw new Error(r.text)
   return { claimId, receipt: r.body.data.submission }
@@ -86,8 +88,9 @@ const hubStarted = (e: Env) =>
 const stage = async (e: Env, id: string) => (await e.show(id)).task.stage
 
 const writeSpec = (e: Env, name: string, checks: string[]) =>
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', `${name}.yaml`),
+  specPage(
+    { home: e.home, workspace: WS },
+    name,
     [
       'title: 测试约定',
       'fields:',
@@ -199,7 +202,7 @@ describe('要你亲自看的仍等本人', () => {
   test('约定里有人工确认：没勾亲自看也等本人', async () => {
     const e = await setup()
     writeSpec(e, 'manual', ['  - { checker: human_confirm }'])
-    const task = await e.create({ ...PLAIN, deliverable: 'manual', assignee: 'bot' })
+    const task = await e.create({ ...PLAIN, playbook: 'manual', assignee: 'bot' })
     const { receipt } = await roleSubmit(e, BOT, task.id)
     expect(receipt).toMatchObject({ status: 'verifying', waiting: 'owner' })
     expect(await stage(e, task.id)).toBe('waiting-human-review')
@@ -265,7 +268,7 @@ async function probeSetup(checks: string[] = []) {
   writeSpec(e, 'probed', ['  - { checker: hub_probe, params: { source: site } }', ...checks])
   t.hold()
   const start = async (over: Record<string, unknown> = {}) => {
-    const task = await e.create({ ...PLAIN, deliverable: 'probed', assignee: 'bot', ...over })
+    const task = await e.create({ ...PLAIN, playbook: 'probed', assignee: 'bot', ...over })
     const { claimId, receipt } = await roleSubmit(e, BOT, task.id)
     return { task, claimId, receipt }
   }

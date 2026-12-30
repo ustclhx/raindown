@@ -4,6 +4,8 @@ export {
   type BuiltinDeliverable,
   builtinDeliverable,
   isBuiltinDeliverable,
+  retiredSuggestionText,
+  writtenDeliverable,
 } from './builtin.ts'
 export * from './checkers.ts'
 export * from './load.ts'

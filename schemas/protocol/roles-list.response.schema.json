@@ -331,9 +331,14 @@
                                   "description": "目标文字，1–1000 字节；分诊可用 {source}，审查可用 {task}"
                                 },
                                 "deliverable": {
-                                  "description": "交付约定名；缺省分诊 triage、审查 review、定时 general",
+                                  "description": "升级前写的交付约定名；自带的名字等同没写，别的名字这条规则不执行，要改选 playbook",
                                   "type": "string",
                                   "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                                },
+                                "playbook": {
+                                  "description": "按哪一页做法开，只能是开普通任务的单步页；不写时分诊、审查、定时各用自带的约定",
+                                  "type": "string",
+                                  "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                                 }
                               },
                               "required": [

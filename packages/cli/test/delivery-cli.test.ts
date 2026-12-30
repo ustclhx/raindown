@@ -13,6 +13,7 @@ import {
 } from '@raindown/core'
 import { type LedgerStore, openLedger, type RunningHub, runHub } from '@raindown/hub'
 import { askedSeq } from '../../hub/test/asked-seq.ts'
+import { oldSpecTask, specPage } from '../../hub/test/brain-pages.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -29,7 +30,7 @@ useIsolatedEnv()
 
 const WS = 'ws/product-app'
 
-/** 要求两项都填的约定，带观察期（本版本只记录、不生效）。 */
+/** 要求两项都填的做法。 */
 const TWO_FIELDS_YAML = `title: 两项必填
 fields:
   - name: output
@@ -43,8 +44,6 @@ checks:
     params:
       fields: [output, link]
   - checker: human_confirm
-observation:
-  days: 7
 `
 
 /** 疑似密钥的证据网址：运行时拼出来，避免密钥扫描误报。 */
@@ -62,7 +61,7 @@ const temp: string[] = []
 
 beforeEach(async () => {
   home = await initTempHome('raindown-delivery-cli-')
-  await writeFile(join(home, 'config/deliverables/two.yaml'), TWO_FIELDS_YAML)
+  specPage({ home, workspace: WS }, 'two', TWO_FIELDS_YAML)
   mkdirSync(join(raindownPaths(home).config, 'principals'), { recursive: true })
   writeFileSync(
     join(raindownPaths(home).config, 'principals/bot.yaml'),
@@ -208,7 +207,7 @@ describe('建任务与领取', () => {
 
 describe('交结果单', () => {
   test('缺两项：退出码 1，逐行列出两个问题，状态不变；--json 有结构化问题', async () => {
-    const id = await newTask('两项都要填', '--deliverable', 'two')
+    const id = await newTask('两项都要填', '--playbook', 'two')
     const claimId = await claim(id)
     const seq = lastSeq()
     const body = { id, claim_id: claimId, status: 'ready', summary: '交了', fields: {} }
@@ -491,8 +490,9 @@ describe('失败、重试与重新领取', () => {
 })
 
 describe('约定', () => {
-  test('带观察期的约定：task show 写明只作记录、要到期检查效果在决策里写成效目标（与任务页同一句）', async () => {
-    const id = await newTask('看观察期', '--deliverable', 'two')
+  test('升级前开的、约定带观察期的任务：task show 写明只作记录、要到期检查效果在决策里写成效目标（与任务页同一句）', async () => {
+    const spec = `${TWO_FIELDS_YAML}observation: { days: 7 }\n`
+    const { id } = oldSpecTask(store(), 'two', spec, WS)
     const shown = (await human('task', 'show', id)).stdout
     expect(shown).toContain('交付约定：两项必填（two，版本')
     expect(shown).toContain(
@@ -888,7 +888,7 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     }
   }
 
-  test('task new --playbook：按做法页开单；kb get 写第几版，有没保存的改动时为空；和 --deliverable 只写一样', async () => {
+  test('task new --playbook：按做法页开单；kb get 写第几版，有没保存的改动时为空；不再收 --deliverable', async () => {
     commitSkill('weekly', 'echo v1\n')
     const page = join(raindownPaths(home).brain, 'skills/weekly/SKILL.md')
     const book =
@@ -907,9 +907,8 @@ describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
     writeFileSync(page, `${book}又写了一句\n`)
     expect([await version(), await version('--task', id)]).toEqual([null, 2])
     const before = lastSeq()
-    const both = ['--playbook', 'weekly', '--deliverable', 'general']
-    const refused = await cli('task', 'new', '写周报', '--workspace', WS, ...both)
-    expect([refused.exit, refused.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    const old = await cli('task', 'new', '写周报', '--workspace', WS, '--deliverable', 'general')
+    expect(old.exit).toBe(2)
     expect(lastSeq()).toBe(before)
   })
 

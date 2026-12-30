@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeKnowledge } from '@raindown/core'
+import { NO_REGISTERED_SECRETS, writeKnowledge } from '@raindown/core'
 import { getEntry } from '../../core/src/search/index-db.ts'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { DATASET_BODY, PLAYBOOK_BODY } from '../src/ui/knowledge-form.ts'
@@ -782,7 +782,7 @@ describe('写坏的规范', () => {
       const r = await writeKnowledge(
         e.e.home,
         { id: 'norms/bad', content: lines({ version: '4' }) },
-        { actor: 'user' },
+        { actor: 'user', registeredSecrets: NO_REGISTERED_SECRETS },
       )
       expect(JSON.stringify(r)).toContain('原来的 version 写坏了')
       expect(readBrain(e.e, 'norms/bad.md')).toBe(text)

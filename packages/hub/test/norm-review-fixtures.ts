@@ -1,6 +1,7 @@
 import { writeKnowledge } from '@raindown/core'
 import { stringify } from 'yaml'
 import { normHeaderOf } from '../../core/test/helpers.ts'
+import { readPages } from './brain-pages.ts'
 import { deliveryEnv, type Env, type ResponseJson, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 
@@ -88,6 +89,7 @@ export async function normBench(
     async sent(over: Record<string, unknown> = {}) {
       const task = (await e.create({ owner_sign_off: false, ...over })).id
       const claim_id = await claim(DOER, task)
+      readPages(e.store, task)
       const got = must(await submit(DOER, task, claim_id))
       return { task, claim_id, receipt: got.submission as ResponseJson }
     },

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { openDatabase } from '@raindown/core'
+import { openDatabase, SecretRedactor } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
-import { SecretRedactor } from '../src/secrets/redactor.ts'
 import {
   claimIdOf,
   createDelivery,

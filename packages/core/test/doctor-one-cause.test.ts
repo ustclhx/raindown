@@ -1,15 +1,14 @@
 import { beforeEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { type DoctorReport, runDoctor } from '../src/doctor.ts'
 import { initRaindownHome } from '../src/init.ts'
 import { createPrincipal } from '../src/principals/write.ts'
 import { createSource } from '../src/sources/write.ts'
-import { validateBrain } from '../src/validate.ts'
 import { unusableWorkspaceText, workspaceProblemText } from '../src/workspaces.ts'
 import { doctorOptions } from './doctor-helpers.ts'
-import { normHeaderOf, tempHome, writeKbFile, writeText } from './helpers.ts'
+import { tempHome, writeText } from './helpers.ts'
 
 /** 一处写坏只报一处：引用它的地方不说"不存在"，也不另外报错，只列在那一条下面。 */
 
@@ -106,27 +105,6 @@ test('数据源写坏：只报数据源，用到它的规则列在下面', async
   expect(bad[0]?.hint).toContain('角色 bb 的自动化规则 site-down')
 })
 
-test('交付约定写坏：只报约定，不建议用 init 补齐；真的没有才说 init', async () => {
-  const file = join(home, 'config/deliverables/triage.yaml')
-  writeText(file, readFileSync(file, 'utf8').replace(/^title:.*$/m, 'titel: x'))
-  const broken = await failures()
-  expect(broken.map((c) => c.id)).toEqual(['deliverable.triage'])
-  expect(broken[0]?.hint).toContain('角色 bb 的自动化规则 site-down')
-  expect(JSON.stringify(broken)).not.toContain('raindown init')
-
-  // 新建角色时用到它，也说改哪个文件。
-  const role = await createPrincipal(home, 'cc', { ...ROLE, automation: [rule()] }, () => null)
-  expect(role.ok ? '' : role.error.message).toContain(
-    '交付约定 triage 的设置文件写坏了，改好 config/deliverables/triage.yaml 就能用，不用新建',
-  )
-
-  rmSync(file)
-  const missing = await failures()
-  expect(missing.map((c) => c.id)).toEqual(['principal.bb.automation'])
-  expect(missing[0]?.message).toContain('没有交付约定 triage')
-  expect(missing[0]?.message).toContain('raindown init')
-})
-
 test('新建角色、数据源时项目写坏了：说改哪个文件，不让新建项目；没有的才说不存在', async () => {
   write('workspaces/demo.yaml', { ...WORKSPACE, kind: 'shop' })
   const role = await createPrincipal(
@@ -145,34 +123,4 @@ test('新建角色、数据源时项目写坏了：说改哪个文件，不让�
   expect(unusableWorkspaceText(home, ['ws/gone'])).toContain('项目不存在：ws/gone')
   // 别的身份看不到项目文件写坏了。
   expect(workspaceProblemText(home, 'ws/demo', false)).toContain('项目不存在：ws/demo')
-})
-
-test('交付约定写坏不算知识断链；真的没有才算', async () => {
-  const file = join(home, 'config/deliverables/general.yaml')
-  writeKbFile(home, 'norms/check-links.md', normHeaderOf({ deliverables: ['general'] }))
-  const links = async () => {
-    const r = await validateBrain(home)
-    return JSON.stringify(r).includes('deliverable:general')
-  }
-  writeText(file, 'titel: x\n')
-  expect(await links()).toBe(false)
-  rmSync(file)
-  expect(existsSync(file)).toBe(false)
-  expect(await links()).toBe(true)
-})
-
-test('规则引用坏约定，还写错了数据源，不说这条规则不用改', async () => {
-  write('deliverables/triage.yaml', 'bad: [')
-  write('principals/bb.yaml', {
-    ...ROLE,
-    automation: [{ ...rule(), when: { on: 'data', source: 'gone' } }],
-  })
-  const bad = await failures()
-  expect(bad.find((c) => c.id === 'deliverable.triage')?.hint).toContain(
-    '角色 bb 的自动化规则 site-down',
-  )
-  expect(bad.find((c) => c.id === 'principal.bb.automation')?.message).toContain(
-    '数据源 gone 不存在',
-  )
-  expect(JSON.stringify(bad)).not.toContain('它们自己不用改')
 })

@@ -602,7 +602,6 @@ describe('最后一次等待之后，写之前再同步读一次角色文件', (
     const r = await t.e.post('/v1/delivery-tasks', {
       goal: '写一段介绍',
       workspace: WS,
-      deliverable: t.deliverable.name,
       assignee: 'bot2',
     })
     expect([r.body.error?.code, t.e.store.seq()]).toEqual(['role_not_authorized', seq])

@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { observationWords } from '@raindown/core'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { SUBMIT_FORM_MAX_BYTES } from '../src/ui/forms.ts'
 import { askedSeq } from './asked-seq.ts'
+import { oldSpecTask, specPage } from './brain-pages.ts'
 import {
   deliveryQuestion,
   expectAnsweredVia,
@@ -34,8 +33,6 @@ async function setup() {
   return e
 }
 
-const deliverableFile = (e: UiEnv, name: string) =>
-  join(e.home, 'config', 'deliverables', `${name}.yaml`)
 /** 运行时拼出来的疑似令牌网址（不写成整段字面量）。 */
 const tokenUrl = () => `https://example.test/r?${['access', 'token'].join('_')}=${'q7'.repeat(12)}`
 
@@ -43,13 +40,11 @@ const submissions = (e: UiEnv, id: string) => e.store.taskSubmissions(id)
 const typesOf = (e: UiEnv, id: string) => e.types(id)
 
 describe('新建任务页', () => {
-  test('只列合法的约定、只显示标题；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
+  test('自带的约定只列通用那份、只显示标题；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
     const e = await setup()
     const page = await e.get('/ui/tasks/new')
     expect(page.status).toBe(200)
     expect(page.html).toContain('<option value="general" selected="">通用交付</option>')
-    writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
-    expect((await e.get('/ui/tasks/new')).html).not.toContain('value="broken"')
     const form = {
       _key: e.hidden(page.html, '_key'),
       workspace: WS,
@@ -72,48 +67,10 @@ describe('新建任务页', () => {
     })
     expect(tasks[0]?.created_by).toBe('user')
   })
-
-  test('选错约定：422、显示 invalid_deliverable 与具体问题，保留目标，没有建任务', async () => {
-    const e = await setup()
-    const page = await e.get('/ui/tasks/new')
-    // 页面打开之后约定文件被改坏。
-    writeFileSync(deliverableFile(e, 'general'), 'title: 通用交付\nfields: []\nchecks: []\n')
-    const before = e.eventCount()
-    const r = await e.post('/ui/tasks', {
-      _key: e.hidden(page.html, '_key'),
-      workspace: WS,
-      goal: '这段目标要保留在表单里',
-      deliverable: 'general',
-    })
-    expect(r.status).toBe(422)
-    expect(r.html).toContain('invalid_deliverable')
-    expect(r.html).toContain('checks')
-    expect(r.html).toContain('这段目标要保留在表单里')
-    expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
-    expect(e.eventCount()).toBe(before)
-  })
 })
 
 describe('新建任务页：列不出来的和收起来的', () => {
   const more = (html: string) => /<details[^>]*id="nt-more"[^>]*>/.exec(html)?.[0] ?? ''
-
-  test('约定文件写错：写明哪几份没列出来；一份能用的也没有时写明建不了和怎么恢复', async () => {
-    const e = await setup()
-    const fine = (await e.get('/ui/tasks/new')).html
-    expect(fine).not.toContain('data-ways-unread')
-    writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
-    const some = (await e.get('/ui/tasks/new')).html
-    expect(some).toContain('data-ways-unread="some"')
-    expect(some).toContain('broken.yaml 暂时读不出来，没有列在这里')
-    const dir = join(e.home, 'config', 'deliverables')
-    for (const f of readdirSync(dir)) writeFileSync(join(dir, f), 'title: [\n')
-    const none = (await e.get('/ui/tasks/new')).html
-    expect(none).toContain('data-ways-unread="all"')
-    expect(none).toContain('现在没有能用的做法和交付约定，建不了任务')
-    expect(none).toContain('general.yaml')
-    rmSync(dir, { recursive: true })
-    expect((await e.get('/ui/tasks/new')).html).toContain('raindown init')
-  })
 
   test('更多设置：缺省收起；填过的、被拒后回填的展开', async () => {
     const e = await setup()
@@ -186,8 +143,10 @@ describe('任务页', () => {
 
   test('带观察期的约定：页面写明不影响签收，要到期检查效果在决策里写度量，链到说明（与 task show 同一句）', async () => {
     const e = await setup()
-    writeFileSync(
-      deliverableFile(e, 'watched'),
+    // 只有升级前的自定义约定写得了观察期。
+    const task = oldSpecTask(
+      e.store,
+      'watched',
       [
         'title: 带观察期',
         'fields:',
@@ -195,10 +154,9 @@ describe('任务页', () => {
         'checks:',
         '  - checker: human_confirm',
         'observation: { days: 7 }',
-        '',
       ].join('\n'),
+      WS,
     )
-    const task = await e.create({ deliverable: 'watched' })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-observation="7"')
     const line = /<p data-observation=[^>]*>([\s\S]*?)<\/p>/.exec(page.html)?.[1] ?? ''
@@ -449,8 +407,9 @@ describe('交结果表单', () => {
 
   test('约定字段叫 summary、idempotency_key 时也能正常交，数值与选项按类型转换', async () => {
     const e = await setup()
-    writeFileSync(
-      deliverableFile(e, 'odd'),
+    specPage(
+      { home: e.home, workspace: WS },
+      'odd',
       [
         'title: 字段名特别',
         'fields:',
@@ -465,7 +424,7 @@ describe('交结果表单', () => {
         '',
       ].join('\n'),
     )
-    const task = await e.create({ deliverable: 'odd' })
+    const task = await e.create({ playbook: 'odd' })
     await e.claim(task.id)
     const form = await e.submitForm(task.id)
     expect(form.html).toContain('name="field.summary"')
@@ -493,8 +452,9 @@ describe('交结果表单', () => {
 
   test('大小：五个各 4000 字的中文字段能交；超过硬上限的请求在解析前被拒、无事件', async () => {
     const e = await setup()
-    writeFileSync(
-      deliverableFile(e, 'long'),
+    specPage(
+      { home: e.home, workspace: WS },
+      'long',
       [
         'title: 长文本',
         'fields:',
@@ -506,7 +466,7 @@ describe('交结果表单', () => {
         '',
       ].join('\n'),
     )
-    const task = await e.create({ deliverable: 'long' })
+    const task = await e.create({ playbook: 'long' })
     await e.claim(task.id)
     const form = await e.submitForm(task.id)
     const long = '测'.repeat(4000)
@@ -524,7 +484,7 @@ describe('交结果表单', () => {
     expect(ok.status).toBe(303)
     expect(submissions(e, task.id)).toHaveLength(1)
 
-    const other = await e.create({ deliverable: 'long' })
+    const other = await e.create({ playbook: 'long' })
     await e.claim(other.id)
     const before = e.eventCount()
     const big = '测'.repeat(Math.ceil(SUBMIT_FORM_MAX_BYTES / 3) + 10)

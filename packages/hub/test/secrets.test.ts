@@ -12,6 +12,7 @@ import {
   readRaindownEnv,
   redactSecrets,
   registerKnownSecrets,
+  SecretRedactor,
   setSecret,
 } from '@raindown/core'
 import {
@@ -23,7 +24,6 @@ import {
   redactingLogger,
   resolveSecretRefs,
   runHub,
-  SecretRedactor,
 } from '../src/index.ts'
 import { askedSeq } from './asked-seq.ts'
 

@@ -25,9 +25,11 @@ import {
   type Principal,
   type Provenance,
   parseVia,
+  type RegisteredSecrets,
   type Result,
   raindownPaths,
   readKbFacts,
+  readPlaybookImpact,
   renderKbDiff,
   researchRefsOf,
   researchRefVisible,
@@ -53,6 +55,7 @@ export interface KbDiffDeps {
   home: string
   git?: GitOptions
   gitleaksBin?: string
+  registeredSecrets: RegisteredSecrets
   now: () => Date
 }
 
@@ -317,12 +320,18 @@ export async function reviewOf(
   if (found.data.state === 'mismatch') return { state: 'history_mismatch', current, diff, research }
   if (!facts.data.commit) return unavailable
   if (facts.data.base !== s.kb_diff.base) return { state: 'base_changed', current, diff, research }
+  const impact = await readPlaybookImpact(deps.home, s.kb_diff.path, s.kb_diff.after, {
+    ...opts,
+    commit: facts.data.commit,
+  })
+  if (!impact.ok) return unavailable
   return {
     state: 'ready',
     current,
     diff,
     fingerprint: kbDiffFingerprint(record, facts.data),
     research,
+    ...(impact.data === null ? {} : { impact: impact.data }),
   }
 }
 

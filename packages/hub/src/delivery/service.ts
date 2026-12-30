@@ -53,6 +53,7 @@ import {
   handoffTaskRequest,
   hiddenKnowledgeProblems,
   hideSecrets,
+  hubProbeSourceOf,
   invalidArgumentsFailure,
   isRoleCredential,
   isTerminalStatus,
@@ -63,7 +64,6 @@ import {
   knowledgeReport,
   knowledgeSnapshots,
   type LedgerEvent,
-  loadDeliverable,
   loadPrincipal,
   loadPrincipalSync,
   localDate,
@@ -128,10 +128,10 @@ import {
   toReportQuestion,
   trialResult,
   USER_ACTOR,
-  unknownDeliverable,
   unreadablePages,
   visibilityOfTask,
   workspaceProblemText,
+  writtenDeliverable,
 } from '@raindown/core'
 import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
@@ -168,7 +168,7 @@ import { mustClaimAgain } from './claim-again.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
-import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
+import { hubProbeSnapshot } from './hub-probe.ts'
 import { afterReview, dropReviews, openReviews } from './norm-review.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
@@ -860,7 +860,7 @@ const pagesLost = (ids: readonly string[]): Result<never> =>
   )
 
 /** 运行里兑现不了的几项：一次列全，各写明在运行里怎么做到，不悄悄丢掉。 */
-function runCannot(c: DeliveryContract): Result<never> | null {
+function runCannot(c: DeliveryContract, readonly?: boolean): Result<never> | null {
   const asked: [field: string, there: boolean, message: string][] = [
     ['assignee', c.assignee !== undefined, '指定谁做：由谁做写在项目的岗位里'],
     ['skills', (c.skills ?? []).length > 0, '另加技能：写进做法里那一步的必读页'],
@@ -870,6 +870,11 @@ function runCannot(c: DeliveryContract): Result<never> | null {
       'owner_sign_off',
       c.owner_sign_off === true,
       '我要亲自看：在做法页的“怎么跑”里写 checks: [human_confirm]',
+    ],
+    [
+      'readonly',
+      readonly === false,
+      '不是只读：流程里的步骤都是只读的，要动手改的另建一张普通任务',
     ],
   ]
   const found = asked.filter(([, there]) => there)
@@ -1920,10 +1925,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           { field: 'owner_sign_off' },
         )
       }
-      if (request.playbook !== undefined && request.deliverable !== undefined) {
-        const message = 'playbook 和 deliverable 只写一样：按做法做就只写 playbook'
+      if (request.deliverable !== undefined) {
+        const message =
+          request.playbook === undefined
+            ? '不再收 deliverable：要按一页做法交，写 playbook；都不写就用自带的通用约定'
+            : '不再收 deliverable：只写 playbook'
         return fail('usage', 'invalid_arguments', message, [
-          { field: 'playbook', code: 'invalid_field', message },
+          { field: 'deliverable', code: 'invalid_field', message },
         ])
       }
       const readonly = request.readonly === true
@@ -1933,12 +1941,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           field: 'owner',
         })
       }
-      const { readonly: _readonly, seen, ...contractInput } = request
+      const { readonly: askedReadonly, seen, ...contractInput } = request
       // 新任务永远写明要不要亲自看：没有这一项的只会是旧任务，旧任务一律等本人签收。
       const contract: DeliveryContract = {
         kind: 'delivery',
         ...contractInput,
-        deliverable: request.deliverable ?? DEFAULT_DELIVERABLE_NAME,
+        deliverable: DEFAULT_DELIVERABLE_NAME,
         owner_sign_off: request.owner_sign_off === true,
       }
       // 结构化值（上下文、父任务、幂等键）含已登记值或高置信疑似密钥时拒绝；目标等走现有的合同检查。
@@ -2003,7 +2011,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           key === undefined ? null : (o.runs?.startedWith(relayed ? null : workspace, key) ?? null)
         if (prior === null) return null
         // 运行做不到的：本人的先说做不到，不因为开过就当成功；总入口的是换了内容。
-        const cannot = playbook === prior.page ? runCannot(contract) : null
+        const cannot = playbook === prior.page ? runCannot(contract, askedReadonly) : null
         if (cannot !== null && !relayed) return cannot
         const page = cannot === null ? playbook : undefined
         return sameStart(prior, { workspace, page, ask: contract.goal, seen })
@@ -2076,7 +2084,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (page?.opens === 'run') {
         if (opts.suggestion !== undefined || o.runs === undefined)
           return fail('failure', 'user_only', '按几步的做法开工，不能从建议里开')
-        const cannot = runCannot(contract)
+        const cannot = runCannot(contract, askedReadonly)
         if (cannot !== null) return cannot
         if (caller.kind === 'role') {
           const asking = caller
@@ -2109,15 +2117,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 他看到的是一次运行，此刻这一页开出来的却是一张普通任务。
       if (seen !== undefined)
         return fail('failure', 'flow_changed', '这一页刚才变了，请看过现在的样子再开始')
-      // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
-      // 做法里写不了 hub_probe。
-      const probeSnapshot =
+      const pinned =
         page === undefined
-          ? await hubProbeSnapshot(o.home, contract.deliverable, contract.workspace, {
-              registry,
-              registeredSecrets,
-            })
-          : ok(null)
+          ? writtenDeliverable(contract.deliverable, DEFAULT_DELIVERABLE_NAME)
+          : pinnedSpec(page.deliverable, { registry, registeredSecrets })
+      if (!pinned.ok) return pinned
+      // 中枢取证（add-observations-and-triage D22）：做法里有 hub_probe 时现读它所指的数据源，核对后固定快照。
+      const probeSnapshot = await hubProbeSnapshot(o.home, pinned.data, contract.workspace)
       if (!probeSnapshot.ok) return (relayed ? settled() : null) ?? probeSnapshot
       if (opts.recheck) {
         const current = await opts.recheck()
@@ -2161,20 +2167,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         }
         if (isTrial(parent)) return trialParent()
       }
-      const pinned =
-        page === undefined
-          ? loadDeliverable(o.home, contract.deliverable, { registry, registeredSecrets })
-          : pinnedSpec(page.deliverable, { registry, registeredSecrets })
-      if (!pinned.ok) {
-        return caller.kind === 'user'
-          ? pinned
-          : unknownDeliverable(contract.deliverable, { registeredSecrets })
-      }
-      // 写入前的约定副本与上面读数据源时看到的取证设置要一致（中途改了约定就请重试）。
-      if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
-        return deliverableChanged()
-      }
-
       // 规范与技能按取快照那一刻的提交固定；技能对建任务的人可见按此刻（已复核过的）身份判。
       const fixed = taskKnowledgeOf(snapshot, {
         workspace: contract.workspace,

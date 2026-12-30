@@ -107,7 +107,8 @@ const REVERT_FIELDS = new Set(['verdict', '_note', 'resume'])
 const CANDIDATE_TEXT: Record<string, string> = {
   role_not_authorized:
     '所选角色现在不能进这个项目（可能已删除、不可用，或未勾选此项目）。请在下方换一个角色或选“不指定”，也可以到角色页的“能进哪些项目”里勾上它后回来刷新。',
-  unknown_deliverable: '所选的交付约定现在不能用了，请在下方换一个再看。',
+  unknown_deliverable:
+    '这条建议写着已经没有的交付约定，批准不了。请驳回；还要做，就把要求写成一页做法，再用它建任务。',
   invalid_deliverable: '所选的交付约定写得有问题，暂时不能用。请在下方换一个，或先改好对应文件。',
 }
 
@@ -590,7 +591,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     }
     // 批准时发现变了：顶部横幅已逐条写明，批准区不再重复原因。
     if (problem !== null && extra.changed) problem = CHANGED_PROBLEM
-    const deliverables = valid.map((e) => ({ value: e.name, label: titles.get(e.name) ?? e.title }))
+    const deliverables = valid
+      .filter((e) => e.name === 'general')
+      .map((e) => ({ value: e.name, label: titles.get(e.name) ?? e.title }))
     const choice = pending
       ? {
           assignee: query.assignee ?? cand?.assignee ?? choiceOfAssignee(content.task.assignee),

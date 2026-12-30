@@ -14,6 +14,7 @@ import {
   isTerminalStatus,
   isWakeSecretUrl,
   jsonBytes,
+  knowledgeSnapshots,
   LOCAL_COMMAND_ARGS_MAX,
   listDeliverables,
   loadDeliverable,
@@ -40,12 +41,12 @@ import {
   type RoleWakeView,
   RULE_FIXED_LIMITS,
   raindownLaunch,
+  raindownPaths,
   readPrincipal,
   renderAgentConfig,
   roleSessionToolDescriptions,
   roleSessionToolNames,
   ruleConfigProblems,
-  ruleFilesSync,
   ruleIfText,
   ruleThenText,
   ruleWhenText,
@@ -434,6 +435,7 @@ export function mountRolePages(
   })
 
   const projectNames = () => loadProjectNames(deps.home, hide)
+  const knowledge = knowledgeSnapshots(raindownPaths(deps.home).brain)
 
   /** 写入口：先查同源，再查会话，通过后才读表单。 */
   const write = (
@@ -958,6 +960,7 @@ export function mountRolePages(
       }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : [])),
     )
     const titleOf = (name: string) => titles.get(name) ?? name
+    const facts = { home: deps.home, knowledge: await knowledge.take(), workspaces: projects.refs }
     return {
       limits: RULE_FIXED_LIMITS,
       rules: rules.map((rule, i) => {
@@ -987,12 +990,10 @@ export function mountRolePages(
         if (why.length > 0) {
           notes.push(`今天有满足条件却没建成的：${why.join('；')}。跳过的不会补建。`)
         }
-        const problems = ruleConfigProblems(
-          rule,
-          i,
-          role,
-          ruleFilesSync(deps.home, rule, projects.refs, deps.registeredSecrets),
-        ).map((p) => ({ item: ruleItemText(p.path), message: projects.inText(p.message) }))
+        const problems = ruleConfigProblems(rule, i, role, facts).map((p) => ({
+          item: ruleItemText(p.path),
+          message: projects.inText(p.message),
+        }))
         return {
           id: rule.id,
           when_text: projects.inText(ruleWhenText(rule)),

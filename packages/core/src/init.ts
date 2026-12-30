@@ -2,12 +2,6 @@ import { existsSync } from 'node:fs'
 import { chmod, lstat, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import {
-  GENERAL_DELIVERABLE_YAML,
-  REVIEW_DELIVERABLE_YAML,
-  TRIAGE_DELIVERABLE_YAML,
-} from './deliverables/builtin.ts'
-import { inspectDeliverablesDir } from './deliverables/load.ts'
-import {
   type GitOptions,
   git,
   gitCommit,
@@ -34,10 +28,8 @@ export interface InitReport {
   created: string[]
   /** 本次产生了提交的仓库。 */
   committed: RepoName[]
-  /** 没有任何缺失项（被拒绝补写的项不算补齐，见 `skipped`）。 */
+  /** 没有任何缺失项。 */
   complete: boolean
-  /** 因目录不安全而拒绝补写的项，写明路径与原因；保留原状，不在链接目标里创建或改动任何文件。 */
-  skipped: { path: string; reason: string }[]
 }
 
 interface RepoFile {
@@ -47,12 +39,7 @@ interface RepoFile {
 }
 
 const REPO_FILES: Record<RepoName, RepoFile[]> = {
-  config: [
-    { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
-    { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
-    { path: 'deliverables/triage.yaml', content: () => TRIAGE_DELIVERABLE_YAML },
-    { path: 'deliverables/review.yaml', content: () => REVIEW_DELIVERABLE_YAML },
-  ],
+  config: [{ path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML }],
   brain: [
     { path: '.gitleaks.toml', content: () => GITLEAKS_TOML },
     { path: 'AGENTS.md', content: brainAgentsMd },
@@ -99,7 +86,6 @@ export async function initRaindownHome(
   const paths = raindownPaths(home)
   const created: string[] = []
   const committed: RepoName[] = []
-  const skipped: InitReport['skipped'] = []
   const rel = (p: string) => toPosix(relative(home, p))
 
   // config 本身是链接（指向外部目录、悬空、自环都算）时，在创建任何东西之前整体拒绝：
@@ -135,16 +121,6 @@ export async function initRaindownHome(
 
       const newFiles: string[] = []
       for (const f of REPO_FILES[repo]) {
-        // 约定目录是链接或越出数据目录时拒绝补写：不创建、不改动链接目标里的任何东西。
-        if (repo === 'config' && f.path.startsWith('deliverables/')) {
-          const state = inspectDeliverablesDir(home)
-          if (state.state === 'unsafe') {
-            if (!skipped.some((s) => s.path === state.path)) {
-              skipped.push({ path: state.path, reason: state.reason })
-            }
-            continue
-          }
-        }
         if (await createIfMissing(join(dir, f.path), f.content())) newFiles.push(f.path)
       }
       created.push(...newFiles.map((f) => `${repo}/${f}`))
@@ -183,8 +159,7 @@ export async function initRaindownHome(
     home,
     created,
     committed,
-    complete: created.length === 0 && skipped.length === 0,
-    skipped,
+    complete: created.length === 0,
   })
 }
 
@@ -192,13 +167,5 @@ export function formatInitReport(r: InitReport): string {
   if (r.complete) return `raindown-home：${r.home}\n无缺失项`
   const lines = [`raindown-home：${r.home}`]
   if (r.created.length > 0) lines.push('补齐了以下项：', ...r.created.map((c) => `  + ${c}`))
-  if (r.skipped.length > 0) {
-    lines.push(
-      '没有补写以下项（为了不碰数据目录以外的东西，已原样保留）：',
-      ...r.skipped.map(
-        (s) => `  ! ${s.path}：${s.reason}。请先处理这个目录，再重新运行 raindown init`,
-      ),
-    )
-  }
   return lines.join('\n')
 }

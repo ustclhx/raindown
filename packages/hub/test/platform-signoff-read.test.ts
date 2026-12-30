@@ -84,7 +84,7 @@ describe('读取不漏也不重', () => {
     })
     targets.push(target)
     const w = await world({ prepare: withProbe(target.url()) })
-    const t = await w.submitted({ deliverable: 'probed' })
+    const t = await w.submitted({ playbook: 'probed' })
     await w.evidence().idle()
     expect((await w.show(t.id)).delivery.evidence.state).toBe('fail')
     asked(w, t, says('e-2', t.at(2), 'e-1', '通过'))

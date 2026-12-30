@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
+import { specPage } from '../packages/hub/test/brain-pages.ts'
 import { BUN } from './bot-access-e2e-fixtures.ts'
 import { claim, newTask, noModelCalls, report, taskOf } from './observations-e2e-fixtures.ts'
 import { GIT_ID, gitEnv, outcomeWorld } from './outcomes-e2e-fixtures.ts'
@@ -48,7 +49,7 @@ describe('9.7 从空仓库交出首个提交能被验收', () => {
           JSON.stringify(repo),
         ),
       ).toBe(true)
-      writeFileSync(join(paths.config, 'deliverables', `${NAME}.yaml`), CONTRACT)
+      specPage({ home: w.home, workspace: 'ws/demo' }, NAME, CONTRACT)
       const env = gitEnv(w)
       const run = async (...args: string[]) => {
         const r = await w.sb.run(['git', '-C', repo, ...args], env)
@@ -68,10 +69,11 @@ describe('9.7 从空仓库交出首个提交能被验收', () => {
       expect(existsSync(file)).toBe(true)
       const aa = readFileSync(file, 'utf8').trim()
 
-      const t = await newTask(w, { goal: '交出首个提交', deliverable: NAME, assignee: 'aa' })
+      const t = await newTask(w, { goal: '交出首个提交', playbook: NAME, assignee: 'aa' })
       expect(t.status).toBe(201)
       const got = await claim(w, t.id, aa)
       expect(got.status).toBe(200)
+      await w.api('POST', '/v1/kb/get', { id: `skills/${NAME}`, task: t.id }, aa)
 
       // 角色动手之前：这是一个仓库，但还没有 HEAD，也没有任何提交。
       expect((await run('rev-parse', '--is-inside-work-tree')).out).toBe('true')

@@ -691,6 +691,194 @@
                 "check_failed",
                 "not_finished"
               ]
+            },
+            "impact": {
+              "description": "改的是一页在用的做法：会影响哪里；没有哪里在用就没有这一项",
+              "type": "object",
+              "properties": {
+                "seen": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$",
+                  "description": "看到的是哪一版：保存、批准时原样带回，变了就不写入"
+                },
+                "every": {
+                  "type": "object",
+                  "properties": {
+                    "before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "after": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "before",
+                    "after"
+                  ],
+                  "additionalProperties": false,
+                  "description": "什么时候自己开始，改之前和改之后；没写为 null"
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "要交的和检查变了什么，一条一句；没变是空的"
+                },
+                "projects": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "uses": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "auto",
+                            "entry",
+                            "default"
+                          ]
+                        },
+                        "description": "auto 打开了自己开始；entry 总入口能用它开工；default 总入口派出的活默认按它做"
+                      },
+                      "people": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "post": {
+                              "type": "string"
+                            },
+                            "who": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "description": "此刻的显示名，重名的带标识；角色不在了就是标识"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "post",
+                            "who"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "改完以后用到的岗位各由谁担任，前面的先做；没人是空的"
+                      },
+                      "problems": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "改完以后在这个项目用不了的原因；用得了是空的"
+                      }
+                    },
+                    "required": [
+                      "workspace",
+                      "uses",
+                      "people",
+                      "problems"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "开着这一页的项目"
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "此刻的显示名，重名的带标识；角色不在了就是标识"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "rule": {
+                        "type": "string"
+                      },
+                      "when": {
+                        "type": "string",
+                        "description": "什么时候：几点，或哪个数据源来了数据"
+                      },
+                      "condition": {
+                        "type": "string",
+                        "description": "满足什么"
+                      },
+                      "workspaces": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                          "description": "workspace 标识，形如 ws/<id>"
+                        },
+                        "description": "会在哪几个项目建任务；说不出来是空的"
+                      },
+                      "problems": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "改完以后执行不了的原因；能执行是空的"
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "rule",
+                      "when",
+                      "condition",
+                      "workspaces",
+                      "problems"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "选了这一页的自动化规则"
+                }
+              },
+              "required": [
+                "seen",
+                "every",
+                "changes",
+                "projects",
+                "rules"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -809,6 +997,194 @@
           ],
           "additionalProperties": false,
           "description": "本人退回的判断与文件恢复了没有"
+        },
+        "revert_impact": {
+          "description": "只给本人：已写进知识库、现在退回（或接着恢复）会影响哪里；没有哪里在用就没有",
+          "type": "object",
+          "properties": {
+            "seen": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "看到的是哪一版：保存、批准时原样带回，变了就不写入"
+            },
+            "every": {
+              "type": "object",
+              "properties": {
+                "before": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "after": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "before",
+                "after"
+              ],
+              "additionalProperties": false,
+              "description": "什么时候自己开始，改之前和改之后；没写为 null"
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "要交的和检查变了什么，一条一句；没变是空的"
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                    "description": "workspace 标识，形如 ws/<id>"
+                  },
+                  "uses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "entry",
+                        "default"
+                      ]
+                    },
+                    "description": "auto 打开了自己开始；entry 总入口能用它开工；default 总入口派出的活默认按它做"
+                  },
+                  "people": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "post": {
+                          "type": "string"
+                        },
+                        "who": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string",
+                                "description": "此刻的显示名，重名的带标识；角色不在了就是标识"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "post",
+                        "who"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "改完以后用到的岗位各由谁担任，前面的先做；没人是空的"
+                  },
+                  "problems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "改完以后在这个项目用不了的原因；用得了是空的"
+                  }
+                },
+                "required": [
+                  "workspace",
+                  "uses",
+                  "people",
+                  "problems"
+                ],
+                "additionalProperties": false
+              },
+              "description": "开着这一页的项目"
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "此刻的显示名，重名的带标识；角色不在了就是标识"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "when": {
+                    "type": "string",
+                    "description": "什么时候：几点，或哪个数据源来了数据"
+                  },
+                  "condition": {
+                    "type": "string",
+                    "description": "满足什么"
+                  },
+                  "workspaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    },
+                    "description": "会在哪几个项目建任务；说不出来是空的"
+                  },
+                  "problems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "改完以后执行不了的原因；能执行是空的"
+                  }
+                },
+                "required": [
+                  "role",
+                  "rule",
+                  "when",
+                  "condition",
+                  "workspaces",
+                  "problems"
+                ],
+                "additionalProperties": false
+              },
+              "description": "选了这一页的自动化规则"
+            }
+          },
+          "required": [
+            "seen",
+            "every",
+            "changes",
+            "projects",
+            "rules"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

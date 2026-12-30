@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fail, type LedgerEvent, ok } from '@raindown/core'
@@ -118,18 +118,6 @@ test('没有知识库也能从账本重建带规范和技能的交付任务', as
   const home = mkdtempSync(join(tmpdir(), 'replay-pins-'))
   const ledger = await openLedger(join(home, 'db'))
   try {
-    const dir = join(home, 'config', 'deliverables')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(
-      join(dir, 'general.yaml'),
-      `title: 核对
-fields:
-  - {name: receipt, label: 单据, help: 填单号, type: text}
-checks:
-  - {checker: required_fields, params: {fields: [receipt]}}
-  - {checker: human_confirm, params: {}}
-`,
-    )
     const service = createDeliveryService({
       approvalUrl: testApprovalUrl,
       entry: null,

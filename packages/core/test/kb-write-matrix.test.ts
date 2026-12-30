@@ -145,6 +145,7 @@ const NOT_WRITERS: Record<string, string> = {
   parseKbMark: '认出标记行',
   checkKbApply: '只读（核对这份差异此刻能不能写进去）',
   checkKbRevert: '只读（核对一份已生效的差异此刻能不能恢复）',
+  readRevertImpact: '只读（算出现在退回会影响哪里）',
   lastAutoApplied: '只读（查条目最近一次是谁写的）',
   autoRecentText: '纯函数（最近 30 天对错的说法）',
   autoTrialText: '纯函数（攒到第几条的说法）',

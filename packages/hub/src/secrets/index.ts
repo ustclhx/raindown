@@ -1,10 +1,5 @@
 export { redactingLogger } from './logger.ts'
-export {
-  redactDeep,
-  SECRET_MIN_LENGTH,
-  SecretRedactor,
-  secretLabel,
-} from './redactor.ts'
+export { redactDeep } from './redactor.ts'
 export {
   collectSecretRefs,
   createHubSecrets,

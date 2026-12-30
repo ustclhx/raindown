@@ -6,6 +6,7 @@ import { actsVerdict } from '../src/delivery/approval.ts'
 import { createPrincipalService, type EventInput, openLedger, runHub } from '../src/index.ts'
 import { approvalsOf } from '../src/ledger/approvals.ts'
 import { flowBasis } from './basis-fixtures.ts'
+import { readPages } from './brain-pages.ts'
 import { approvalAsked } from './chat-ledger-fixtures.ts'
 import { type ResponseJson, WS } from './delivery-fixtures.ts'
 import { deliveryContractOf, NO_NORMS, pinnedPlain, platformAnswerOf } from './ledger-helpers.ts'
@@ -242,29 +243,52 @@ test('使用者接管问过点头、补过话的任务：在网页上照常交�
 
 describe('只有网页上那一下算（各 100 次 0 放行）', () => {
   beforeEach(() => start())
-  const times = async (run: (i: number) => Promise<unknown>) => {
-    for (let i = 0; i < 100; i++) await run(i)
+  const times = async (run: (i: number) => Promise<unknown>, n = 100) => {
+    for (let i = 0; i < n; i++) await run(i)
   }
 
-  test('普通答复、打字说同意、平台签收、角色凭据、自己写进账本的接着做', async () => {
+  /** 问了点头、还没人点；`run` 做 100 次，账本不变，还在等。 */
+  async function neverAgrees(
+    run: (id: string, approval_id: string) => (i: number) => Promise<unknown>,
+    n?: number,
+  ) {
     const r = await t.running()
     const { approval_id } = (await t.ask(r.id, r.claim)).body.data
     await t.e.reactor?.idle()
-    const block_seq = t.e.store.latestTaskEvent(r.id, 'task.blocked')?.seq
-    const base = { task_id: r.id, workspace: WS }
     const before = t.e.store.seq()
-    await times(async (i) => {
-      const said = await t.e.post(`/v1/tasks/${r.id}/reply`, { block_seq, text: '同意' })
+    await times(run(r.id, approval_id), n)
+    expect(t.e.store.seq()).toBe(before)
+    expect(t.task(r.id).blocked?.reason).toBe('approval')
+  }
+
+  test('普通答复', () =>
+    neverAgrees((id) => async () => {
+      const block_seq = t.e.store.latestTaskEvent(id, 'task.blocked')?.seq
+      const said = await t.e.post(`/v1/tasks/${id}/reply`, { block_seq, text: '同意' })
       expect(said.body.error.code).toBe('awaiting_approval')
-      const typed = await t.w.post(
-        `/ui/tasks/${r.id}/reply`,
-        { _block: String(block_seq), _text: '同意' },
-        { handmade: true },
-      )
-      expect(typed.status).toBe(409)
-      expect(typed.html).toContain('写在这里不算')
-      // 角色凭据、没登录的、别的网站发来的，都点不了。
-      const path = `/ui/tasks/${r.id}/approval`
+    }))
+
+  // 每次都要画一整页，100 次分两半。
+  test.each([1, 2])('在网页上打字说同意（第 %i 个 50 次）', () =>
+    neverAgrees(
+      (id) => async () => {
+        const block_seq = t.e.store.latestTaskEvent(id, 'task.blocked')?.seq
+        const typed = await t.w.post(
+          `/ui/tasks/${id}/reply`,
+          { _block: String(block_seq), _text: '同意' },
+          { handmade: true },
+        )
+        expect(typed.status).toBe(409)
+        expect(typed.html).toContain('写在这里不算')
+      },
+      50,
+    ),
+  )
+
+  test('角色凭据、没登录的、别的网站发来的、自己写进账本的接着做', () =>
+    neverAgrees((id, approval_id) => async (i) => {
+      const base = { task_id: id, workspace: WS }
+      const path = `/ui/tasks/${id}/approval`
       const fields = { _approval: approval_id, _decision: 'agreed' }
       const role = await t.w.post(path, fields, {
         handmade: true,
@@ -291,10 +315,7 @@ describe('只有网页上那一下算（各 100 次 0 放行）', () => {
         )
         expect(decided.ok).toBe(false)
       }
-    })
-    expect(t.e.store.seq()).toBe(before)
-    expect(t.task(r.id).blocked?.reason).toBe('approval')
-  })
+    }))
 
   test('要看着原因签收的，平台上签收 100 次都不算；网页上能签', async () => {
     const r = await t.running({ owner_sign_off: true })
@@ -352,7 +373,7 @@ for (const waits of [false, true])
       probed(t.e.home, target.url())
     })
     const running = (over: Record<string, unknown> = {}) =>
-      t.running({ ...(waits ? { deliverable: 'probed' } : {}), ...over })
+      t.running({ ...(waits ? { playbook: 'probed' } : {}), ...over })
     /** 交上来、等查完；返回任务状态和要看的原因，并核对重放后相同。 */
     async function handIn(id: string, claim: string, did?: Parameters<TalkEnv['submit']>[2]) {
       const r = await t.submit(id, claim, did)
@@ -474,6 +495,7 @@ for (const waits of [false, true])
     test('问过却没带、编号不对、写两次：400，账本不变，任务仍在做', async () => {
       const r = await running()
       const a = await t.agree(r.id, r.claim)
+      readPages(t.e.store, r.id)
       const did = { approval_id: a.approval_id }
       for (const [extra, words] of [
         [{}, '没做就交空列表'],

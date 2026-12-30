@@ -13,12 +13,13 @@ import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { problemsText, typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
+import { typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
+import { BUILTIN_DELIVERABLES, builtinDeliverable, isBuiltinDeliverable } from './builtin.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
-import { DELIVERABLE_FIELD_TYPES, DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
+import { DELIVERABLE_FIELD_TYPES, deliverableSpec } from './schema.ts'
 import {
-  containsSpecSecret,
   hideSecrets,
+  NO_REGISTERED_SECRETS,
   type RegisteredSecrets,
   scanSpecSecrets,
 } from './secrets.ts'
@@ -26,12 +27,11 @@ import type { DeliverableSpec, PinnedDeliverable, SpecProblem } from './types.ts
 import { deliverableVersion, withDeliverableDefaults } from './version.ts'
 
 /**
- * 交付约定的加载（add-delivery-tasks D2）：`config/deliverables/<名字>.yaml`。
+ * 交付约定（add-delivery-tasks D2、add-playbook-flows F10）：自带三份，别的由做法页编成同一种格式。
  *
- * 只读该目录下直接存在的普通文件。目录本身是链接、真实位置越出本数据目录的 `config/`，
- * 或文件是链接、目录、其他类型时，一律按"不存在"处理，不读取链接目标。
- * 校验顺序：大小与 YAML（禁用别名）→ schema → 检查器名 → 参数 → 交叉校验；
- * 另外整份文件做密钥检查。任何问题的路径和说明都不回显密钥。
+ * 校验顺序：schema → 检查器名 → 参数 → 交叉校验；另外整份做密钥检查。任何问题的路径和说明都不回显密钥。
+ * 这里也有别的配置目录共用的安全读法：目录是链接、真实位置越出 `config/`，或文件是链接、目录、其他类型时，
+ * 不读取链接目标。
  */
 
 /** 约定文件的大小上限。 */
@@ -44,7 +44,7 @@ export interface DeliverableLoadOptions {
   registeredSecrets: RegisteredSecrets
 }
 
-/** `config/deliverables` 目录的状况；`raindown init` 补写默认约定前也用它判断能不能写。 */
+/** `config/` 下一个子目录的状况。 */
 export type DeliverablesDirState =
   | { state: 'ok'; path: string }
   /** 目录不存在（上级 `config/` 正常或也不存在），可以创建。 */
@@ -56,20 +56,8 @@ const isMissing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
   (error as NodeJS.ErrnoException)?.code === 'ENOTDIR'
 
-/** 约定目录的路径。 */
-export const deliverablesDir = (home: string): string =>
-  join(raindownPaths(home).config, 'deliverables')
-
 /**
- * 检查 `config/deliverables` 能不能读写：这一级不是链接、是目录，且解析后的真实位置正好是
- * 本数据目录（真实位置）下的 `config/deliverables`——`config/` 本身是链接时同样不安全。
- */
-export function inspectDeliverablesDir(home: string): DeliverablesDirState {
-  return inspectConfigSubdir(home, 'deliverables')
-}
-
-/**
- * 检查数据目录 `config/<sub>` 能不能读写（交付约定与角色文件共用，add-role-claims D2）：
+ * 检查数据目录 `config/<sub>` 能不能读写（add-role-claims D2）：
  * 这一级不是链接、是目录，且真实位置正好是本数据目录（真实位置）下的 `config/<sub>`。
  */
 export function inspectConfigSubdir(home: string, sub: string): DeliverablesDirState {
@@ -341,132 +329,67 @@ export function readRegularFile(path: string, max = DELIVERABLE_FILE_MAX_BYTES):
   }
 }
 
-/** 约定名里可能恰好有登记值（名字取自调用方或文件名），返回前一律遮蔽。 */
-export const unknownDeliverable = (
-  name: string,
-  options: DeliverableLoadOptions,
-): Result<never> => {
-  const shown = hideSecrets(name, options.registeredSecrets)
-  return fail(
-    'failure',
-    'unknown_deliverable',
-    `找不到交付约定 ${shown}（config/deliverables/${shown}.yaml）`,
-  )
-}
-
-const invalidDeliverable = (
-  name: string,
-  problems: SpecProblem[],
-  options: DeliverableLoadOptions,
-): Result<never> =>
+/** 约定名里可能恰好有登记值，返回前一律遮蔽。 */
+export const unknownDeliverable = (name: string, options: DeliverableLoadOptions): Result<never> =>
   fail(
     'failure',
-    'invalid_deliverable',
-    `交付约定 ${hideSecrets(name, options.registeredSecrets)} 不合法：${problemsText(problems)}`,
-    { problems },
+    'unknown_deliverable',
+    `没有交付约定 ${hideSecrets(name, options.registeredSecrets)}：只有自带的 ${BUILTIN_DELIVERABLES.join('、')}，别的要求写成一页做法`,
   )
 
-/**
- * 读取并校验一份约定，返回中枢要固定进任务的 `{ name, version, spec }`。每次都现读文件，不缓存。
- * 找不到（含名字不合法、目录或文件不安全）返回 `unknown_deliverable`；
- * 不合法返回 `invalid_deliverable`，`details.problems` 逐条给出路径与说明。
- */
-export function loadDeliverable(
-  home: string,
+/** 自带的一份；`home` 不再用到，留着参数是因为页面和对话那几处还照旧调用。 */
+export const loadDeliverable = (
+  _home: string,
   name: string,
   options: DeliverableLoadOptions,
-): Result<PinnedDeliverable> {
-  if (!DELIVERABLE_NAME_RE.test(name)) return unknownDeliverable(name, options)
-  const dir = inspectDeliverablesDir(home)
-  if (dir.state !== 'ok') return unknownDeliverable(name, options)
-  const file = readRegularFile(join(dir.path, `${name}.yaml`))
-  switch (file.kind) {
-    case 'absent':
-      return unknownDeliverable(name, options)
-    case 'too_large':
-      return invalidDeliverable(
-        name,
-        [problem('', `约定文件不能超过 ${DELIVERABLE_FILE_MAX_BYTES / 1024} KiB`)],
-        options,
-      )
-    case 'not_utf8':
-      return invalidDeliverable(name, [problem('', '约定文件不是 UTF-8 文本')], options)
-  }
-  const yaml = parseYaml(file.text)
-  if (!yaml.ok) return invalidDeliverable(name, yaml.problems, options)
-  const checked = checkDeliverableSpec(yaml.value, options)
-  if (!checked.ok) return invalidDeliverable(name, checked.problems, options)
-  // 名字会随副本固定进任务，同样不能含登记值或疑似密钥。
-  if (containsSpecSecret(name, options.registeredSecrets)) {
-    return invalidDeliverable(name, [problem('', '约定名疑似含有密钥，请给文件换个名字')], options)
-  }
-  return ok({ name, version: deliverableVersion(checked.spec), spec: checked.spec })
+): Result<PinnedDeliverable> =>
+  isBuiltinDeliverable(name) ? ok(builtinDeliverable(name)) : unknownDeliverable(name, options)
+
+export type DeliverableListEntry = {
+  name: string
+  ok: true
+  version: string
+  title: string
+  spec: DeliverableSpec
 }
 
-/** 体检用：目录里一个约定文件的加载结果。 */
-export type DeliverableListEntry =
-  | { file: string; name: string; ok: true; version: string; title: string; spec: DeliverableSpec }
-  | { file: string; name: string | null; ok: false; code: string; problems: SpecProblem[] }
+/** 自带的三份。 */
+export const listDeliverables = (
+  _home: string,
+  _options: DeliverableLoadOptions,
+): { entries: DeliverableListEntry[] } => ({
+  entries: BUILTIN_DELIVERABLES.map((name) => {
+    const { version, spec } = builtinDeliverable(name)
+    return { name, ok: true, version, title: spec.title, spec }
+  }),
+})
 
 /**
- * 列出 `config/deliverables/` 下每个 `.yaml` 文件是否合法（`raindown doctor` 用）。
- * 目录不安全或不存在时不列文件；链接、子目录等不是普通文件的条目标为未读取。
+ * 体检用：`config/deliverables/` 里升级前改过的、自定义的，都不再生效；内容和随程序发的一样的不算。链接不读，也算一份。
  */
-export function listDeliverables(
-  home: string,
-  options: DeliverableLoadOptions,
-): { dir: DeliverablesDirState; entries: DeliverableListEntry[] } {
-  const dir = inspectDeliverablesDir(home)
-  if (dir.state !== 'ok') return { dir, entries: [] }
-  const entries: DeliverableListEntry[] = []
-  for (const file of readdirSync(dir.path).sort()) {
-    if (!file.endsWith('.yaml')) continue
-    // 文件名与约定名都可能恰好含登记值：列出来的一律是遮蔽后的写法。
-    const shown = hideSecrets(file, options.registeredSecrets)
-    const name = file.slice(0, -'.yaml'.length)
-    const shownName = hideSecrets(name, options.registeredSecrets)
-    if (!DELIVERABLE_NAME_RE.test(name)) {
-      entries.push({
-        file: shown,
-        name: null,
-        ok: false,
-        code: 'invalid_deliverable',
-        problems: [
-          problem('', '文件名不合法：只能由小写字母开头，包含小写字母、数字和 -，不超过 48 个字符'),
-        ],
-      })
-      continue
-    }
-    const loaded = loadDeliverable(home, name, options)
-    if (loaded.ok) {
-      entries.push({
-        file: shown,
-        // 成功项返回真实约定名：建任务和重新加载都按它查找。名字已在加载时查过登记值与高置信密钥，
-        // 只命中低置信规则的普通名字（例如 sk-learn-…）不能被遮蔽成查不回去的标记。
-        name: loaded.data.name,
-        ok: true,
-        version: loaded.data.version,
-        title: loaded.data.spec.title,
-        spec: loaded.data.spec,
-      })
-    } else if (loaded.error.code === 'unknown_deliverable') {
-      entries.push({
-        file: shown,
-        name: shownName,
-        ok: false,
-        code: 'unknown_deliverable',
-        problems: [problem('', '不是普通文件（链接、目录都不读取），已忽略')],
-      })
-    } else {
-      const details = loaded.error.details as { problems: SpecProblem[] }
-      entries.push({
-        file: shown,
-        name: shownName,
-        ok: false,
-        code: loaded.error.code,
-        problems: details.problems,
-      })
-    }
-  }
-  return { dir, entries }
+export function leftoverDeliverables(home: string): { dir: DeliverablesDirState; files: string[] } {
+  const dir = inspectConfigSubdir(home, 'deliverables')
+  if (dir.state !== 'ok') return { dir, files: [] }
+  const files = readdirSync(dir.path)
+    .filter((file) => file.endsWith('.yaml') && !file.startsWith('.'))
+    .sort()
+  return { dir, files: files.filter((file) => !sameAsBuiltin(join(dir.path, file), file)) }
+}
+
+/** 2026-12-23 随程序写进数据目录的 `review`：后来只改了两处措辞，没动过它的人不该被说"改过"。 */
+const SHIPPED_REVIEW = '36a8e436c4dfd9c0'
+
+function sameAsBuiltin(path: string, file: string): boolean {
+  const name = file.slice(0, -'.yaml'.length)
+  if (!isBuiltinDeliverable(name)) return false
+  const read = readRegularFile(path)
+  const yaml = read.kind === 'text' ? parseYaml(read.text) : null
+  if (!yaml?.ok) return false
+  const checked = checkDeliverableSpec(yaml.value, { registeredSecrets: NO_REGISTERED_SECRETS })
+  if (!checked.ok) return false
+  const version = deliverableVersion(checked.spec)
+  return (
+    version === builtinDeliverable(name).version ||
+    (name === 'review' && version === SHIPPED_REVIEW)
+  )
 }

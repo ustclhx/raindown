@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DATA_FIELD_HINT,
@@ -29,6 +29,7 @@ import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
 import type { ConnectBackend } from '../src/connect/index.ts'
 import { FREE_TEXT_FIELDS } from '../src/ledger/scrub.ts'
+import { readPages, specPage } from './brain-pages.ts'
 import { behindProxy, hubClient } from './connect-rig.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
@@ -415,8 +416,9 @@ async function externalQuestion(e: Env) {
 
 /** 本人建一张只读任务，fr 领取后交结果单：结果单带标记，任务停在等签收。 */
 async function externalSubmission(e: Env) {
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', 'with-link.yaml'),
+  specPage(
+    { home: e.home, workspace: WS },
+    'with-link',
     `title: 附证据
 fields:
   - name: output
@@ -429,9 +431,10 @@ checks:
   - checker: human_confirm
 `,
   )
-  const task = await e.create({ readonly: true, deliverable: 'with-link' })
+  const task = await e.create({ readonly: true, playbook: 'with-link' })
   const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/claim`, {})
   const claimId = claimed.body.data.claim.claim_id as string
+  readPages(e.store, task.id)
   const sent = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, {
     claim_id: claimId,
     status: 'ready',
@@ -1097,8 +1100,9 @@ exitTest(
 
 test('大量引号、反斜线和制表符转义后，历史每页仍前进且能还原净化后的原文', async () => {
   const e = await setup()
-  writeFileSync(
-    join(e.home, 'config', 'deliverables', 'long-text.yaml'),
+  specPage(
+    { home: e.home, workspace: WS },
+    'long-text',
     `title: 长文
 fields:
   - name: output
@@ -1109,9 +1113,10 @@ checks:
   - checker: human_confirm
 `,
   )
-  const { id } = await e.create({ readonly: true, deliverable: 'long-text' })
+  const { id } = await e.create({ readonly: true, playbook: 'long-text' })
   const path = `/v1/tasks/${id}`
   const claim = await e.roleCall(FR, 'POST', `${path}/claim`, {})
+  readPages(e.store, id)
   const content = `开头${'"\\\t'.repeat(1100)}结尾`
   const sent = await e.roleCall(FR, 'POST', `${path}/report`, {
     claim_id: claim.body.data.claim.claim_id,

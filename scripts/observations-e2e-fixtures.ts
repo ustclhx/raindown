@@ -618,7 +618,7 @@ export async function newTask(
   w: World,
   body: {
     goal: string
-    deliverable?: string
+    playbook?: string
     assignee?: string
     readonly?: boolean
     workspace?: string
