@@ -144,7 +144,7 @@ const ROWS: Row[] = [
     },
   },
   {
-    name: '工作流停下了',
+    name: '运行停下了',
     source: 'flow',
     level: 'interrupt',
     make: async (levels) => {

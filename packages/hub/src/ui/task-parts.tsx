@@ -94,7 +94,7 @@ export const RunPageNote: FC<{ run: TaskRun | null; when?: string }> = ({
   when = '要换人、退回或停掉',
 }) => (
   <p data-run-page className="text-muted-foreground">
-    这是工作流里的一步，{when}，请到
+    这是一次运行里的一步，{when}，请到
     <RunLink run={run} />。
   </p>
 )
@@ -107,7 +107,7 @@ export const RunLink: FC<{ run: TaskRun | null }> = ({ run }) =>
 export const RunOf: FC<{ run: TaskRun | null }> = ({ run }) =>
   run?.about ? (
     <p data-task-run className="wrap-anywhere">
-      工作流<TextLink href={run.href}>{run.about.name}</TextLink>里的一步：{run.about.step}
+      运行<TextLink href={run.href}>“{run.about.name}”</TextLink>里的一步：{run.about.step}
     </p>
   ) : null
 

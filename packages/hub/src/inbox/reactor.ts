@@ -317,6 +317,10 @@ export function approvalBody(p: {
   ].join('\n')
 }
 
+/** 说的是不是同一件事：第一行“来源：…”不比，叫法改了不去动已经写下的条目。 */
+const sameWords = (a: string, b: string): boolean =>
+  a.replace(/^来源：.*\n/, '') === b.replace(/^来源：.*\n/, '')
+
 /** 领取到期条目的正文：谁领的、何时领、何时到期，以及使用者可以怎么处理（D10）。 */
 export function expiredBody(p: {
   claimant: string
@@ -802,7 +806,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       ...want.flatMap((w): EventInput[] => {
         const now = open.find((i) => i.id === w.item_id)
         const body = bodyOf(w)
-        if (now === undefined || now.body === body || w.keep) return []
+        if (now === undefined || sameWords(now.body, body) || w.keep) return []
         if (w.provenance !== undefined && !openedWithMark(w)) return []
         return [{ type: 'inbox.item_updated', workspace, payload: { item_id: w.item_id, body } }]
       }),
@@ -846,18 +850,24 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       const { workspace, item_id, source_seq, source_ref, title } = w
       const same = mine.filter((i) => i.source_ref === source_ref)
       const open = same.find((i) => i.state === 'open')
-      const body = clipText(w.body, INBOX_BODY_MAX)
+      const [shown, body] = [clipText(title, INBOX_TITLE_MAX), clipText(w.body, INBOX_BODY_MAX)]
       if (open !== undefined)
-        return open.body === body
+        return sameWords(open.body, body)
           ? []
-          : [{ type: 'inbox.item_updated', workspace, payload: { item_id: open.id, body } }]
+          : [
+              {
+                type: 'inbox.item_updated',
+                workspace,
+                payload: { item_id: open.id, title: shown, body },
+              },
+            ]
       if (same.some((i) => shownUntil(i.id) > source_seq)) return []
       return [
         inboxItemCreated(ledger, {
           workspace,
           payload: {
             ...{ item_id, source_seq, source_ref, body, source: 'flow', actions: [] },
-            title: clipText(title, INBOX_TITLE_MAX),
+            title: shown,
           },
         }),
       ]

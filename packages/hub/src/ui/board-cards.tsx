@@ -274,7 +274,7 @@ export const ExternalBadge = () => (
 export const CardRun: FC<{ run: TaskRun }> = ({ run }) => (
   <p className={cn(line, 'text-muted-foreground')} data-task-run>
     <TextLink href={run.href}>
-      {run.about ? `${run.about.name} · ${run.about.step}` : '工作流里的一步'}
+      {run.about ? `${run.about.name} · ${run.about.step}` : '一次运行里的一步'}
     </TextLink>
   </p>
 )

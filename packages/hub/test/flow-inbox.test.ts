@@ -27,7 +27,7 @@ test('换了人、份数够得着了：那条关；换上的人也没成又停�
   for (const n of [1, 2]) await h.lose(run, 'draft', n, '额度用完')
   const [first] = await items(h)
   expect(first).toMatchObject({ state: 'open', source_ref: run, task_id: null, actions: [] })
-  expect(first?.title).toBe('[ws/demo-app] 工作流停下了：多方独立出方案')
+  expect(first?.title).toBe('[ws/demo-app] 运行停下了：多方独立出方案')
   expect(first?.body).toContain('现在最多只能凑齐 1 份')
   expect(first?.body).toContain('示例甲（aa） 报失败：额度用完')
   expect(first?.body).toContain(`/ui/runs/${run}`)

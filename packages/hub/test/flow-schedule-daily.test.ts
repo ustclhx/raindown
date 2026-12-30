@@ -145,7 +145,7 @@ test('写了预期、走完却找不到有效的提交：收件箱该有一条�
 
 test('日报页：单列一节，写项目的名字、哪一页、几点和原因；都正常时没有这一节', async () => {
   const b = await opened()
-  const page = (r: DailyReport) =>
+  const page = (r: DailyReport, pages = new Map<string, string>()) =>
     fragment(
       inShell(
         createElement(ReportPage, {
@@ -156,7 +156,7 @@ test('日报页：单列一节，写项目的名字、哪一页、几点和原�
               projects: { of: () => '示例项目' } as unknown as ProjectNames,
             },
             ...{ names: new Map(), titles: new Map(), questions: new Map() },
-            ...{ changes: new Map(), outcomes: new Map() },
+            ...{ changes: new Map(), pages, outcomes: new Map() },
           },
         }),
       ),
@@ -168,6 +168,12 @@ test('日报页：单列一节，写项目的名字、哪一页、几点和原�
   expect(html).not.toContain('data-all-clear')
   expect(visibleText(html)).toContain(
     '示例项目 的 daily-check：09:00 那次没开成，那时 Raindown 没在运行。',
+  )
+  const last = b.h.reports.latest() as DailyReport
+  const titles = await b.h.reports.playbookTitles(last)
+  expect(titles).toEqual({ 'daily-check': '测试用的做法' })
+  expect(visibleText(page(last, new Map(Object.entries(titles))))).toContain(
+    '示例项目 的“测试用的做法”：09:00 那次没开成，那时 Raindown 没在运行。',
   )
   expect(page((await reportAt(b, '2026-12-30')).r)).not.toContain('data-section="every"')
 })

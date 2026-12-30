@@ -410,6 +410,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
         task_titles: {},
         task_questions: {},
         knowledge_changes: {},
+        playbook_titles: {},
       }).success,
     ).toBe(true)
     expect(
@@ -420,6 +421,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
         task_titles: {},
         task_questions: {},
         knowledge_changes: {},
+        playbook_titles: {},
       }).success,
     ).toBe(true)
     expect(

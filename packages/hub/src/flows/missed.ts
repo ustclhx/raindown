@@ -35,7 +35,11 @@ export interface FlowMissedItem {
 export const MISSED_REF = 'every:'
 export const missedRef = (workspace: string, page: string) => `${MISSED_REF}${workspace}:${page}`
 
-export function missedItem({ seq, workspace, payload }: Missed): FlowMissedItem {
+/** `title` 是那一页的标题，读不到时写文件名。 */
+export function missedItem(
+  { seq, workspace, payload }: Missed,
+  title: string = payload.page,
+): FlowMissedItem {
   const { page, planned, reason } = payload
   const ref = workspace as string
   return {
@@ -43,9 +47,9 @@ export function missedItem({ seq, workspace, payload }: Missed): FlowMissedItem 
     source_seq: seq,
     workspace: ref,
     source_ref: missedRef(ref, page),
-    title: `[${ref}] 该自己开始的没开成：${page}`,
+    title: `[${ref}] 该自己开始的没开成：${title}`,
     body: [
-      '来源：工作流',
+      '来源：做法',
       `${planned.replace('T', ' ')} 那次没开成：${missedWhy(payload).replace(/。$/, '')}。不会自动补开。`,
       `${TO_DO[reason]}。`,
       `去处理：/ui/projects/${ref.slice('ws/'.length)}`,

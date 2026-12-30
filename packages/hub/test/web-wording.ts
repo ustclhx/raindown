@@ -25,6 +25,10 @@ export const NOTICE_WORDS = {
 export const OPENED =
   /(?<!打)开(?:了|过|过的|的|了哪些)?任务|开了 ?.{0,24}张任务|开单|开不了单|开(?:分诊|定时|审查)|自动化开的|自动开的|由别的触发开|最多开几张|只开 ?[1一] ?张|开一?张[^申]{0,12}任务|今天已开|已开满|没开成的任务/
 
+/** 写着怎么做的那一页、开出来的那一次；`flow-names.test.ts` 用同一份查源码。 */
+export const FLOW_WORDS = /(?<!旧)工作流/
+export const FLOW_FIX = '写着怎么做的那一页叫“做法”，开出来的那一次叫“运行”；以前的文件写“旧工作流”'
+
 /** 禁用的写法 → 网页上该怎么写。报错原样给出这句，照着改即可。 */
 export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [PROJECT_REF, '项目写名称：用 ui/project-names.ts 的 ProjectNames（of、list、inText）'],
@@ -97,6 +101,8 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [OPENED, '写成“建任务”“建任务时”；标题和按钮写“新建任务”'],
   [/人工确认/, '写成“要你签收”'],
   [/只供查阅/, '写成“供参考的技能”'],
+  // 旧文件的说明除外：“里面的旧工作流没有生效”。
+  [FLOW_WORDS, FLOW_FIX],
   [/怎么跑/, '写成“建任务的配置”'],
   // 第 8B 节文案审查发现的英文与内部词（报错原话透传时最容易带出来）。
   [/\bproposed\b/, '决策状态写成“提议中”；改 core 的原话，不在网页里按原文替换'],

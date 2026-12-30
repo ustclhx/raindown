@@ -77,6 +77,8 @@ export interface ReportPageModel {
   names: ReadonlyMap<string, string>
   /** 自动完成的任务标题（按编号）；取不到的只写编号。 */
   titles: ReadonlyMap<string, string>
+  /** 自己开始的做法的标题，按页的文件名；取不到的写文件名。 */
+  pages: ReadonlyMap<string, string>
   /** 没等到回答就自动完成的任务的那一问。 */
   questions: ReadonlyMap<string, ReportTaskQuestion>
   /** 自动生效的知识修改的标题与谁提的（按编号）。 */
@@ -154,7 +156,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         </Alert>
       </div>
 
-      <EveryTrouble report={r} projects={model.projects} />
+      <EveryTrouble report={r} projects={model.projects} pages={model.pages} />
       <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
       <AutoApplied report={r} changes={model.changes} />
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
@@ -216,11 +218,12 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
 }
 
 /** 到点自己开始的做法里没开成的、没按预期走完的（add-playbook-flows F5、F6）；都正常时不写。 */
-const EveryTrouble: FC<{ report: DailyReport; projects: ProjectNames }> = ({
-  report,
-  projects,
-}) => {
-  const lines = reportEveryLines(report, (ref) => projects.of(ref))
+const EveryTrouble: FC<{
+  report: DailyReport
+  projects: ProjectNames
+  pages: ReportPageModel['pages']
+}> = ({ report, projects, pages }) => {
+  const lines = reportEveryLines(report, { project: (ref) => projects.of(ref), pages })
   if (lines.length === 0) return null
   return (
     <Section title="到点自己开始的做法" data-section="every">

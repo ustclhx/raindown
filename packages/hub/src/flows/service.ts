@@ -83,6 +83,7 @@ import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
 import { type FlowMissedItem, missedItem, missedWhy } from './missed.ts'
 import { inOrder } from './order.ts'
+import { type PageTitles, pageTitles } from './page-titles.ts'
 import { stillPlanned } from './planned.ts'
 import type {
   FlowRunRow,
@@ -160,6 +161,8 @@ export interface FlowRuntime {
   everyTrouble(day: { date: string; from: number; to: number; now: number }): ReportEveryEntry[]
   /** 没开成、之后也没开始过的，每个项目的每一页一条。 */
   missed(): FlowMissedItem[]
+  /** 各页的标题，写给本人看的提醒和日报用。 */
+  titles: PageTitles
   /** 正在跑的几次。 */
   running(): string[]
   /** 这次运行里在等人来的几份，叫谁由通知那边定；结束了是空的。 */
@@ -233,6 +236,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const { ledger, home } = o
   const now = o.now ?? Date.now
   const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
+  const titles = pageTitles(knowledge)
 
   // ---------- 此刻的事实 ----------
 
@@ -939,7 +943,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     item_id: `flow.${row.started_seq}`,
     source_seq: row.started_seq,
     title: `[${row.workspace}] 升级前开始的，接不着做了：${startedOf(row).payload.definition.name}`,
-    body: ['来源：工作流', `${LEGACY}。`, `去处理：/ui/runs/${row.run_id}`].join('\n'),
+    body: ['来源：做法', `${LEGACY}。`, `去处理：/ui/runs/${row.run_id}`].join('\n'),
   })
 
   function inbox(run_id: string): FlowInboxItem[] {
@@ -953,12 +957,12 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       item_id: `flow.${id}`,
       source_seq,
       title: `[${m.row.workspace}] ${what}：${m.name}`,
-      body: ['来源：工作流', message, `去处理：/ui/runs/${run_id}`].join('\n'),
+      body: ['来源：做法', message, `去处理：/ui/runs/${run_id}`].join('\n'),
       ...(m.mark ? { provenance: m.mark } : {}),
     })
     return [
       ...m.paused.map((p) => ({
-        ...item(String(p.seq), p.seq, '工作流停下了', m.r.pauseMessage(p.pause)),
+        ...item(String(p.seq), p.seq, '运行停下了', m.r.pauseMessage(p.pause)),
         // 到时限那条不靠读人，照常改，写明读不出的是哪几处。
         ...(m.unreadable && p.pause.reason !== 'deadline' ? { keep: true as const } : {}),
       })),
@@ -995,7 +999,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       source_seq: row.ended_seq as number,
       title: `[${row.workspace}] ${state === 'differs' ? '和预期不同' : '没有结果'}：${name}`,
       body: [
-        '来源：工作流',
+        '来源：做法',
         `${planned.replace('T', ' ')} 自己开始的这次走完了，${why}。`,
         `去处理：/ui/runs/${run_id}`,
       ].join('\n'),
@@ -1174,7 +1178,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     inbox,
     unexpected,
     everyTrouble,
-    missed: () => ledger.openMissed().map(missedItem),
+    missed: () => ledger.openMissed().map((e) => missedItem(e, titles.of(e.payload.page))),
+    titles,
     running: () => running().map((r) => r.run_id),
     waiting,
   }

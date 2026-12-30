@@ -37,6 +37,7 @@ import {
 import { AUTO_HELD_REASONS } from '../write/auto-apply.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
+import { flowPageName } from './flow-events.ts'
 import { EVIDENCE_OUTCOMES, evidenceAck, reportDailyPayload } from './observation-events.ts'
 
 /**
@@ -685,6 +686,10 @@ export const reportsDailyData = z
     }),
     knowledge_changes: z.record(suggestionId, reportKnowledgeChange).meta({
       description: '日报里自动生效的知识修改：标题与谁提的（显示时按编号现取）',
+    }),
+    playbook_titles: z.record(flowPageName, z.string()).meta({
+      description:
+        '日报里自己开始的做法的标题，按页的文件名（显示时现取）；读不到的不写，显示文件名',
     }),
   })
   .meta({ title: 'GET /v1/reports/daily' })

@@ -1612,6 +1612,19 @@
             "additionalProperties": false
           },
           "description": "日报里自动生效的知识修改：标题与谁提的（显示时按编号现取）"
+        },
+        "playbook_titles": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "做法页的技能名，不带 skills/"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "日报里自己开始的做法的标题，按页的文件名（显示时现取）；读不到的不写，显示文件名"
         }
       },
       "required": [
@@ -1620,7 +1633,8 @@
         "digest_time",
         "task_titles",
         "task_questions",
-        "knowledge_changes"
+        "knowledge_changes",
+        "playbook_titles"
       ],
       "additionalProperties": false,
       "title": "GET /v1/reports/daily"

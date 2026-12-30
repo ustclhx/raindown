@@ -181,7 +181,7 @@ describe('每条规范核得怎么样', () => {
           created: [event(1, 'task.created', 't-1', { knowledge: k, contract: {}, ...over })],
         }),
       )
-    expect(from({ basis: { kind: 'flow' } })).toEqual(['要由 编辑 核，工作流里还不能复核'])
+    expect(from({ basis: { kind: 'flow' } })).toEqual(['要由 编辑 核，运行里的步骤还不能复核'])
     expect(from({ review_of: 't-0' })).toEqual(['要由 编辑 核，审查任务不再另外复核'])
   })
 

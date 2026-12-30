@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import type { Person } from './flow-hub-fixtures.ts'
 import { type FlowPage, flowPage, pageStep, pageText } from './flow-page-fixtures.ts'
-import { ledgerSteps } from './playbook-e2e-canvas.ts'
+import { canvasAsLedger, runLines } from './playbook-e2e-canvas.ts'
 import {
   APP,
   type E2eHub,
@@ -139,17 +139,14 @@ async function shown(c: ReplayCase): Promise<Want> {
   }
 }
 
-const VERDICTS = { as_expected: '符合预期', differs: '和预期不同' } as const
-/** 运行页最上面的状态，和最后结果里选的那一项。页面只写着“完成”、没写符不符合时，前一样是 null。 */
+/** 运行页最上面写的状态和最后结果里选的那一项，都按页面上的字读。 */
 async function runOf(id: string): Promise<Pick<Want, 'picked' | 'verdict'>> {
   const { html } = await h.live.runPage(id)
   const main = html.slice(html.indexOf('<main'))
-  const status = /data-status="([a-z_]+)"/.exec(main)?.[1] ?? ''
+  const verdict = /data-status="[a-z_]+"[^>]*>([^<]*)</.exec(main)?.[1] ?? ''
   const final = main.split('data-section="final"')[1]?.split('</section>')[0] ?? ''
   const picked = /(?:没达到|达到|没读到数据)/.exec(visibleText(final.split('<dl')[1] ?? ''))?.[0]
-  const verdict = status === 'done' ? null : VERDICTS[status as keyof typeof VERDICTS]
-  if (verdict === undefined) throw new Error(`运行页写着 ${status}`)
-  return { picked: picked as Want['picked'], verdict: verdict ?? null }
+  return { picked: picked as Want['picked'], verdict: verdict as Want['verdict'] }
 }
 
 beforeAll(async () => {
@@ -224,25 +221,28 @@ test('逐件照表核；重建投影以后每一项都一样', async () => {
   await h.to('2026-12-29T08:31')
   const seen = async () => Promise.all(CASES.map(shown))
   const first = await seen()
-  // 运行页现在走完只写“完成”，符不符合由总入口读到的那一句核；页面只要有一件写了，就每一件都要写对。
-  const written = first.some((x) => x.verdict !== null)
-  expect(first).toEqual(
-    CASES.map(({ want }) => ({ ...want, verdict: written ? want.verdict : null })),
-  )
+  expect(first).toEqual(CASES.map(({ want }) => want))
 
   const texts = async () => ({
     inbox: await h.inbox(),
     entry: await Promise.all(
       CASES.map(async (c) => (await h.live.tool(ENTRY, 'task_show', { id: idOf(c) })).body),
     ),
-    steps: await Promise.all(
-      CASES.map(async (c) =>
-        idOf(c).startsWith('miss-') ? null : ledgerSteps(await h.events(), idOf(c)),
-      ),
+    // 每一件的图和账本逐项一样；没开成的没有运行，也就没有图。
+    canvas: await Promise.all(
+      CASES.map(async (c) => (idOf(c).startsWith('miss-') ? null : canvasAsLedger(h, idOf(c)))),
     ),
     report: await h.report(DAY),
   })
   const before = await texts()
+  const ends = { 符合预期: 'as_expected', 和预期不同: 'differs' } as const
+  expect(before.canvas.map((x) => x && runLines(x))).toEqual(
+    CASES.map(({ n, again = n, want: { verdict } }) =>
+      verdict === null
+        ? null
+        : [`look：${again % 2 === 0 ? 'bb' : 'aa'} 已交`, `终点：${ends[verdict]}`],
+    ),
+  )
   await h.user('POST', '/v1/hub/rebuild', {})
   expect(await seen()).toEqual(first)
   expect(await texts()).toEqual(before)

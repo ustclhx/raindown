@@ -117,16 +117,41 @@ export function runReader(v: ViewInput) {
     return e?.type === 'task.blocked' ? shown(true)(blockedText(e.payload)) : null
   }
 
-  function readOf(seat: SeatState): string[] | null {
-    if (seat.task_id === null) return null
+  /** 整次停掉时还在手上的一格，停掉以后就不挂着任务了：按停掉前的记录找回是哪张、哪次领取。 */
+  function heldAtStop(
+    step: string,
+    n: number,
+  ): { task_id: string; claim_id: string | null } | null {
+    const stop = run.facts.findLastIndex((f) => f.kind === 'decided' && f.decision.op === 'stop')
+    const task = run.facts.findLast((f) => f.kind === 'created' && f.step === step && f.seat === n)
+    if (stop < 0 || task?.kind !== 'created') return null
+    const { task_id } = task
+    if (!run.facts.slice(stop).some((f) => f.kind === 'cancelled' && f.task_id === task_id))
+      return null
+    // 重做、换人以后还没人领的，不算上一轮、上一个人读过的。
+    const last = run.facts.findLast(
+      (f) =>
+        (f.kind === 'claimed' ||
+          f.kind === 'reworked' ||
+          f.kind === 'backup' ||
+          f.kind === 'handed_off') &&
+        f.task_id === task_id,
+    )
+    return { task_id, claim_id: last?.kind === 'claimed' ? last.claim_id : null }
+  }
+
+  function readOf(step: string, seat: SeatState): string[] | null {
+    const held = seat.task_id === null ? heldAtStop(step, seat.seat) : null
+    const task = seat.task_id ?? held?.task_id
+    if (task === undefined) return null
     const claim =
+      held?.claim_id ??
       seat.claim_id ??
-      ledger.taskSubmissions(seat.task_id).find((s) => s.submission_id === seat.submission_id)
-        ?.claim_id ??
+      ledger.taskSubmissions(task).find((s) => s.submission_id === seat.submission_id)?.claim_id ??
       // 报了失败的：领过、可能也读过，不能写成还没开始。
-      (seat.state === 'failed' ? ledger.taskClaims(seat.task_id).at(-1)?.claim_id : undefined)
+      (seat.state === 'failed' ? ledger.taskClaims(task).at(-1)?.claim_id : undefined)
     if (claim === undefined) return null
-    const events = ledger.taskEvents(seat.task_id)
+    const events = ledger.taskEvents(task)
     return mustRead(knowledgeIn(events)).flatMap(({ id }) =>
       pageRead(events, claim, id) === undefined ? [] : [id],
     )
@@ -198,7 +223,7 @@ export function runReader(v: ViewInput) {
       back: backOf(step, seat),
       why: seat.why,
       question: questionOf(seat),
-      read: readOf(seat),
+      read: readOf(step, seat),
       offers: seatOffers(step, seat),
     }
   }

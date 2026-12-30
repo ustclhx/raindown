@@ -85,7 +85,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   automation: '自动化规则',
   outcome: '成效',
   chat: '对话',
-  flow: '工作流',
+  flow: '做法',
 }
 
 /** 卡片上的标签：任务来的按原因，其余按来源。 */
@@ -105,14 +105,14 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   <MetaLine project={entry.project} time={<Time iso={entry.item.created_at} now={now} />} />
 )
 
-/** 以前存下的交付任务条目，正文第一行是这一句；现在不写了，旧的也不显示。 */
-const OLD_SOURCE = '来源：领取人上报'
+/** 以前存下的条目，正文第一行是这几句；现在不写了，旧的也不显示。 */
+const OLD_SOURCES = ['来源：领取人上报', '来源：工作流']
 
 /** 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、没来取、领取到期），网页上不再重复。 */
 const webBody = (body: string, tag: string): string =>
   body
     .split('\n')
-    .filter((line, i) => line !== `来源：${tag}` && !(i === 0 && line === OLD_SOURCE))
+    .filter((line, i) => line !== `来源：${tag}` && !(i === 0 && OLD_SOURCES.includes(line)))
     .join('\n')
 
 /** 成效提醒正文末尾的地址一行（"详情：/ui/outcomes/…""项目页：/ui/projects/…"）：网页上换成按钮，推送和接口照旧。 */
