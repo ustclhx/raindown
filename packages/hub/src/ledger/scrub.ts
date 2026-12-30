@@ -5,6 +5,7 @@ import {
   DECISION_TEXT_MAX,
   type EventType,
   FLOW_ASK_MAX,
+  FLOW_MISSED_DETAIL_MAX,
   FLOW_MISSING_WHY_MAX,
   FLOW_NOTE_MAX,
   findHighConfidenceSecrets,
@@ -90,6 +91,8 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   // 工作流（add-flows）：使用者开跑时、退回时写的话，每一步的说明里都有。
   'flow.started': [['ask']],
   'flow.decided': [['note']],
+  // 没开成的原因里可能引了做法页写坏的那一处。
+  'flow.missed': [['detail']],
 }
 
 /**
@@ -134,6 +137,7 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'suggestion.reverted': { note: SUGGESTION_REJECT_REASON_MAX },
   'flow.started': { ask: FLOW_ASK_MAX },
   'flow.decided': { note: FLOW_NOTE_MAX },
+  'flow.missed': { detail: FLOW_MISSED_DETAIL_MAX },
 }
 
 function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): unknown {

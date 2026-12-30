@@ -15,6 +15,7 @@ import {
   reportBotLines,
   reportBotsHeadline,
   reportBotWho,
+  reportEveryLines,
   reportHeadline,
   reportInvalidSourceText,
   reportKnowledgeLine,
@@ -153,6 +154,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         </Alert>
       </div>
 
+      <EveryTrouble report={r} projects={model.projects} />
       <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
       <AutoApplied report={r} changes={model.changes} />
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
@@ -210,6 +212,24 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         </Section>
       ))}
     </>
+  )
+}
+
+/** 到点自己开始的做法里没开成的、没按预期走完的（add-playbook-flows F5、F6）；都正常时不写。 */
+const EveryTrouble: FC<{ report: DailyReport; projects: ProjectNames }> = ({
+  report,
+  projects,
+}) => {
+  const lines = reportEveryLines(report, (ref) => projects.of(ref))
+  if (lines.length === 0) return null
+  return (
+    <Section title="到点自己开始的做法" data-section="every">
+      <div className="flex flex-col gap-3 text-body wrap-anywhere">
+        {lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+    </Section>
   )
 }
 

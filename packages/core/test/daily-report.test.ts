@@ -3,6 +3,7 @@ import {
   buildDailyReport,
   type DailyReportInput,
   type ReportAutomationEvent,
+  type ReportEveryEntry,
   type ReportSample,
   type ReportSourceInput,
   renderDailyReport,
@@ -726,4 +727,50 @@ test('按采样当时的方式计数，改成推送不抹去当天的探测，�
   })
   expect(yesterday.sources[0]?.kind).toBe('probe')
   expect(yesterday.attention_reasons).toEqual(['gap'])
+})
+
+describe('到点自己开始的做法', () => {
+  const miss = (n: number, over: Partial<ReportEveryEntry> = {}): ReportEveryEntry => ({
+    ...{ state: 'missed', workspace: 'ws/demo', page: 'daily-check', why: '到了上限' },
+    ...{ planned: `2026-12-21T${String(n).padStart(2, '0')}:00`, ...over },
+  })
+
+  test('都正常时没有这一段，和以前的日报一样；旧日报照样读得出', () => {
+    const r = build({ every: [] })
+    expect(r).toEqual(build())
+    expect('every' in r).toBe(false)
+    expect(renderDailyReport(r)).not.toContain('自己开始')
+  })
+
+  test('有要看一眼的事、成效也不好时照样写；同样的合成一行，最多列五个时刻', () => {
+    const every = [
+      ...[8, 9, 10, 11, 12, 13].map((n) => miss(n)),
+      miss(9, { state: 'differs', page: 'b-check', why: '交来的选项是“坏”，预期是“好”' }),
+      miss(23, { planned: '2026-12-20T23:00', page: 'c-check' }),
+    ]
+    const quiet = build({ every })
+    expect([quiet.attention, reportAllClear(quiet)]).toEqual([false, false])
+    const text = renderDailyReport(quiet)
+    expect(text.split('\n')[0]).toBe(
+      '2026-12-21 这一天到点自己开始的做法有 7 次没开成、1 次和预期不同，见下面。',
+    )
+    const lines = [
+      '- ws/demo 的 daily-check：6 次（最近是 09:00、10:00、11:00、12:00、13:00）没开成，到了上限。',
+      '- ws/demo 的 c-check：2026-12-20 23:00 那次没开成，到了上限。',
+      '- ws/demo 的 b-check：09:00 那次和预期不同，交来的选项是“坏”，预期是“好”。',
+    ]
+    for (const line of lines) expect(text).toContain(line)
+    const loud = renderDailyReport(
+      build({ every, tasks: { created: 0, done: 0, failed: ['t-20261221-000000-000000'] } }),
+    )
+    for (const line of lines) expect(loud).toContain(line)
+  })
+
+  test('太多时只列五十行，写明还有几次', () => {
+    const r = build({
+      every: Array.from({ length: 53 }, (_, i) => miss(9, { page: `page-${i}` })),
+    })
+    expect([r.every?.rows.length, r.every?.more]).toEqual([50, 3])
+    expect(renderDailyReport(r)).toContain('还有 3 次没列出')
+  })
 })

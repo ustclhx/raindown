@@ -89,7 +89,7 @@ describe('读得到', () => {
 
   test('例行检查有异常，第二天没开成：列表里都有，按编号读到选的那一项和原因', async () => {
     const h = await fresh()
-    const run = await h.every('2026-12-28')
+    const run = await h.every('2099-01-02')
     await h.submit(run, 'look', 1, { verdict: '有异常', summary: '少了一半' })
     const missed = h.miss('2026-12-29', '岗位 keeper 里的话不给它')
     expect((await list(h)).runs).toEqual([

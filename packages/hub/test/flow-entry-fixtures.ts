@@ -82,12 +82,14 @@ export function entryBench(people?: Record<string, Person>) {
         if (h.store.seq() !== seq) throw new Error(`账本里多了 ${h.store.seq() - seq} 条`)
         return r
       },
-      /** 例行的一次自己开始；`day` 是哪一天。 */
+      /** 例行的一次自己开始；`day` 是哪一天，要晚于 `OPEN`。 */
       async every(day: string) {
         await h.prepare(APP, daily)
         h.change(APP, { section: 'playbooks', item: daily.id, next: { auto: OPEN } })
-        const by = { kind: 'every' as const, planned: `${day}T09:00` }
-        return must(await h.runtime.startRun({ workspace: APP, page: daily.id, by })).run_id
+        const planned = `${day}T09:00`
+        const due = { at: new Date(planned).getTime(), opened: OPEN }
+        const by = { kind: 'every' as const, planned }
+        return must(await h.runtime.startRun({ workspace: APP, page: daily.id, by, ...due })).run_id
       },
       /** 本该自己开始的一次没开成，返回编号。 */
       miss(day: string, detail?: string) {

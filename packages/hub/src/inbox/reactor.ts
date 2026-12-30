@@ -31,6 +31,7 @@ import {
 import { chatItemId } from '../chat/expiry.ts'
 import { type AwaitAdvice, awaitAdvice } from '../delivery/claim-again.ts'
 import { flowBasisOf } from '../flows/basis.ts'
+import { MISSED_REF } from '../flows/missed.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import { approvalsOf, waitingApproval } from '../ledger/approvals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
@@ -48,7 +49,8 @@ import { BLOCKED_LABEL, localMinute } from './words.ts'
  * - `task.unblocked`、`task.requeued`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
  * - `task.pickup_overdue` → 开一条"没人来领"条目，带 `claim_id` 的是"没来取"（add-bot-connect D16）（`pick` 来源，没有回复动作，add-bot-access D15），
  *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响；
- * - 工作流停下、轮到使用者看（add-flows 4.9）→ 各开一条，没有任务编号；该有哪几条由工作流给，这里只补开和关闭。
+ * - 工作流停下、轮到使用者看（add-flows 4.9），自己开始的和预期不同、没有结果、没开成（add-playbook-flows F5、F6）→ 各开一条，没有任务编号；
+ *   该有哪几条由工作流给，这里只补开和关闭。
  *
  * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`exp.<seq>`、`pick.<seq>`），账本拒绝重复创建（`duplicate_item`）
  * 与重复关闭（`item_closed`）。关闭只作用于"源事件 seq 小于关闭事件 seq"的条目，所以重放旧事件
@@ -75,7 +77,7 @@ export interface InboxReactorOptions {
   /** 写入收件箱事件的操作者，默认 `hub`。 */
   actor?: string
   /** 工作流此刻该有的条目；不给就不产生这一种。 */
-  flows?: Pick<FlowRuntime, 'inbox'>
+  flows?: Pick<FlowRuntime, 'inbox' | 'unexpected' | 'missed'>
   /** 数据目录：到期条目从 `config/principals/<标识>.yaml` 读角色名；缺省或读不到时写角色标识。 */
   home?: string
 }
@@ -758,7 +760,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     if (o.flows === undefined) return
     const run = ledger.flowRun(run_id)
     if (run === null) return
-    const want = o.flows.inbox(run_id)
+    const off = o.flows.unexpected(run_id)
+    const want = [...o.flows.inbox(run_id), ...(off === null ? [] : [off])]
     const { workspace } = run
     const closed: Pick<
       Extract<EventInput, { type: 'inbox.item_closed' }>['payload'],
@@ -823,6 +826,62 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   }
 
   /**
+   * 没开成的（add-playbook-flows F5）：每个项目的每一页只留一条开着的，又没开成就改这一条的字，后来开始过就关掉。使用者收起过
+   * 的，到下一次没开成再写新的。
+   */
+  function syncMissed() {
+    /** 这一条最后写的是哪一次：新建、改字都在它写的那次没开成之后。 */
+    const shownUntil = (id: string) =>
+      Math.max(
+        ...(['inbox.item_created', 'inbox.item_updated'] as const).flatMap((type) =>
+          ledger.eventsByPayload(type, 'item_id', id).map((e) => e.seq),
+        ),
+      )
+    if (o.flows === undefined) return
+    const want = o.flows.missed()
+    const mine = ledger
+      .listInboxItems({ source: 'flow', limit: -1 })
+      .filter((i) => i.source_ref.startsWith(MISSED_REF))
+    const drafts = want.flatMap((w): EventInput[] => {
+      const { workspace, item_id, source_seq, source_ref, title } = w
+      const same = mine.filter((i) => i.source_ref === source_ref)
+      const open = same.find((i) => i.state === 'open')
+      const body = clipText(w.body, INBOX_BODY_MAX)
+      if (open !== undefined)
+        return open.body === body
+          ? []
+          : [{ type: 'inbox.item_updated', workspace, payload: { item_id: open.id, body } }]
+      if (same.some((i) => shownUntil(i.id) > source_seq)) return []
+      return [
+        inboxItemCreated(ledger, {
+          workspace,
+          payload: {
+            ...{ item_id, source_seq, source_ref, body, source: 'flow', actions: [] },
+            title: clipText(title, INBOX_TITLE_MAX),
+          },
+        }),
+      ]
+    })
+    const done = mine.filter(
+      (i) => i.state === 'open' && !want.some((w) => w.source_ref === i.source_ref),
+    )
+    write(
+      ...drafts,
+      ...done.map(
+        (i): EventInput => ({
+          type: 'inbox.item_closed',
+          ...(i.workspace === null ? {} : { workspace: i.workspace }),
+          payload: {
+            item_id: i.id,
+            reason: 'resolved',
+            note: '这一页后来开始过了，这条提醒自动关闭',
+          },
+        }),
+      ),
+    )
+  }
+
+  /**
    * 没人来取的对话（add-conversation D14）：提醒由 30 秒清扫开，这里只管关。说的那一次等待过去了（取走、结束、
    * 对话删掉）就关，只看此刻，所以补处理和重启后的核对用的是同一段。
    */
@@ -858,7 +917,16 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   /** 这一批里有动静的几次运行：一次写入有好几条事件，等都处理完，每次运行只核对一遍。 */
   const runsDue = new Set<string>()
+  let missedDue = false
   function syncRuns() {
+    if (missedDue) {
+      missedDue = false
+      try {
+        syncMissed()
+      } catch (err) {
+        o.logger?.warn('收件箱核对没开成的失败', String(err))
+      }
+    }
     for (const run_id of runsDue) {
       runsDue.delete(run_id)
       try {
@@ -875,6 +943,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       if (isChatEventType(e.type)) closeChats()
       const run = runOf(e)
       if (run !== null) runsDue.add(run)
+      if (e.type === 'flow.started' || e.type === 'flow.missed') missedDue = true
       if (pickRoundEndReason(e) !== null && e.task_id !== undefined) {
         closePickRounds(e.task_id, openPicks(e.task_id), e.seq)
       }
@@ -951,11 +1020,14 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     closeChats()
     const runs = new Set([
       ...ledger.flowRuns({ state: 'running' }).map((r) => r.run_id),
+      // 和预期不同、没有结果的那一条是走完才写的。
+      ...ledger.flowRuns({ state: 'done', limit: 20 }).map((r) => r.run_id),
       ...ledger
         .listInboxItems({ source: 'flow', state: 'open', limit: -1 })
         .flatMap((i) => i.source_ref ?? []),
     ])
     for (const id of runs) syncFlow(id)
+    syncMissed()
     for (const task of ledger.listTasks({ status: 'blocked', limit: 100_000 })) {
       const e = latestHold(task.id)
       if (e === null || ledger.getInboxItem(holdItemId(e))) continue

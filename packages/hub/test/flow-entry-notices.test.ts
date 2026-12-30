@@ -102,7 +102,7 @@ test('轮到本人看稿算停下；被停掉也叫一次；本人开的一次�
 
 test('例行的走完叫一次，没开成的每条都通知到；换了总入口、重启都不重发，本人什么都收不到', async () => {
   const w = await hub([ENTRY, 'dd'])
-  const run = await w.h.every('2026-12-28')
+  const run = await w.h.every('2099-01-02')
   await w.h.submit(run, 'look', 1, { verdict: '正常' })
   await w.nth(1)
   expect(w.h.runtime.inbox(run)).toEqual([])

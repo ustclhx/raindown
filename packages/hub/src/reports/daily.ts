@@ -44,6 +44,7 @@ import {
 import { Cron } from 'croner'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
+import type { FlowRuntime } from '../flows/service.ts'
 import type { FlowService } from '../flows/types.ts'
 import { localDate, startOfLocalDay } from '../inbox/cadence.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
@@ -96,6 +97,8 @@ export interface DailyReportsOptions {
   }
   /** 工作流：在等本人的，一次运行算一件；不给时没有这一项。 */
   flows?: Pick<FlowService, 'waitingRuns'>
+  /** 自己开始的做法里没开成的、没按预期走完的；不给时没有这一项。 */
+  every?: Pick<FlowRuntime, 'everyTrouble'>
   /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
   registeredSecrets?: RegisteredSecrets
   /** 自动写入还没试完的知识修改：条目与待批条数都先不算（add-knowledge-evolution D6）。 */
@@ -439,10 +442,12 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       .filter((task) => !inRun.has(task.id))
     const unclaimed = open.filter((i) => i.source === 'pick' && !inRun.has(i.task_id ?? ''))
     const decideItems = open.filter((i) => i.level === 'decide')
+    const every =
+      o.every?.everyTrouble({ date: w.date, from: w.day_start, to: w.day_end, now: w.now }) ?? []
     // 下面写进日报的每一条、每一个数，是从哪几种来源的任务和提醒来的（add-flows D11）。
     const counted = new Set([
       ...basis_kinds,
-      ...(runs.length > 0 ? (['flow'] as const) : []),
+      ...(runs.length + every.length > 0 ? (['flow'] as const) : []),
       ...[...verifying, ...questions].flatMap(basisKindsOf),
       ...[...digest, ...unclaimed, ...decideItems].flatMap((i) => itemBasisKinds(ledger, i)),
     ])
@@ -496,6 +501,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         ? {}
         : { progress: { alerts: progress, previous: ledger.latestProgressKeys(w.date) } }),
       platform_progress: platforms,
+      every,
       outcomes,
     })
     return {

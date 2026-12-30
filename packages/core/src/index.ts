@@ -51,6 +51,7 @@ export {
   type GitReadOptions,
   type PathChange,
   readAddedAt,
+  readChangedAt,
   readFileAt,
   readHeadCommit,
   readPathChanges,

@@ -235,15 +235,32 @@ export async function missingObjects(
 }
 
 /** 这个文件最近一次从没有到有，是什么时候提交的（毫秒）；删了又建的按最近那次。没有这样的提交为 null。 */
-export async function readAddedAt(
+export const readAddedAt = (
   brainDir: string,
   commit: string,
   path: string,
   opts: GitReadOptions = {},
+): Promise<Result<number | null>> =>
+  lastCommitAt(brainDir, commit, path, ['--diff-filter=A', '--no-renames'], opts)
+
+/** 这个文件最近一次改动是什么时候提交的（毫秒）；没有这样的提交为 null。 */
+export const readChangedAt = (
+  brainDir: string,
+  commit: string,
+  path: string,
+  opts: GitReadOptions = {},
+): Promise<Result<number | null>> => lastCommitAt(brainDir, commit, path, [], opts)
+
+async function lastCommitAt(
+  brainDir: string,
+  commit: string,
+  path: string,
+  filter: readonly string[],
+  opts: GitReadOptions,
 ): Promise<Result<number | null>> {
   if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
   if (!isRepoRoot(brainDir)) return gitFailed('仓库')
-  const args = ['log', '-1', '--diff-filter=A', '--no-renames', '--format=%ct', commit, '--', path]
+  const args = ['log', '-1', ...filter, '--format=%ct', commit, '--', path]
   const r = await git(brainDir, ['--literal-pathspecs', ...args], opts)
   if (r.code !== 0) return gitFailed('历史')
   const at = r.stdout.trim()

@@ -28,6 +28,8 @@ import { z } from 'zod'
 import type { ConnectService } from '../connect/types.ts'
 import { deliveryDetail } from '../delivery/service.ts'
 import { flowBasisOf } from '../flows/basis.ts'
+import { MISSED_REF } from '../flows/missed.ts'
+import type { FlowSchedule } from '../flows/schedule.ts'
 import type { FlowService } from '../flows/types.ts'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
@@ -164,7 +166,13 @@ export interface UiAppDeps {
    * 工作流的几页（add-flows D12）：运行页，和项目页、任务页、看板上通往它们的链接。需要同时提供
    * `delivery`；未提供时页面不挂载，也没有任何入口。
    */
-  flows?: { flows: FlowService }
+  flows?: {
+    flows: FlowService
+    /** 自己开始的一页此刻怎样（add-playbook-flows F5）。 */
+    everyState?: FlowSchedule['everyState']
+    /** 保存了岗位、开关或做法页以后等它一次，页面上就是新的。 */
+    everySync?: () => Promise<void>
+  }
 }
 
 const uiActRequest = z.strictObject({
@@ -273,7 +281,10 @@ async function boardModel(
     // 工作流的停因、轮到他看，和没交的几种提醒，只能到那次运行里处理；提问照旧在任务页或这里回答。
     const onRun =
       item.source === 'flow'
-        ? item.source_ref
+        ? // 没开成的没有运行，正文里写了到哪处理。
+          item.source_ref.startsWith(MISSED_REF)
+          ? undefined
+          : item.source_ref
         : item.task_id && (item.source === 'pick' || item.reason === 'claim_expired')
           ? flowBasisOf(deps.ledger.getTask(item.task_id))?.run_id
           : undefined

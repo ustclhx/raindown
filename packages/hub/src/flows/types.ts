@@ -99,7 +99,12 @@ export type RunStart = { workspace: string; page: string } & (
       /** 真要新开了才问：名单和今天的次数。 */
       allow: (people: readonly string[]) => Result<null>
     }
-  | { by: { kind: 'every'; planned: string } }
+  | {
+      by: { kind: 'every'; planned: string }
+      /** 计划时刻是哪一刻（毫秒），和到点时看到的打开时刻：写之前再核一遍，动过就不开。 */
+      at: number
+      opened: string
+    }
 )
 /** 该自己开始而没开成的一次；`planned` 是计划时刻，`detail` 写具体哪里有问题。 */
 export interface RunMissed {
@@ -107,7 +112,7 @@ export interface RunMissed {
   page: string
   planned: string
   reason: FlowMissedReason
-  detail?: string
+  detail?: string | undefined
 }
 
 export interface StartPreview {

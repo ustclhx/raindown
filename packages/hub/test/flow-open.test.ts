@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const run_id = `r-${'0'.repeat(15)}1`
 
-test('没有绑定角色的会话：五种工作流事件都看不到；别的事件照旧', async () => {
+test('没有绑定角色的会话：六种工作流事件都看不到；别的事件照旧', async () => {
   const { store, cleanup } = await tempLedger()
   cleanups.push(cleanup)
   const event = (type: string, payload: object) =>
@@ -49,18 +49,20 @@ test('入账前遮密钥：长文、开跑时和退回时写的话；长文不�
   for (const text of texts) expect(text).not.toContain(secret)
 })
 
-const FLOW_LITERAL = /['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
+const FLOW_LITERAL = /['"]flow\.(started|missed|decided|paused|pause_cleared|ended)['"]/
 /** 写成一条事件：`type: 'flow.…'`。 */
-const FLOW_WRITE = /type:\s*['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
-/** 不写事件、只认得它们的：格式、脱敏、账本自己的核对和投影，和按它们数次数、查重发、叫总入口的。 */
+const FLOW_WRITE = /type:\s*['"]flow\.(started|missed|decided|paused|pause_cleared|ended)['"]/
+/** 不写事件、只认得它们的：格式、脱敏、账本自己的核对和投影，和按它们数次数、查重发、叫总入口的，和收件箱、发送记录。 */
 const FLOW_READERS = [
   'packages/core/src/ledger/flow-events.ts',
   'packages/core/src/principals/wake-result.ts',
   'packages/core/src/principals/wake.ts',
   'packages/hub/src/chat/entry.ts',
+  'packages/hub/src/inbox/reactor.ts',
   'packages/hub/src/ledger/flow-checks.ts',
   'packages/hub/src/ledger/flow.ts',
   'packages/hub/src/ledger/scrub.ts',
+  'packages/hub/src/ui/role-views.tsx',
   'packages/hub/src/wake/entry-notices.ts',
 ]
 /** 只有工作流自己的文件能写。 */
@@ -74,7 +76,7 @@ const strayFlows = (files: Iterable<readonly [path: string, text: string]>) =>
     )
     .map(([path]) => path)
 
-test('五种工作流事件只许工作流自己的文件写', async () => {
+test('六种工作流事件只许工作流自己的文件写', async () => {
   const root = join(import.meta.dir, '../../..')
   const files: [string, string][] = []
   for await (const path of new Glob('packages/*/src/**/*.{ts,tsx}').scan(root))

@@ -21,6 +21,8 @@ import { createScheduler } from '../src/scheduler/index.ts'
 import { staleNote } from './brain-pages.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
 import { WS as DWS, deliveryEnv } from './delivery-fixtures.ts'
+import { pageText, setPosts } from './flow-page-fixtures.ts'
+import { daily, savePageAt, turn } from './flow-schedule-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -370,7 +372,7 @@ class CountingClock extends FakeClock {
 }
 
 describe('四个命名空间都登记并真实触发（scheduler）', () => {
-  test('2 个探测、1 条每日定时规则、日报、采样清除各自按间隔触发；每秒的检查只有一个重复计时', async () => {
+  test('2 个探测、1 条每日定时规则、1 页每日做法、日报、采样清除各自按间隔触发；每秒的检查只有一个重复计时', async () => {
     const start = at(21, 8, 0) + 30_000
     const clock = new CountingClock(start)
     const a = await target()
@@ -382,7 +384,7 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     writePrincipal(h.home, 'aa', {
       name: '角色 aa',
       kind: 'automated',
-      workspaces: [WS],
+      workspaces: [WS, 'ws/global'],
       can: [],
       automation: [
         {
@@ -394,6 +396,10 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
         },
       ],
     })
+    const page = daily()
+    await savePageAt(h.home, page.id, pageText(page), start - MIN)
+    setPosts(h.home, WS, page.posts)
+    turn(h.home, page.id, start, WS)
     staleNote(h.home, 'old', WS)
     // 一条两天前收到、08:05 过期的采样（另开一个连接写入）：启动时的清除留着它，09:07 的定时清除删掉它。
     const feed = await loadSource(h.home, 'feed')
@@ -425,10 +431,10 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     const end = at(22, 9, 10)
     // 21 日 09:00 开的任务结束后，22 日 09:00 才会再开（分组里有没结束的任务时不开）。
     await runTo(clock, probes, at(21, 9, 10))
-    const opened = (
-      await eventsWithReport(h, '2026-12-20', (all) => all.some((e) => e.type === 'task.created'))
-    ).find((e) => e.type === 'task.created')
-    const cancel = await h.call('POST', `/v1/tasks/${opened?.task_id}/cancel`, h.userToken, {})
+    // 做法页自己开始的也建了任务，要的是规则开的那张。
+    const byRule = (e: Ev) => e.type === 'automation.fired' && e.payload.outcome === 'opened'
+    const opened = (await eventsWithReport(h, '2026-12-20', (all) => all.some(byRule))).find(byRule)
+    const cancel = await h.call('POST', `/v1/tasks/${opened?.payload.task}/cancel`, h.userToken, {})
     staleNote(h.home, 'older', WS)
     expect(cancel.status).toBe(200)
     await runTo(clock, probes, end)
@@ -441,6 +447,17 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     ).toEqual([
       ['morning', 'opened', new Date(at(21, 9, 0)).toISOString()],
       ['morning', 'opened', new Date(at(22, 9, 0)).toISOString()],
+    ])
+    // 做法页也到点就开；第二天那次还没人来做完，所以记没开成。
+    expect(
+      events.flatMap((e) =>
+        e.type === 'flow.started' || e.type === 'flow.missed'
+          ? [[e.type, e.payload.key, e.payload.reason]]
+          : [],
+      ),
+    ).toEqual([
+      ['flow.started', 'every:daily-check:2026-12-21T09:00', undefined],
+      ['flow.missed', 'every:daily-check:2026-12-22T09:00', 'still_running'],
     ])
     expect(reportsOf(events).map((r) => [r.date, r.planned_at])).toEqual([
       ['2026-12-20', new Date(at(21, 8, 30)).toISOString()],

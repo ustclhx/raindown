@@ -339,6 +339,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     wake.start()
   }
   const reports = createDailyReports({
+    every: runtime,
     registeredSecrets,
     ledger: store,
     clock: { now },

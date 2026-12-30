@@ -263,7 +263,7 @@ test('设置坏到了时限：提醒写明去修哪里，修好以后随清扫�
   expect(await said()).toContain('设置暂时读不出来：角色文件 config/principals/aa.yaml')
   writeFileSync(file, good)
   await swept((body) => !body?.includes('读不出来'))
-  expect(await said()).toContain('24 小时的时限')
+  expect(await said()).toContain('已超过 24 小时')
   expect(await said()).not.toContain('读不出来')
   await f.decide(run, 'stop')
 }, 60_000)
