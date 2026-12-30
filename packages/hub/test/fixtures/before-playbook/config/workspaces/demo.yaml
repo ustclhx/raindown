@@ -1,0 +1,8 @@
+id: demo
+kind: product
+name: "演示项目"
+description: "第 11 节端到端测试用的项目"
+repos: []
+entry:
+  role: lead
+  deliverable: long-text

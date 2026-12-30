@@ -1,0 +1,6 @@
+title: 写一段说明
+fields:
+  - { name: words, label: 说明, type: text }
+checks:
+  - { checker: required_fields, params: { fields: [words] } }
+  - { checker: human_confirm, params: { prompt: 看一遍说明写得对不对 } }

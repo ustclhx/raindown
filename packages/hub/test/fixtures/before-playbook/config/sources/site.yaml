@@ -5,5 +5,5 @@ origin: internal
 retention_days: 7
 max_samples: 10000
 probe:
-  url: http://127.0.0.1:57569/healthz
+  url: http://127.0.0.1:54105/healthz
   every_minutes: 1440

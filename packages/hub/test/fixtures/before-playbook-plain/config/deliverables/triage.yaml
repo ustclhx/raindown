@@ -1,0 +1,33 @@
+# 分诊交付约定：数据源出了异常、自动化开出分诊任务时用它。
+# 改这个文件只影响之后新开的任务，已经开好的任务用开任务时固定的那一份。
+title: 分诊
+description: 数据源出了异常时，说清发生了什么、影响多大、可能的原因和建议的修法，交给你确认。
+fields:
+  - name: what_happened
+    label: 发生了什么
+    help: 用一两句话说清看到的异常，例如哪段时间、哪类数据不对
+    type: text
+    max_length: 2000
+  - name: impact
+    label: 影响
+    help: 谁、哪些功能受影响，有多严重
+    type: text
+    max_length: 2000
+  - name: likely_cause
+    label: 可能的原因
+    help: 按可能性从大到小写，说明依据
+    type: text
+    max_length: 2000
+  - name: suggested_fix
+    label: 建议的修法
+    help: 要改代码、配置、规范或技能的，请另外用 task_propose 提建议
+    type: text
+    max_length: 2000
+checks:
+  - checker: required_fields
+    params:
+      fields: [what_happened, impact, likely_cause, suggested_fix]
+  - checker: human_confirm
+    params:
+      prompt: 看一眼诊断说不说得通，再决定要不要按建议去改
+observation: null
