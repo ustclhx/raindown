@@ -529,12 +529,13 @@ describe('对外的格式', () => {
     expect(with_(['publish'])).not.toBe(deliverableVersion(spec))
   })
 
-  test('建任务的工具：总入口必须写指给谁和重发号，不能选约定', () => {
+  test('建任务的工具：总入口必须写重发号，不能选约定；指给谁和做法写哪样由中枢核', () => {
     const input = roleToolInput(taskCreateDeliveryOp)
     const good = { goal: '整理', workspace: 'ws/demo', assignee: 'aa', idempotency_key: 'k' }
     expect(input.safeParse(good).success).toBe(true)
+    const byPage = { ...good, assignee: undefined, playbook: 'daily-check' }
+    expect(input.safeParse(byPage).success).toBe(true)
     for (const bad of [
-      { assignee: undefined },
       { idempotency_key: undefined },
       { deliverable: 'general' },
       { readonly: true },

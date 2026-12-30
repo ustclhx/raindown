@@ -92,6 +92,7 @@ function deliveryStub(hits: string[]): DeliveryService {
     return fail('failure', 'user_only', '只给本人')
   }
   return {
+    entryCanCreate: () => false,
     createTask: async () => reached('createTask'),
     prepareClaim: async () => ok(null),
     claimTask: () => reached('claimTask'),
@@ -138,7 +139,7 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: proxy, tasks, chat: null }) },
+      { path: '/', app: createTaskRoutes({ runs: null, ledger: proxy, tasks, chat: null }) },
       { path: '/', app: createDeliveryRoutes(delivery, proxy, { home: l.dir, chat: null }) },
       { path: '/', app: createWorkerReportRoutes({ ledger: proxy, delivery, chat: null }) },
     ],

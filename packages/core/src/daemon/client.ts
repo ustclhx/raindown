@@ -5,6 +5,7 @@ import { type ChatReportData, chatPage, chatReportData } from '../chat/schema.ts
 import { readRaindownEnv } from '../env.ts'
 import { raindownPaths } from '../home.ts'
 import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
+import { FLOW_RUN_ID_RE } from '../ledger/basis.ts'
 import { isTurnId } from '../ledger/chat-events.ts'
 import { fillPath, pathParamNames } from '../ledger/common.ts'
 import {
@@ -47,6 +48,8 @@ import {
 } from '../principals/brief.ts'
 import { ROLE_TOKEN_PREFIX } from '../principals/types.ts'
 import {
+  entryRunShown,
+  MISSED_ID_RE,
   type RoleTaskContract,
   type RoleTaskListData,
   type RoleTaskShowData,
@@ -353,14 +356,19 @@ export class HubClient {
   showTask(id: string, query?: ShowTaskQuery): Promise<Result<TaskShowResponse>> {
     return this.request('tasks-show', query, id)
   }
-  /** 角色读任务列表（add-role-claims D6、D8）：精简列表项与分页信息，有对话在等时多一句（`chats`）。 */
+  /** 角色读任务列表（add-role-claims D6、D8）：精简列表项与分页信息，有对话在等时多一句（`chats`），总入口另有运行和做法两段。 */
   listRoleTasks(input: z.input<typeof roleListTasksQuery> = {}): Promise<Result<RoleTaskListData>> {
-    return this.send('tasks-list', { ...input, chats: true }, undefined, roleTaskListData)
+    return this.send(
+      'tasks-list',
+      { ...input, chats: true, runs: true },
+      undefined,
+      roleTaskListData,
+    )
   }
   /**
    * 角色读任务详情（D8）：不带 section 是任务说明；`history` 是历史分页（续页把上一页交给
    * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定；带 `doc` 是工作流一份结果单的一页；
-   * 编号是一轮对话的是翻看的一页。按请求的读法选响应模式。
+   * 编号是一轮对话的是翻看的一页，是运行或没开成的是总入口读到的那一份。按请求的读法选响应模式。
    */
   showRoleTask(id: string): Promise<Result<TaskBrief>>
   showRoleTask(
@@ -385,13 +393,15 @@ export class HubClient {
   ): Promise<Result<RoleTaskShowData>> {
     const schema = isTurnId(id)
       ? chatPage
-      : query.doc !== undefined
-        ? flowDocPage
-        : query.section === 'history'
-          ? briefHistoryPageSchema
-          : query.section === 'contract'
-            ? roleTaskContract
-            : taskBriefSchema
+      : FLOW_RUN_ID_RE.test(id) || MISSED_ID_RE.test(id)
+        ? entryRunShown
+        : query.doc !== undefined
+          ? flowDocPage
+          : query.section === 'history'
+            ? briefHistoryPageSchema
+            : query.section === 'contract'
+              ? roleTaskContract
+              : taskBriefSchema
     return this.send('tasks-show', query, id, schema as z.ZodType<RoleTaskShowData>)
   }
   /**

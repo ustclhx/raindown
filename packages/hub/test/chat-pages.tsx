@@ -742,7 +742,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
       await saveEntry(w.fake.entry, W.plain, {
         role: 'demo-bot',
         can_send_to: ['aa', 'cc'],
-        deliverable: 'general',
+        playbook: null,
         paused: false,
       })
       w.left.add('cc')

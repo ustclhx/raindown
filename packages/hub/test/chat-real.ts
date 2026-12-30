@@ -71,7 +71,7 @@ export function entryStub(): EntryService {
   const settings = new Map<string, EntrySetting>()
   const usable: EntryService['usable'] = (workspace) => {
     const s = settings.get(workspace)
-    return s === undefined || s.paused ? null : { role: s.role, deliverable: s.deliverable }
+    return s === undefined || s.paused ? null : { role: s.role, page: ok(null) }
   }
   const later = () => fail('failure', 'internal_error', '第 4 块接上真的总入口以后才有')
   return {
@@ -90,7 +90,7 @@ export function entryStub(): EntryService {
         role: i.role,
         name: String(CHAT_ROLES[i.role]?.file.name),
         can_send_to: i.can_send_to,
-        deliverable: i.deliverable ?? 'general',
+        playbook: i.playbook,
         paused: i.paused,
         problem: null,
         today: { chat: 0, relayed: 0 },
@@ -121,6 +121,10 @@ export function entryStub(): EntryService {
       })
     },
     mayCreate: later,
+    mayAssign: later,
+    pageAdded: async () => later(),
+    mayOpen: later,
+    mayGive: later,
     quotaLeft: later,
   }
 }
@@ -131,7 +135,10 @@ export async function createChatReal(
     entry?: EntryService | true | ((entry: EntryService) => EntryService)
     /** `aa` 的第几份凭据是填请求头接入签的：做通试一试之前只给试单。 */
     trial_first?: 0 | 1
-  } & Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'reactor' | 'afterPrincipalRead'> = {},
+  } & Pick<
+    NonNullable<Parameters<typeof deliveryEnv>[0]>,
+    'reactor' | 'afterPrincipalRead' | 'afterKnowledge'
+  > = {},
 ) {
   const clock = stepClock(START, 0)
   const real = o.entry === true || typeof o.entry === 'function' ? o.entry : undefined
@@ -166,6 +173,7 @@ export async function createChatReal(
     chat: real === undefined ? { entry: stub } : {},
     ...(typeof real === 'function' ? { entry: real } : {}),
     ...(o.reactor === undefined ? {} : { reactor: o.reactor }),
+    ...(o.afterKnowledge === undefined ? {} : { afterKnowledge: o.afterKnowledge }),
     ...(o.afterPrincipalRead === undefined ? {} : { afterPrincipalRead: o.afterPrincipalRead }),
   })
   const entry = real === undefined ? stub : e.entry

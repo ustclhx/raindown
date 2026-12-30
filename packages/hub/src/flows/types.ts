@@ -82,14 +82,23 @@ export interface FlowService {
  * 开始一次运行。`page` 是做法页的技能名。
  *
  * - 本人：`seen` 是他看到的那一版（`StartPreview.seen`），变了就不开；没看过页面的（命令行）不带。
- * - 总入口：`key` 是它自己给的原号，存的时候加上它的角色标识；这一页要让它用。名单和次数由调用方先核。
+ * - 总入口：`key` 是它自己给的原号，存的时候加上它的角色标识；这一页要让它用。`allow` 在写入的同一段里问一次：
+ *   它此刻还是不是总入口、用到的人（含候补）在不在名单里、今天到没到数；不许就照它的原因返回，什么都没写。
  * - 自己开始：这一页要打开了自己开始，上一次要走完了；要求和号都由这里写。
  *
  * 同一个号的内容一样，返回原来那次、`created` 为假；先认重发，再核别的。
  */
 export type RunStart = { workspace: string; page: string } & (
   | { by: { kind: 'user' }; ask: string; key: string; seen?: string | undefined }
-  | { by: { kind: 'entry'; role: string }; ask: string; key: string }
+  | {
+      by: { kind: 'entry'; role: string }
+      ask: string
+      key: string
+      /** 此刻还是不是总入口：每次等待以后、认重发号以前都问。 */
+      still: () => Result<null>
+      /** 真要新开了才问：名单和今天的次数。 */
+      allow: (people: readonly string[]) => Result<null>
+    }
   | {
       by: { kind: 'every'; planned: string }
       /** 计划时刻是哪一刻（毫秒），和到点时看到的打开时刻：写之前再核一遍，动过就不开。 */

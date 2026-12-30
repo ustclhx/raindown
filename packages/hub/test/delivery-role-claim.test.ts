@@ -303,7 +303,7 @@ describe('建任务', () => {
     expect(JSON.stringify(ra)).toBe(JSON.stringify(rb))
     expect(ca.calls).toEqual(cb.calls)
     expect([a.store.seq(), b.store.seq()]).toEqual(seqs)
-    // 看得到的同项目父任务：建成；两次查键之前各核一次父任务。
+    // 看得到的同项目父任务：建成；每次都先认重发号，没有旧的才核父任务。
     const cv = counted(a)
     const made = await cv.service.createTask(
       relayed({ goal: 'g', workspace: WS, parent: visibleParent.id, idempotency_key: 'order' }),
@@ -313,16 +313,17 @@ describe('建任务', () => {
     expect(
       cv.calls.filter((x) => x === 'roleTaskLookup' || x === 'findTaskByIdempotencyKey'),
     ).toEqual([
-      'roleTaskLookup',
       'findTaskByIdempotencyKey',
       'roleTaskLookup',
       'findTaskByIdempotencyKey',
+      'findTaskByIdempotencyKey',
+      'roleTaskLookup',
     ])
     const ok = await createAs(a, 2, { goal: 'g', workspace: WS, parent: visibleParent.id })
     expect(ok.status).toBe(201)
   })
 
-  test('看得到的跨项目父任务：已命中的键与新键都是 workspace_mismatch，不查键、不写', async () => {
+  test('看得到的跨项目父任务：新键是 workspace_mismatch，用过的键是内容不一样；都不写', async () => {
     const e = await setup()
     e.must(await e.setEntry('bot'))
     const parent = await e.create({ workspace: OTHER_WS })
@@ -333,14 +334,15 @@ describe('建任务', () => {
     )
     expect(first.ok).toBe(true)
     const seq = e.store.seq()
-    for (const key of ['k', 'fresh']) {
-      const c = counted(e)
-      const r = await c.service.createTask(
+    for (const [key, code] of [
+      ['k', 'idempotency_conflict'],
+      ['fresh', 'workspace_mismatch'],
+    ] as const) {
+      const r = await e.delivery.createTask(
         relayed({ goal: 'g', workspace: WS, parent: parent.id, idempotency_key: key }),
         { caller: bot },
       )
-      expect(!r.ok && r.error.code).toBe('workspace_mismatch')
-      expect(c.calls).not.toContain('findTaskByIdempotencyKey')
+      expect(!r.ok && r.error.code).toBe(code)
     }
     // 经真实路由同样如此。
     const http = await createAs(e, 2, {
@@ -349,7 +351,7 @@ describe('建任务', () => {
       parent: parent.id,
       idempotency_key: 'k',
     })
-    expect(http.body.error.code).toBe('workspace_mismatch')
+    expect(http.body.error.code).toBe('idempotency_conflict')
     expect(e.store.seq()).toBe(seq)
   })
 

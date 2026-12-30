@@ -676,7 +676,10 @@
                         "task.unblocked",
                         "task.returned",
                         "chat.sent",
-                        "chat.ended"
+                        "chat.ended",
+                        "flow.paused",
+                        "flow.ended",
+                        "flow.missed"
                       ]
                     },
                     "task_id": {
@@ -691,7 +694,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "description": "触发它的事件类型与任务编号（对话是那一轮的编号），最多 10 个"
+                "description": "触发它的事件类型与任务编号（对话是那一轮的，运行是那一次的），最多 10 个"
               },
               "more_triggers": {
                 "type": "integer",

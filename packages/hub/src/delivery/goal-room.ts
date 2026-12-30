@@ -14,11 +14,16 @@ export function goalRoom(task: {
   contract: { goal: string; context?: string[] | undefined }
   readonly: boolean
   title_note?: string | null
+  /** 按做法开的，做法一节最长的样子；没有为 null。 */
+  playbook?: string[] | null
 }): Result<null> {
   const left = (goal: string) =>
     briefExtraLeft(
       { ...task, contract: { ...task.contract, goal } },
-      task.readonly ? {} : { approval: leastBriefApproval([]) },
+      {
+        ...(task.readonly ? {} : { approval: leastBriefApproval([]) }),
+        ...(task.playbook ? { playbook: task.playbook } : {}),
+      },
     ) - BRIEF_READ_FIRST_BYTES
   return left(task.contract.goal) >= 0
     ? ok(null)

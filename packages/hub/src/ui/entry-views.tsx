@@ -87,7 +87,7 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
     role: setting?.role ?? '',
     scope: setting?.can_send_to ? 'some' : 'all',
     send_to: setting?.can_send_to ?? [],
-    deliverable: setting?.deliverable ?? 'general',
+    deliverable: setting?.playbook ?? 'general',
     paused: setting?.paused ?? false,
   }
   const titles = deliverableLabels(model.deliverables)
@@ -229,7 +229,10 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
                     ? '这个项目里在用的 bot'
                     : setting.can_send_to.map((r) => names.get(r) ?? r).join('、') || '一个都没有',
               },
-              { label: '交付约定', value: titles.get(setting.deliverable) ?? setting.deliverable },
+              {
+                label: '交付约定',
+                value: titles.get(setting.playbook ?? 'general') ?? setting.playbook,
+              },
               {
                 label: '今天派了',
                 value: `从对话里 ${setting.today.chat} 张，你在别处交代的 ${setting.today.relayed} 张`,

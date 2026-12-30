@@ -132,6 +132,20 @@
     "chats": {
       "description": "有几轮对话在等你、怎么取；没有在等的、请求里没写明收得懂的不出现",
       "type": "string"
+    },
+    "runs": {
+      "description": "只给总入口：正在跑的和最近 24 小时走完、停掉、没开成的，最多 5 条，每条是编号、哪一页、到哪一步或结果；按编号读详情",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "playbooks": {
+      "description": "只给总入口：此刻能用来开工的做法，每条是技能名和说明，最多 10 页",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

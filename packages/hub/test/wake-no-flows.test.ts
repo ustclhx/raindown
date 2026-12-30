@@ -18,6 +18,7 @@ const idle: Service = (o) =>
       waiting: () => {
         throw new Error('没有在跑的，不该来问')
       },
+      inbox: () => [],
     },
   })
 

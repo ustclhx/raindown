@@ -110,7 +110,7 @@ export const deliveryContractShape = {
   deliverable: deliverableName.meta({ description: '交付约定名；副本与版本由中枢固定进任务' }),
   playbook: skillName.optional().meta({
     description:
-      '按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；只有使用者本人能选',
+      '按哪页做法做（skills/<名> 里的 <名>）：交付要求由这一页的“怎么跑”编成；使用者本人能选，总入口只能选指定给它的',
   }),
   context: z
     .array(z.string().min(1).max(DELIVERY_CONTEXT_ITEM_MAX))

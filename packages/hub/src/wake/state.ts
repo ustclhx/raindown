@@ -7,8 +7,8 @@ import type { LedgerStore } from '../ledger/store.ts'
 import { newNotificationId } from './sender.ts'
 
 /**
- * 通知的去重记录（add-bot-connect D16），`state/wake-state.json`。只存四样：叫过的轮次（那条事件的序号），
- * 每一轮已经累计等了多久，每个角色这次从什么时候起有空，和工作流里轮到了的几份（add-flows D3）。普通的任务和对话
+ * 通知的去重记录（add-bot-connect D16），`state/wake-state.json`。只存五样：叫过的轮次（那条事件的序号），
+ * 每一轮已经累计等了多久，每个角色这次从什么时候起有空，工作流里轮到了的几份（add-flows D3），和停下过的运行。普通的任务和对话
  * 不存内容、次数、结果和编号；工作流的只认"轮到"那一份记录，不进前两样。
  *
  * 全部同步：核对该叫谁、记下叫过、发出之间不能有等待。写不进去只记日志，内存里的照用。
@@ -41,6 +41,8 @@ const wakeStateFile = z.strictObject({
   open: z.record(z.string(), z.iso.datetime().nullable()),
   /** 工作流里轮到了的几份；一份都没有就不写这一项。写入时去掉已经不在等的。 */
   turns: z.record(seqKey, flowTurn).optional(),
+  /** 停下过、已经告诉过总入口的运行（add-playbook-flows F7）；没有就不写。写入时去掉已经结束的。 */
+  stopped: z.array(z.string()).optional(),
 })
 
 export const wakeStatePath = (home: string) => join(raindownPaths(home).state, 'wake-state.json')
@@ -70,6 +72,8 @@ export interface WakeState {
   callTurn(seq: number, id: string): void
   /** 确定没收到、还要补：不算叫过，次数留着。 */
   missTurn(seq: number, id: string): void
+  /** 这次运行第一次停下为真，并记下；之后都是假。 */
+  firstStop(run_id: string): boolean
   /** 角色已删，不再记它。 */
   forget(role: string): void
   /** 记着名额的角色。 */
@@ -79,7 +83,7 @@ export interface WakeState {
 export function createWakeState(o: {
   /** 状态文件的位置，见 `wakeStatePath`。 */
   path: string
-  ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'eventsAfter' | 'chats' | 'seq'>
+  ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'eventsAfter' | 'chats' | 'seq' | 'flowRun'>
   logger?: { warn(message: string, detail?: unknown): void } | undefined
 }): WakeState {
   const { path, ledger, logger } = o
@@ -107,12 +111,14 @@ export function createWakeState(o: {
       for (const seq of sent) if (!waiting(seq)) sent.delete(seq)
       for (const seq of waited.keys()) if (!waiting(seq)) waited.delete(seq)
       for (const seq of turns.keys()) if (!waiting(seq)) turns.delete(seq)
+      for (const id of stopped) if (ledger.flowRun(id)?.state !== 'running') stopped.delete(id)
       const file: z.infer<typeof wakeStateFile> = {
         version: 1,
         sent: [...sent],
         waited: Object.fromEntries(waited),
         open: Object.fromEntries(open),
         ...(turns.size === 0 ? {} : { turns: Object.fromEntries(turns) }),
+        ...(stopped.size === 0 ? {} : { stopped: [...stopped] }),
       }
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(tmp, `${JSON.stringify(file)}\n`, { mode: 0o600 })
@@ -131,6 +137,7 @@ export function createWakeState(o: {
 
   const stored = load()
   const sent = new Set<number>(stored?.sent)
+  const stopped = new Set<string>(stored?.stopped)
   const waited = new Map<number, number>(
     Object.entries(stored?.waited ?? {}).map(([seq, ms]) => [Number(seq), ms]),
   )
@@ -198,6 +205,12 @@ export function createWakeState(o: {
     },
     callTurn: (seq, id) => setTurn(seq, id, (t) => ({ sent: t.sent + 1, called: true })),
     missTurn: (seq, id) => setTurn(seq, id, () => ({ called: false })),
+    firstStop(run_id) {
+      if (stopped.has(run_id)) return false
+      stopped.add(run_id)
+      save()
+      return true
+    },
     forget(role) {
       if (open.delete(role)) save()
     },

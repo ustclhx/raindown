@@ -13,6 +13,7 @@ import {
   entryRule,
   jsonBytes,
   layoutChatPack,
+  ok,
   redactSecrets,
 } from '@raindown/core'
 import type { EntryService } from '../src/chat/types.ts'
@@ -47,7 +48,7 @@ describe('设置', () => {
     const { pack, chat_id } = await s.withTask()
     s.role('dd', { can: ['task_create'] })
     must(await s.save({ role: 'dd' }))
-    expect(s.entry.usable(HERE)).toEqual({ role: 'dd', deliverable: 'general' })
+    expect(s.entry.usable(HERE)).toEqual({ role: 'dd', page: ok(null) })
     expect(codeIn(await s.nothing(() => s.route(pack, [send([3], 'cc')])))).toBe('not_entry')
     expect(codeIn(await s.nothing(() => s.relay()))).toBe('not_entry')
     expect(s.view(chat_id).cards[0]?.task.status).toBe('queued')
@@ -87,7 +88,7 @@ describe('设置', () => {
       { can_send_to: ['aa', 'nobody'] },
       { can_send_to: [] },
       { can_send_to: ['aa', 'aa'] },
-      { deliverable: 'nothing' },
+      { playbook: 'nothing' },
     ]) {
       const r = await s.save(more)
       expect(r.ok ? 'ok' : r.error.code).toBe('invalid_arguments')
@@ -100,7 +101,7 @@ describe('设置', () => {
     const old = await s.entry.version(HERE)
     must(await s.save({ can_send_to: ['aa'] }))
     const now = await s.entry.setting(HERE)
-    const base = { can_send_to: null, deliverable: null, paused: false }
+    const base = { can_send_to: null, playbook: null, paused: false }
     for (const i of [
       { ...base, role: 'demo-bot' },
       { ...base, role: 'demo-bot', paused: true },

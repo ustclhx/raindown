@@ -121,6 +121,10 @@ export const taskBasis = z
     z.strictObject({
       kind: z.literal('relayed'),
       entry: principalId.meta({ description: '说本人在别处交代了的那个总入口；中枢核实不了' }),
+      by_page: z
+        .literal(true)
+        .optional()
+        .meta({ description: '它填的是做法，由谁做是岗位定的；没有就是它指给人的' }),
     }),
     z.strictObject({
       kind: z.literal('flow'),
