@@ -780,7 +780,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
   await connect.ready(u)
   const chats = await demoChats(u, o.roleCall)
-  const kbImpact = await demoTeam(o)
+  const team = await demoTeam({ ...o, u })
   await o.reactor?.idle()
 
   return {
@@ -813,7 +813,7 @@ export async function pageWorld(port?: number, states?: FlowStates) {
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       kbExternal,
-      kbImpact,
+      ...team,
       researchId,
       outcome: outcome ?? '',
       trial: trial.location,

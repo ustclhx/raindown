@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-samples.ts'
 import { WS } from './delivery-fixtures.ts'
@@ -47,6 +47,34 @@ async function withPage(e: UiEnv, key: PlaybookSampleKey, change?: (body: string
   await commitBrain(e.e)
 }
 const ON = '2099-01-01T00:00:00+08:00'
+const ONE_STEP = `看一遍。
+
+\`\`\`yaml raindown-run
+kind: daily-check
+gives:
+  - { name: state, label: 情况, type: text, required: true }
+\`\`\`
+`
+/** 有一条规则选了每日检查的角色。 */
+const tidier = () => ({
+  file: {
+    name: '收拾的',
+    kind: 'automated' as const,
+    workspaces: [WS, 'ws/global'],
+    can: [],
+    claim_minutes: 60,
+    automation: [
+      {
+        id: 'tidy',
+        when: { on: 'schedule', daily_at: '08:00', workspace: WS },
+        if: { check: 'knowledge_signals' },
+        // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+        then: { open: 'task', goal: '整理昨天的情况', playbook: 'daily-check' },
+      },
+    ],
+  },
+  creds: [60],
+})
 
 describe('写一页做法', () => {
   for (const key of ['one', 'daily', 'several'] as const) {
@@ -193,69 +221,208 @@ describe('做法页', () => {
 })
 
 describe('改了会影响哪里', () => {
-  test('写明哪个项目开着、谁来做；看过以后岗位变了就不写入，写好的留着，再点一次就存下', async () => {
+  const FILE = 'skills/daily-check/SKILL.md'
+  const EDIT = `${entry('daily-check')}/edit`
+  const earlier = (body: unknown) => String(body).replace('daily_at: 09:00', 'daily_at: 07:30')
+  const shownIn = (html: string) => block(html, 'data-section="impact"')
+  /** 每日检查在用：示例项目打开了自己开始，由 aa 做。`off` 是写了那一页、没有地方在用。 */
+  async function inUse(off = false) {
     const e = await setup()
     await withPage(e, 'daily')
-    setItems(e, { posts: { checker: ['aa'] }, playbooks: { 'daily-check': { auto: ON } } })
-    const file = 'skills/daily-check/SKILL.md'
-    const form = await open(e, `${entry('daily-check')}/edit`)
-    expect(block(form.html, 'data-section="impact"')).toContain('checker 岗位：写手aa')
-    const fields = { ...formFields(form.html) }
-    fields.body = String(fields.body).replace('daily_at: 09:00', 'daily_at: 07:30')
-    const before = readBrain(e.e, file)
+    if (!off)
+      setItems(e, { posts: { checker: ['aa'] }, playbooks: { 'daily-check': { auto: ON } } })
+    return e
+  }
+  const edited = async (e: UiEnv) => {
+    const { body, ...fields } = formFields((await open(e, EDIT)).html)
+    return { ...fields, body: earlier(body) }
+  }
 
-    swapPerson(e, 'aa', 'bb')
-    const refused = await e.post(`${entry('daily-check')}/edit`, fields)
-    expect(refused.status).toBe(409)
-    expect(readBrain(e.e, file)).toBe(before)
-    const said = block(refused.html, 'data-section="impact"')
-    expect(said).toContain('原来每天 09:00，改完每天 07:30')
-    expect(said).toContain('checker 岗位：写手bb')
-    expect(String(formFields(refused.html).body)).toContain('daily_at: 07:30')
-
-    const saved = await e.post(`${entry('daily-check')}/edit`, formFields(refused.html))
-    expect(saved.status).toBe(303)
-    expect(readBrain(e.e, file)).toContain('daily_at: 07:30')
+  test('编辑：在用的先不写，写明影响，写好的留着；再点一次就存下', async () => {
+    const e = await inUse()
+    expect((await open(e, EDIT)).html).not.toContain('data-section="impact"')
+    const before = readBrain(e.e, FILE)
+    const first = await e.post(EDIT, await edited(e))
+    expect([first.status, readBrain(e.e, FILE)]).toEqual([409, before])
+    expect(text(first.html)).toContain('这一页有地方在用，还没有保存')
+    expect(shownIn(first.html)).toContain('原来每天 09:00，改完每天 07:30')
+    expect(shownIn(first.html)).toContain('checker 岗位：写手aa')
+    expect(String(formFields(first.html).body)).toContain('daily_at: 07:30')
+    expect((await e.post(EDIT, formFields(first.html))).status).toBe(303)
+    expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
   })
 
-  test('没变就一次存下；先看一眼写出改完的样子；没有哪里在用的不写', async () => {
-    const e = await setup()
-    await withPage(e, 'daily')
-    expect((await open(e, `${entry('daily-check')}/edit`)).html).not.toContain(
-      'data-section="impact"',
-    )
-    setItems(e, { posts: { checker: ['aa'] }, playbooks: { 'daily-check': { auto: ON } } })
-    const fields = { ...formFields((await open(e, `${entry('daily-check')}/edit`)).html) }
-    fields.body = String(fields.body).replace('label: 看到了什么', 'label: 看到的')
-    const seen = await e.post(`${entry('daily-check')}/edit`, { ...fields, _preview: '1' })
-    expect(block(seen.html, 'data-changes', '</ul>')).toContain('“看到的”的要求改了')
-    expect((await e.post(`${entry('daily-check')}/edit`, fields)).status).toBe(303)
+  test('编辑：看过以后换了人、内容又改了、没有地方用了，都要重看一次', async () => {
+    const e = await inUse()
+    const before = readBrain(e.e, FILE)
+    let last = await e.post(EDIT, await edited(e))
+    const again = async (change: Record<string, string> = {}) => {
+      last = await e.post(EDIT, { ...formFields(last.html), ...change })
+      expect([last.status, readBrain(e.e, FILE)]).toEqual([409, before])
+      return text(last.html)
+    }
+    swapPerson(e, 'aa', 'bb')
+    expect(await again()).toContain('会影响的地方和你看到的不一样，这次没有保存')
+    expect(shownIn(last.html)).toContain('checker 岗位：写手bb')
+    const body = String(formFields(last.html).body).replace('07:30', '06:15')
+    await again({ body })
+    expect(shownIn(last.html)).toContain('改完每天 06:15')
+    swapPerson(e, `auto: ${ON}`, 'auto: 2000-01-01T00:00:00+08:00')
+    expect(await again()).toContain('现在没有地方在用这一页了，这次没有保存')
+    expect(last.html).not.toContain('data-section="impact"')
+    expect((await e.post(EDIT, formFields(last.html))).status).toBe(303)
   })
 
-  test('批准别人提的修改：写明影响；换了人再点没有写入，给出换人后的，再点一次才生效', async () => {
-    const e = await setup()
-    await withPage(e, 'daily')
-    setItems(e, { posts: { checker: ['aa'] }, playbooks: { 'daily-check': { auto: ON } } })
-    const file = 'skills/daily-check/SKILL.md'
-    const before = readBrain(e.e, file)
-    const id = await proposedKb(
-      e.e,
-      CURATOR,
-      'skills/daily-check',
-      before.replace('daily_at: 09:00', 'daily_at: 07:30'),
-    )
-    const at = `/ui/suggestions/${id}`
-    const shown = await open(e, at)
-    const said = block(shown.html, 'data-section="impact"')
-    expect(said).toContain('原来每天 09:00，改完每天 07:30')
-    expect(said).toContain('checker 岗位：写手aa')
+  test('编辑：没有地方在用的一次存好；先看一眼写过影响的也不用再看', async () => {
+    const off = await inUse(true)
+    expect((await off.post(EDIT, await edited(off))).status).toBe(303)
+    const e = await inUse()
+    const seen = await e.post(EDIT, { ...(await edited(e)), _preview: '1' })
+    expect(shownIn(seen.html)).toContain('改完每天 07:30')
+    expect((await e.post(EDIT, formFields(seen.html))).status).toBe(303)
+  })
 
+  test('编辑：看过影响以后因为别的没存成，影响还在，改好再存不用多看一次', async () => {
+    const e = await inUse()
+    const first = await e.post(EDIT, await edited(e))
+    const fields = formFields(first.html)
+    const bad = await e.post(EDIT, { ...fields, description: '' })
+    expect([bad.status, bad.html.includes('data-error-code="validation_failed"')]).toEqual([
+      400,
+      true,
+    ])
+    expect(String(formFields(bad.html).body)).toContain('daily_at: 07:30')
+  })
+
+  test('新建：规则已经选了这个名字的，先写明影响，再点一次才建', async () => {
+    const e = await setup(undefined, { tidier: tidier() })
+    const fields = formFields((await open(e, sample('daily'))).html)
+    const plain = { ...fields, body: ONE_STEP }
+    const first = await e.post('/ui/knowledge/new', plain)
+    expect(first.status).toBe(409)
+    expect(shownIn(first.html)).toContain('收拾的 的自动化规则 tidy')
+    expect((await e.post('/ui/knowledge/new', formFields(first.html))).status).toBe(303)
+  })
+
+  test('规则：写明时刻、条件、哪个项目；改完执行不了的写原因', async () => {
+    const e = await setup(undefined, { tidier: tidier() })
+    put(e.e, FILE, doc(skillHeaderOf('daily-check', { description: '每日检查' }), ONE_STEP))
+    await commitBrain(e.e)
+    const { body: _, ...fields } = formFields((await open(e, EDIT)).html)
+    const said = shownIn(
+      (await e.post(EDIT, { ...fields, body: PLAYBOOK_SAMPLES.daily.body })).html,
+    )
+    for (const part of ['什么时候：每天 08:00', '满足什么：', '在哪个项目：', '改完执行不了：'])
+      expect(said).toContain(part)
+  })
+
+  const suggested = async (e: UiEnv) => {
+    const id = await proposedKb(e.e, CURATOR, 'skills/daily-check', earlier(readBrain(e.e, FILE)))
+    return `/ui/suggestions/${id}`
+  }
+
+  for (const off of [false, true])
+    test(`批准：${off ? '没有地方在用的不写影响' : '打开就写明影响'}，点一次就生效`, async () => {
+      const e = await inUse(off)
+      const at = await suggested(e)
+      const said = shownIn((await open(e, at)).html)
+      if (off) expect(said).toBe('')
+      else expect(said).toContain('原来每天 09:00，改完每天 07:30')
+      expect((await e.post(`${at}/approve`)).status).toBe(303)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
+    })
+
+  test('批准：看过以后换了人，没有写入，给出换人后的，再点一次才生效', async () => {
+    const e = await inUse()
+    const before = readBrain(e.e, FILE)
+    const at = await suggested(e)
+    await open(e, at)
     swapPerson(e, 'aa', 'bb')
-    const refused = await e.post(`${at}/approve`, {})
-    expect([refused.status, readBrain(e.e, file)]).toEqual([409, before])
+    const refused = await e.post(`${at}/approve`)
+    expect([refused.status, readBrain(e.e, FILE)]).toEqual([409, before])
     expect(text(refused.html)).toContain('会影响的地方和你看到的不一样，这次没有批准')
-    expect(block(refused.html, 'data-section="impact"')).toContain('checker 岗位：写手bb')
-    expect((await e.post(`${at}/approve`, {})).status).toBe(303)
-    expect(readBrain(e.e, file)).toContain('daily_at: 07:30')
+    expect(shownIn(refused.html)).toContain('checker 岗位：写手bb')
+    expect((await e.post(`${at}/approve`)).status).toBe(303)
+    expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
+  })
+
+  /** 批准过一次修改，等着退回。 */
+  async function approved(off = false) {
+    const e = await inUse(off)
+    const at = await suggested(e)
+    await open(e, at)
+    expect((await e.post(`${at}/approve`)).status).toBe(303)
+    return { e, at }
+  }
+
+  for (const off of [false, true])
+    test(`退回：${off ? '没有地方在用的不写影响' : '打开就写明影响'}，点一次就恢复`, async () => {
+      const { e, at } = await approved(off)
+      const said = shownIn((await open(e, at)).html)
+      if (off) expect(said).toBe('')
+      else expect(said).toMatch(/退回会影响这些地方.*原来每天 07:30，改完每天 09:00/s)
+      expect((await e.post(`${at}/revert`, { verdict: 'wrong' })).status).toBe(303)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 09:00')
+    })
+
+  /** 记了退回、文件还没恢复完就停下的。 */
+  const stopHalfway = ({ e, at }: Awaited<ReturnType<typeof approved>>) => {
+    const id = at.split('/').at(-1) as string
+    const wrote = e.store.append(
+      {
+        type: 'suggestion.reverted',
+        workspace: e.store.getSuggestion(id)?.workspace as string,
+        payload: { id, kind: 'wrong' },
+      },
+      { actor: 'user' },
+    )
+    expect(wrote.ok ? '' : wrote.error.message + JSON.stringify(wrote.error)).toBe('')
+    return { e, at }
+  }
+
+  for (const off of [false, true])
+    test(`接着恢复：${off ? '没有地方在用的不写影响' : '打开就写明影响'}，点一次就恢复`, async () => {
+      const { e, at } = stopHalfway(await approved(off))
+      const half = await open(e, at)
+      expect(half.html).toContain('data-form="kb-resume"')
+      expect(shownIn(half.html).includes('改完每天 09:00')).toBe(!off)
+      expect((await e.post(`${at}/revert`, { resume: 'true' })).status).toBe(303)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 09:00')
+    })
+
+  describe('批准以后又换了人', () => {
+    let made: Awaited<ReturnType<typeof approved>>
+    beforeEach(async () => {
+      made = await approved()
+    })
+
+    test('退回：看过以后换了人，没有写入、没记退回，选的原因和理由留着；再点一次才恢复', async () => {
+      const { e, at } = made
+      await open(e, at)
+      swapPerson(e, 'aa', 'bb')
+      const refused = await e.post(`${at}/revert`, { verdict: 'wrong', _note: '时间不对' })
+      expect(refused.status).toBe(409)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
+      expect(refused.html).not.toContain('data-revert=')
+      expect(text(refused.html)).toContain('会影响的地方和你看到的不一样，这次没有退回')
+      expect(shownIn(refused.html)).toContain('checker 岗位：写手bb')
+      const again = formFields(refused.html.slice(refused.html.indexOf('data-form="kb-revert"')))
+      expect([again.verdict, again._note]).toEqual(['wrong', '时间不对'])
+      expect((await e.post(`${at}/revert`, again)).status).toBe(303)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 09:00')
+    })
+
+    test('接着恢复：看过以后换了人，先不恢复，给出换人后的；再点一次才恢复', async () => {
+      const { e, at } = stopHalfway(made)
+      await open(e, at)
+      swapPerson(e, 'aa', 'bb')
+      const refused = await e.post(`${at}/revert`, { resume: 'true' })
+      expect(refused.status).toBe(409)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 07:30')
+      expect(text(refused.html)).toContain('再点一次“接着恢复”')
+      expect(shownIn(refused.html)).toContain('checker 岗位：写手bb')
+      expect((await e.post(`${at}/revert`, { resume: 'true' })).status).toBe(303)
+      expect(readBrain(e.e, FILE)).toContain('daily_at: 09:00')
+    })
   })
 })

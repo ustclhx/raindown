@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { skillHeaderOf, writeWorkspace } from '../../core/test/helpers.ts'
 import { createFlowRuntime, type FlowRuntime } from '../src/flows/service.ts'
 import type { FlowService } from '../src/flows/types.ts'
@@ -106,22 +108,34 @@ const samplePage = (name: string, description: string, body: string) =>
   doc(skillHeaderOf(name, { description, metadata: { workspace: TEAM } }), body)
 
 type Env = Parameters<typeof put>[0]
-export async function demoTeam(o: Env & { commit: () => Promise<unknown> }) {
+export async function demoTeam(o: Env & { commit: () => Promise<unknown>; u: PageWorld['u'] }) {
   for (const key of ['one', 'daily', 'several'] as const) {
     const { name, description, body } = PLAYBOOK_SAMPLES[key]
     put(o, `skills/${name}/SKILL.md`, samplePage(name, description, body))
   }
   const { body } = PLAYBOOK_SAMPLES.daily
-  const evening = body.replace('daily_at: 09:00', 'daily_at: "20:00"')
-  put(o, 'skills/evening-check/SKILL.md', samplePage('evening-check', '晚上再看一遍', evening))
+  const evening = (time: string) =>
+    samplePage(
+      'evening-check',
+      '晚上再看一遍',
+      body.replace('daily_at: 09:00', `daily_at: "${time}"`),
+    )
+  put(o, 'skills/evening-check/SKILL.md', evening('21:00'))
   await o.commit()
   const daily = PLAYBOOK_SAMPLES.daily
-  return proposedKb(
+  const kbImpact = await proposedKb(
     o,
     63,
     `skills/${daily.name}`,
     samplePage(daily.name, daily.description, body.replace('daily_at: 09:00', 'daily_at: 07:30')),
   )
+  // 批准过的一条，建议页上看退回会影响哪里。
+  const kbRevert = await proposedKb(o, 63, 'skills/evening-check', evening('20:00'))
+  const at = `/ui/suggestions/${kbRevert}`
+  await o.u.get(at)
+  const approved = await o.u.post(`${at}/approve`, {})
+  if (approved.status !== 303) throw new Error(`演示的知识修改没批准：${approved.status}`)
+  return { kbImpact, kbRevert }
 }
 
 type Open = UiPage['open']
@@ -165,6 +179,19 @@ export const TEAM_TASK_PAGES: Row[] = [
 ]
 export const TEAM_PROJECT_PAGES: Row[] = [
   ['project-playbooks', 'GET /ui/projects/:id', get(URL_OF_TEAM)],
+  [
+    'project-old-flows',
+    'GET /ui/projects/:id',
+    async (w) => {
+      const dir = join(w.o.home, 'config', 'flows')
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'weekly.yaml'), 'steps: []\n')
+      const { status, html } = await w.u.get(URL_OF_TEAM)
+      rmSync(dir, { recursive: true })
+      return { status, html, url: null }
+    },
+    '#playbooks',
+  ],
   ['project-posts', 'GET /ui/projects/:id', get(`${URL_OF_TEAM}#posts`)],
   [
     'project-posts-rejected',
@@ -203,10 +230,14 @@ export const TEAM_KB_PAGES: Row[] = [
   ['knowledge-playbook-steps', 'GET /ui/knowledge/entry/*', get(entry(several))],
   ['knowledge-playbook-cards', 'GET /ui/knowledge/entry/*', get(`${entry(several)}#step-draft`)],
   ['knowledge-playbook-daily', 'GET /ui/knowledge/entry/*', get(entry('daily-check'))],
+  ['knowledge-playbook-edit', 'GET /ui/knowledge/entry/*', get(`${entry('daily-check')}/edit`)],
   [
-    'knowledge-playbook-edit',
-    'GET /ui/knowledge/entry/*',
-    get(`${entry('daily-check')}/edit#impact`),
+    'knowledge-playbook-impact-rejected',
+    'POST /ui/knowledge/entry/*',
+    send(`${entry('daily-check')}/edit`, `${entry('daily-check')}/edit`, (f) => ({
+      ...f,
+      body: String(f.body).replace('daily_at: 09:00', 'daily_at: 07:30'),
+    })),
   ],
   [
     'knowledge-playbook-sample',
@@ -236,5 +267,10 @@ export const TEAM_KB_PAGES: Row[] = [
     'knowledge-playbook-suggestion',
     'GET /ui/suggestions/:id',
     get((w) => `/ui/suggestions/${w.ids.kbImpact}#impact`),
+  ],
+  [
+    'knowledge-playbook-revert',
+    'GET /ui/suggestions/:id',
+    get((w) => `/ui/suggestions/${w.ids.kbRevert}#impact`),
   ],
 ]

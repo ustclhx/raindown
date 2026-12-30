@@ -1232,7 +1232,17 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
           <PageHeader title={heading} />
           {model.error ? (
             <div data-error-code={model.error.code}>
-              <Alert variant="danger" title={model.error.message}>
+              <Alert
+                variant={model.error.code === 'impact_changed' ? 'waiting' : 'danger'}
+                title={model.error.message}
+                action={
+                  model.error.code === 'impact_changed' && model.impact !== null ? (
+                    <ButtonLink size="sm" href="#impact">
+                      看影响
+                    </ButtonLink>
+                  ) : null
+                }
+              >
                 {rest}
                 {/* 正文框有二十多行，写在它下面的第一眼看不到。 */}
                 {playbook ? problemsOf(model, 'body') : null}

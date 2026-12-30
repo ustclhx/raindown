@@ -46,7 +46,7 @@ import {
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
-import { kbErrorText } from './kb-error-text.ts'
+import { impactReason, kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { normLinks } from './norm-links.ts'
@@ -101,7 +101,7 @@ const TASK_FIELDS = new Set([
   '_preview',
 ])
 const KB_FIELDS = new Set(['fingerprint', 'impact', 'verdict', '_note'])
-const REVERT_FIELDS = new Set(['verdict', '_note', 'resume'])
+const REVERT_FIELDS = new Set(['verdict', '_note', 'resume', 'impact'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -247,12 +247,18 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
    * 批或驳一份知识修改没成：发生了什么、知识库变没变、接下来做什么。页面随后按此刻的状态重画（不是空白页），
    * 内容变了的就显示最新的差异。
    */
-  const kbNotice = (op: 'approve' | 'reject' | 'revert' | 'resume', error: Failure): PageError => ({
+  const kbNotice = (
+    op: 'approve' | 'reject' | 'revert' | 'resume',
+    error: Failure,
+    seen?: string,
+  ): PageError => ({
     code: error.code,
     message: kbErrorText(
       op,
       error.code,
-      (error.details as { reason?: string } | undefined)?.reason,
+      error.code === 'impact_changed'
+        ? impactReason(seen, error.details)
+        : (error.details as { reason?: string } | undefined)?.reason,
     ),
     problems: [],
   })
@@ -447,6 +453,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       error: extra.error,
       note: extra.note,
       impact: review?.impact ? { shown: redactDeep(review.impact, out), projects } : null,
+      revert_impact: d.revert_impact ? { shown: redactDeep(d.revert_impact, out), projects } : null,
       held: review ? heldText(review.auto, record) : null,
       auto: d.suggestion.auto === true,
       change: applied
@@ -745,7 +752,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       }
       if (r.error.code === 'not_found') return notFound(c)
       return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-        notice: kbNotice('approve', r.error),
+        notice: kbNotice('approve', r.error, formValue(form, 'impact')),
         note,
       })
     }
@@ -923,6 +930,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const op = resume ? 'resume' : 'revert'
     const note = formValue(form, '_note') ?? ''
     const verdict = REJECT_VERDICTS.find((v) => v === formValue(form, 'verdict'))
+    const impact = formValue(form, 'impact')
     const bad = (reason?: string) =>
       render(c, id, {}, 400, {
         notice: {
@@ -935,17 +943,18 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     if ([...form.keys()].some((k) => !REVERT_FIELDS.has(k))) return bad()
     if (!resume && record.reverted === null && verdict === undefined) return bad('verdict')
-    const r = await deps.suggestions.revert(
-      id,
-      resume ? { resume: true } : { kind: verdict, ...(note.trim() ? { note: note.trim() } : {}) },
-    )
+    const r = await deps.suggestions.revert(id, {
+      ...(resume ? { resume: true } : { kind: verdict }),
+      ...(!resume && note.trim() ? { note: note.trim() } : {}),
+      ...(impact === undefined ? {} : { impact }),
+    })
     if (r.ok) {
       await deps.settle?.()
       return c.redirect(suggestionHref(id), 303)
     }
     if (r.error.code === 'not_found') return notFound(c)
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-      notice: kbNotice(op, r.error),
+      notice: kbNotice(op, r.error, impact),
       note,
       verdict,
     })

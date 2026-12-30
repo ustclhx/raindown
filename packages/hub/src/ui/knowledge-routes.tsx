@@ -57,7 +57,7 @@ import type { SuggestionService } from '../suggestions/service.ts'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
-import { kbErrorText } from './kb-error-text.ts'
+import { impactReason, kbErrorText } from './kb-error-text.ts'
 import { FIELD_LABEL, fieldWords, normWords } from './kb-words.ts'
 import {
   brokenNormItems,
@@ -848,6 +848,13 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const r = await readPlaybookImpact(deps.home, id, text)
     return r.ok ? r.data : null
   }
+  /** 没存成时表单下面写的影响：被拦下的用返回的那一份；看过影响、因为别的没存成的照旧摆着，再存不用重看。 */
+  const impactAfter = async (error: Failure, seen: string, id: string, text: string) =>
+    error.code === 'impact_changed'
+      ? (error.details as { impact: PlaybookImpact | null }).impact
+      : seen === ''
+        ? null
+        : impactOf(id, text)
   /** 还没保存的一页会怎么走；写坏了的写在正文下面。 */
   const draftOf = async (id: string, text: string) => {
     const snap = await readKbSnapshot(deps.home, today())
@@ -960,6 +967,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     /** 没存成的那份文件，头部占几行。 */
     header: number,
     values: KbFormValues,
+    /** 交上来的影响编号，没有是空的。 */
+    seen: string,
   ): { error: PageError; problems: Map<string, string[]> } => {
     const problems = new Map<string, string[]>()
     const add = (field: string, message: string) =>
@@ -1002,7 +1011,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         problems,
       }
     }
-    const message = kbErrorText('save', error.code, details?.reason)
+    const message = kbErrorText(
+      'save',
+      error.code,
+      error.code === 'impact_changed' ? impactReason(seen, details) : details?.reason,
+    )
     if (error.code === 'invalid_path') add('name', message)
     return { error: { code: error.code, message, problems: [] }, problems }
   }
@@ -1177,6 +1190,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (values.resource_kind === 'dataset' && values.body.trim() === '') values.body = DATASET_BODY
     if (values.resource_kind !== 'dataset' && values.body === DATASET_BODY) values.body = ''
     const file = kbFileOf(tier, values, null, null, sourceKind === 'probe')
+    const seen = formValue(form, 'impact') ?? ''
     const r = await save(
       id,
       () => file,
@@ -1192,7 +1206,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
                   '已经有一条用这个名字的知识了，这次没有保存。请换一个名字，或去修改已有的那一条。',
               },
             },
-      formValue(form, 'impact') ?? '',
+      seen,
     )
     if (r.ok) return c.redirect(`${kbEntryHref(id)}?saved=1`, 303)
     if (r.error.code === 'entry_exists') {
@@ -1202,8 +1216,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })
     }
     return again(kbStatus(r.error), {
-      ...failureOf(r.error, sourceKind, headerLines(file), values),
-      ...(tier === 'skill' ? { impact: await impactOf(id, file) } : {}),
+      ...failureOf(r.error, sourceKind, headerLines(file), values, seen),
+      impact: await impactAfter(r.error, seen, id, file),
     })
   })
 
@@ -1659,7 +1673,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         problems: m.problems,
         workspace_open: m.workspace_open,
         error: m.problems.size > 0 ? brokenError(m.tier) : null,
-        impact: await impactOf(id, m.text),
         choose_type: false,
         carry: '',
       })
@@ -1893,6 +1906,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const sourceKind = measureSourceKind(await internalSources(deps.home), values.m_source)
     let fresh: string | null = null
     let written = ''
+    const seen = formValue(form, 'impact') ?? ''
     const r = await save(
       id,
       (current) => {
@@ -1911,7 +1925,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         }
         return null
       },
-      formValue(form, 'impact') ?? '',
+      seen,
     )
     if (r.ok) return c.redirect(`${kbEntryHref(id)}?saved=1`, 303)
     if (r.error.code === 'not_found') return notFound(c)
@@ -1936,7 +1950,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
               '你打开修改页之后，这条知识又被改过（可能是批准了一份修改，或在别处保存过），这次没有保存。下面已换成最新内容，请在它的基础上重新改。',
             problems: [],
           },
-          impact: await impactOf(id, m.text),
           choose_type: false,
           carry: '',
         },
@@ -1944,8 +1957,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       )
     }
     return refused(kbStatus(r.error), {
-      ...failureOf(r.error, sourceKind, headerLines(written), values),
-      impact: await impactOf(id, written),
+      ...failureOf(r.error, sourceKind, headerLines(written), values, seen),
+      impact: await impactAfter(r.error, seen, id, written),
     })
   })
 

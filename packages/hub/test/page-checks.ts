@@ -112,5 +112,7 @@ export function problems(page: { name: string; section: Section | null }, html: 
     out.push(
       `直接写了状态“${[...new Set(f.looseStatus)].join('、')}”：改用 StatusBadge 或 StatusIcon`,
     )
+  if (/:\d{2}<\/time>(?:<!-- -->)?[\u4e00-\u9fff]/.test(html))
+    out.push('几点几分后面紧跟着字：改用 `<Time then="…" />`，中间会空一格')
   return out
 }

@@ -88,6 +88,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
+import { pageTitle } from './project-playbooks.ts'
 import {
   type AutomationModel,
   type ConfigModel,
@@ -959,8 +960,9 @@ export function mountRolePages(
         registeredSecrets: deps.registeredSecrets,
       }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : [])),
     )
+    const know = await knowledge.take()
     const titleOf = (name: string) => titles.get(name) ?? name
-    const facts = { home: deps.home, knowledge: await knowledge.take(), workspaces: projects.refs }
+    const facts = { home: deps.home, knowledge: know, workspaces: projects.refs }
     return {
       limits: RULE_FIXED_LIMITS,
       rules: rules.map((rule, i) => {
@@ -999,7 +1001,10 @@ export function mountRolePages(
           retired: rule.if.check === 'always',
           when_text: projects.inText(ruleWhenText(rule)),
           if_text: ruleIfText(rule, titleOf),
-          then_text: ruleThenText(rule, titleOf),
+          then_text: ruleThenText(
+            rule,
+            rule.then.playbook === undefined ? titleOf : (name) => hide(pageTitle(know, name)),
+          ),
           per_day: rule.per_day,
           today: counts.opened,
           today_notes: notes,

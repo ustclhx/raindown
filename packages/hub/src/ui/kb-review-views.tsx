@@ -118,6 +118,8 @@ export interface KbReviewModel {
   } | null
   /** 待批的是做法页时：批准后影响哪里（add-playbook-flows F3）；没有哪里在用为 null。 */
   impact: { shown: PlaybookImpact; projects: ProjectNames } | null
+  /** 退回或接着恢复会影响哪里；退不了、没有哪里在用为 null。 */
+  revert_impact: { shown: PlaybookImpact; projects: ProjectNames } | null
   /** 待批时：为什么要你来批（可以自动生效却还没写的，也在这里说）；旧记录没有判过为 null。 */
   held: string | null
   /** 由 Raindown 自动写进知识库的，没有经过本人确认。 */
@@ -278,6 +280,15 @@ const RecordApproval: FC<{ model: KbReviewModel }> = ({ model }) =>
     </form>
   ) : null
 
+/** 退回、接着恢复之前先写明会影响哪里，看过的编号跟着这张表单交。 */
+const RevertImpact: FC<{ model: KbReviewModel }> = ({ model: { revert_impact: r } }) =>
+  r === null ? null : (
+    <>
+      <input type="hidden" name="impact" value={r.shown.seen} />
+      <Impact impact={r.shown} projects={r.projects} title="退回会影响这些地方" />
+    </>
+  )
+
 /** 已生效的：不对就选原因退回，每份只能退一次。写法和任务页"退回这个结果"一样。 */
 const Revert: FC<{ model: KbReviewModel }> = ({ model }) => (
   <Section title="不对就退回" data-section="revert">
@@ -296,6 +307,7 @@ const Revert: FC<{ model: KbReviewModel }> = ({ model }) => (
         <Field id="f-revert-note" label="理由（可不填）" limit={REASON_MAX}>
           <Textarea name="_note" defaultValue={model.note ?? ''} />
         </Field>
+        <RevertImpact model={model} />
         <Button variant="danger" className="self-start">
           退回
         </Button>
@@ -346,10 +358,14 @@ const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['re
           method="post"
           action={`${suggestionHref(model.id)}/revert`}
           encType="multipart/form-data"
+          className="flex flex-col gap-4"
           data-form="kb-resume"
         >
           <input type="hidden" name="resume" value="true" />
-          <Button variant="primary">接着恢复</Button>
+          <RevertImpact model={model} />
+          <Button variant="primary" className="self-start">
+            接着恢复
+          </Button>
         </form>
       ) : null}
     </div>

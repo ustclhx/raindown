@@ -258,17 +258,18 @@ const USE_TEXT = {
   default: '总入口派出的活默认按它做',
 } as const satisfies Record<PlaybookImpact['projects'][number]['uses'][number], string>
 
-const Problems: FC<{ list: readonly string[] }> = ({ list }) =>
+const Problems: FC<{ list: readonly string[]; lead: string }> = ({ list, lead }) =>
   list.map((p) => (
     <p key={p} className="text-destructive">
-      改完用不了：{p}
+      {lead}：{p}
     </p>
   ))
 
-/** 只写在原来那个保存或批准的页面上，不多点一次；`seen` 跟着表单交回去。 */
-export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
+/** 写在保存、批准、退回的那个页面上；`seen` 跟着表单交回去。 */
+export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames; title?: string }> = ({
   impact,
   projects,
+  title = '改了会影响这些地方',
 }) => {
   const { before, after } = impact.every
   const when =
@@ -278,7 +279,7 @@ export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
         : `${after} 自己开始，没有变。`
       : `什么时候开始：原来${before ?? '不自己开始'}，改完${after ?? '不自己开始'}。`
   return (
-    <Section title="改了会影响这些地方" id="impact" data-section="impact">
+    <Section title={title} id="impact" data-section="impact">
       {when === null ? null : <p>{when}</p>}
       {impact.changes.length === 0 ? null : (
         <ul className="flex list-disc flex-col gap-1 pl-6" data-changes="">
@@ -302,7 +303,7 @@ export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
                 {post} 岗位：{who.length === 0 ? '还没有人' : who.map((w) => w.name).join('、')}
               </p>
             ))}
-            <Problems list={p.problems} />
+            <Problems list={p.problems} lead="改完用不了" />
           </ItemRow>
         ))}
         {impact.rules.map((r) => (
@@ -312,7 +313,12 @@ export const Impact: FC<{ impact: PlaybookImpact; projects: ProjectNames }> = ({
             title={`${r.role.name} 的自动化规则 ${r.rule}`}
             meta={<MetaLine more={['建的任务按它做']} />}
           >
-            <Problems list={r.problems} />
+            <p>什么时候：{projects.inText(r.when)}</p>
+            <p>满足什么：{projects.inText(r.condition)}</p>
+            {r.workspaces.length === 0 ? null : (
+              <p>在哪个项目：{r.workspaces.map((w) => projects.of(w)).join('、')}</p>
+            )}
+            <Problems list={r.problems.map((p) => projects.inText(p))} lead="改完执行不了" />
           </ItemRow>
         ))}
       </ItemRows>

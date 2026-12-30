@@ -279,6 +279,13 @@ export const PlaybooksSection: FC<{
           <Alert variant="danger" title={problem} />
         </div>
       )}
+      {model.retired.map((r) => (
+        <div key={r.message} data-retired-flows="">
+          <Alert variant="waiting" title={r.message}>
+            {r.hint}。
+          </Alert>
+        </div>
+      ))}
       {pages === null ? (
         <EmptyState kind="error" title="现在读不到知识库，不知道有哪些做法">
           请稍后刷新再看。已经在跑的不受影响。

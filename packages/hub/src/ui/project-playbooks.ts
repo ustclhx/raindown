@@ -5,7 +5,9 @@ import {
   type KnowledgeSnapshots,
   listPrincipals,
   type PlaybookSwitch,
+  type RegisteredSecrets,
   readWorkspaceItemsSync,
+  retiredChecks,
 } from '@raindown/core'
 import type { FlowService, RunSummary } from '../flows/types.ts'
 import type { CarriedDraft } from './forms.ts'
@@ -45,6 +47,8 @@ export interface ProjectPlaybooksModel {
   /** 能进这个项目的 bot。 */
   people: { id: string; name: string }[]
   runs: RunSummary[]
+  /** 数据目录里还留着、已经不用的工作流文件：体检说的那几句。 */
+  retired: { message: string; hint: string }[]
   drafts: PostDraft[]
   /** 没有照做的原因。 */
   problem: string | null
@@ -63,6 +67,7 @@ export const peopleIn = async (home: string, ref: string) =>
 export async function projectPlaybooks(
   deps: PlaybookUseDeps & {
     knowledge: KnowledgeSnapshots
+    registeredSecrets: RegisteredSecrets
     flows?: Pick<FlowService, 'preview' | 'runs'> | undefined
   },
   ref: string,
@@ -115,6 +120,9 @@ export async function projectPlaybooks(
     }),
     people,
     runs: runs.slice(0, RUNS_SHOWN),
+    retired: retiredChecks(deps.home, deps.registeredSecrets).flatMap((r) =>
+      r.id === 'retired.flows' ? [{ message: r.message, hint: r.hint ?? '' }] : [],
+    ),
     drafts: more.drafts ?? [],
     problem: more.problem ?? null,
   }

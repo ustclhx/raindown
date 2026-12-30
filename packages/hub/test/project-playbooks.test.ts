@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { appendFileSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { skillHeaderOf } from '../../core/test/helpers.ts'
 import { PLAYBOOK_SAMPLES, type PlaybookSampleKey } from '../src/ui/playbook-samples.ts'
@@ -279,4 +279,38 @@ test('升级前写的到点就开：角色页写明不会执行、怎么改写�
   expect(said).toContain('这条现在不会执行')
   expect(html).toContain('sample=daily')
   expect(html).not.toContain('data-rule-problems')
+})
+
+test('旧的工作流文件还在：项目页写明没有生效、怎么改写；没有就不提', async () => {
+  const e = await setup(['daily'])
+  expect((await open(e, PROJECT)).html).not.toContain('data-retired-flows')
+  const dir = join(e.home, 'config', 'flows')
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'weekly.yaml'), 'steps: []\n')
+  const said = block((await open(e, PROJECT)).html, 'data-retired-flows', '</div></div>')
+  expect(said).toContain('工作流没有生效：weekly.yaml')
+  expect(said).toContain('分头写再合稿')
+})
+
+test('角色页：选了做法的规则写那一页的标题，不写文件名', async () => {
+  const { file, creds } = TEAM_ROLES['team-check']
+  const rule = {
+    ...oldRule(WS),
+    if: { check: 'knowledge_signals' },
+    // biome-ignore lint/suspicious/noThenProperty: 角色文件里的字段名就叫 then
+    then: { open: 'task', goal: '整理昨天的情况', playbook: 'only-one' },
+  }
+  const e = await playbookEnv(() => null, {
+    'team-check': { file: { ...file, workspaces: [WS, 'ws/global'], automation: [rule] }, creds },
+  })
+  envs.push(e)
+  put(
+    e.e,
+    'skills/only-one/SKILL.md',
+    doc(skillHeaderOf('only-one', { description: '整理一遍' }), PLAYBOOK_SAMPLES.one.body),
+  )
+  await commitBrain(e.e)
+  const shown = await open(e, '/ui/roles/team-check')
+  expect(shown.text).toContain('按“整理一遍”做')
+  expect(shown.text).not.toContain('only-one')
 })

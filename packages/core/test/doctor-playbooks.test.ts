@@ -84,7 +84,7 @@ describe('旧设置不再生效，写明怎么改', () => {
     expect(rest).toEqual([])
     expect(only?.id).toBe('retired.deliverables')
     expect(only?.text).toContain('没有生效：general.yaml、long-text.yaml')
-    for (const part of ['不再等你点头', '单步', '新建任务、总入口或角色的规则'])
+    for (const part of ['不再等你点头', '单独做一件', '新建任务、总入口或角色的规则'])
       expect(only?.text).toContain(part)
     expect(readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')).toBe(before)
     const r = await runDoctor(home, 'RAINDOWN_HOME', {
@@ -119,9 +119,9 @@ describe('旧设置不再生效，写明怎么改', () => {
     const got = await said('retired.')
     expect(got.map((g) => g.id)).toEqual(['retired.flows', 'retired.rule.bb.always'])
     expect(got[0]?.text).toContain('weekly.yaml')
-    expect(got[0]?.text).toContain('几个人各写、合稿、复核')
+    expect(got[0]?.text).toContain('分头写再合稿')
     expect(got[1]?.text).toContain('没有在执行：morning')
-    expect(got[1]?.text).toContain('每日检查')
+    expect(got[1]?.text).toContain('每天检查')
 
     // 规则写着自定义约定：也是旧设置，不算规则写错。
     const custom = { ...down, then: { ...down.then, deliverable: 'long-text' } }

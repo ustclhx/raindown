@@ -826,20 +826,17 @@ const RunShell: FC<{
               <MetaLine
                 who={run.name}
                 project={project}
-                time={
-                  <>
-                    <Time iso={run.started_at} now={now} />
-                    开始
-                  </>
-                }
+                time={<Time iso={run.started_at} now={now} then="开始" />}
                 more={
                   ended === null
                     ? more
                     : [
-                        <>
-                          <Time iso={ended} now={now} />
-                          {run.status === 'stopped' ? '停掉' : '做完'}
-                        </>,
+                        <Time
+                          key="ended"
+                          iso={ended}
+                          now={now}
+                          then={run.status === 'stopped' ? '停掉' : '做完'}
+                        />,
                       ]
                 }
               />
